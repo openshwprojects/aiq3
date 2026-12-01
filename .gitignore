@@ -5,6 +5,11 @@ build*
 /.vscode/
 /baseq3
 /media/
+/AGENTS.md
+/.agent/
+/.agents/
+*.avi
+*.mp4
 
 # OS X
 ####################
