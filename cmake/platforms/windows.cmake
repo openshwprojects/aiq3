@@ -21,6 +21,8 @@ list(APPEND COMMON_LIBRARIES
     ws2_32 # Windows Sockets 2
     winmm  # timeBeginPeriod/timeEndPeriod
     psapi  # EnumProcesses
+    user32 # Win32 dialog / selector controls
+    gdi32  # Win32 fonts / GDI objects
 )
 
 if(MINGW)

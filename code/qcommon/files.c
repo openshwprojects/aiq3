@@ -3345,8 +3345,8 @@ static void FS_InitPathVars( void ) {
 	FS_AddPathVar( fs_homeconfigpath );
 	FS_AddPathVar( fs_homedatapath );
 	FS_AddPathVar( fs_homestatepath );
-	FS_AddPathVar( fs_basepath );
 	FS_AddPathVar( fs_apppath );
+	FS_AddPathVar( fs_basepath );
 	FS_AddPathVar( fs_steampath );
 	FS_AddPathVar( fs_gogpath );
 	FS_AddPathVar( fs_microsoftstorepath );
@@ -3386,10 +3386,7 @@ static void FS_Startup( const char *gameName )
 	fs_steampath = Cvar_Get ("fs_steampath", Sys_SteamPath(), CVAR_INIT|CVAR_PROTECTED );
 	fs_gogpath = Cvar_Get ("fs_gogpath", Sys_GogPath(), CVAR_INIT|CVAR_PROTECTED );
 	fs_microsoftstorepath = Cvar_Get ("fs_microsoftstorepath", Sys_MicrosoftStorePath(), CVAR_INIT|CVAR_PROTECTED );
-
-#ifdef __APPLE__
 	fs_apppath = Cvar_Get ("fs_apppath", Sys_DefaultAppPath(), CVAR_INIT|CVAR_PROTECTED );
-#endif
 
 	FS_InitPathVars( );
 
@@ -3417,6 +3414,11 @@ static void FS_Startup( const char *gameName )
 	FS_CreatePath(fs_homeconfigpath->string);
 	FS_CreatePath(fs_homedatapath->string);
 	FS_CreatePath(fs_homestatepath->string);
+
+	// Fallback to engine binary's baseq3 directory for compiled x64 VMs/DLLs when mounting non-baseq3 games
+	if ( Q_stricmp( gameName, BASEGAME ) && fs_apppath && fs_apppath->string[0] ) {
+		FS_AddGameDirectory( fs_apppath->string, BASEGAME );
+	}
 
 	FS_AddGameDirectories(gameName);
 

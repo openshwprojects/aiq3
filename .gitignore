@@ -4,6 +4,7 @@ build*
 *~
 /.vscode/
 /baseq3
+/media/
 
 # OS X
 ####################

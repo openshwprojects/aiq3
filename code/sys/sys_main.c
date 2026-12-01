@@ -47,12 +47,18 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "sys_local.h"
 #include "sys_loadlib.h"
+#include "sys_gameselector.h"
 
 #include "../qcommon/q_shared.h"
 #include "../qcommon/qcommon.h"
 
 static char binaryPath[ MAX_OSPATH ] = { 0 };
 static char installPath[ MAX_OSPATH ] = { 0 };
+static int sys_maxFrames = 0;
+static int sys_timeoutMsec = 0;
+static qboolean sys_automatedRun = qfalse;
+static qboolean sys_forceSelector = qfalse;
+static char sys_cliGameId[ 64 ] = { 0 };
 
 /*
 =================
@@ -105,6 +111,23 @@ Sys_DefaultAppPath
 char *Sys_DefaultAppPath(void)
 {
 	return Sys_BinaryPath();
+}
+
+const char *Sys_SelectedBaseGame(void)
+{
+	const gameSelectorEntry_t *entry = Sys_GetSelectedGameEntry();
+	return entry ? entry->baseGame : NULL;
+}
+
+const char *Sys_SelectedHomeName(void)
+{
+	const gameSelectorEntry_t *entry = Sys_GetSelectedGameEntry();
+	return entry ? entry->homeName : NULL;
+}
+
+qboolean Sys_IsAutomatedRun(void)
+{
+	return sys_automatedRun;
 }
 
 /*
@@ -284,6 +307,9 @@ Sys_OpenFolderInFileManager
 */
 qboolean Sys_OpenFolderInFileManager( const char *path, qboolean create )
 {
+	if( Sys_IsAutomatedRun( ) )
+		return qfalse;
+
 	if( create )
 	{
 		if( FS_CreatePath( path ) )
@@ -646,10 +672,11 @@ Sys_ParseArgs
 */
 void Sys_ParseArgs( int argc, char **argv )
 {
-	if( argc == 2 )
+	int i;
+
+	for( i = 1; i < argc; i++ )
 	{
-		if( !strcmp( argv[1], "--version" ) ||
-				!strcmp( argv[1], "-v" ) )
+		if( !strcmp( argv[i], "--version" ) || !strcmp( argv[i], "-v" ) )
 		{
 			const char* date = PRODUCT_DATE;
 #ifdef DEDICATED
@@ -658,6 +685,33 @@ void Sys_ParseArgs( int argc, char **argv )
 			fprintf( stdout, Q3_VERSION " client (%s)\n", date );
 #endif
 			Sys_Exit( 0 );
+		}
+		else if( !strcmp( argv[i], "--list-games" ) )
+		{
+			Sys_PrintGameSelectorEntries( );
+			Sys_Exit( 0 );
+		}
+		else if( !strcmp( argv[i], "--select-game" ) )
+		{
+			sys_forceSelector = qtrue;
+		}
+		else if( !strcmp( argv[i], "--game" ) && i + 1 < argc )
+		{
+			Q_strncpyz( sys_cliGameId, argv[++i], sizeof( sys_cliGameId ) );
+		}
+		else if( !Q_strncmp( argv[i], "--game=", 7 ) )
+		{
+			Q_strncpyz( sys_cliGameId, argv[i] + 7, sizeof( sys_cliGameId ) );
+		}
+		else if( !strcmp( argv[i], "--frames" ) && i + 1 < argc )
+		{
+			sys_maxFrames = atoi( argv[++i] );
+			sys_automatedRun = qtrue;
+		}
+		else if( !strcmp( argv[i], "--timeout" ) && i + 1 < argc )
+		{
+			sys_timeoutMsec = (int)( atof( argv[++i] ) * 1000.0 );
+			sys_automatedRun = qtrue;
 		}
 	}
 }
@@ -838,10 +892,84 @@ int main( int argc, char **argv )
 	Sys_SetBinaryPath( Sys_Dirname( argv[ 0 ] ) );
 	Sys_SetDefaultInstallPath( DEFAULT_BASEDIR );
 
+	{
+		qboolean explicitBasePath = qfalse;
+		const gameSelectorEntry_t *chosenEntry = NULL;
+
+		for( i = 1; i < argc - 1; i++ )
+		{
+			if( !Q_stricmp( argv[i], "+set" ) && i + 2 < argc && !Q_stricmp( argv[i + 1], "fs_basepath" ) )
+			{
+				explicitBasePath = qtrue;
+				break;
+			}
+		}
+
+		if( sys_cliGameId[0] )
+		{
+			chosenEntry = Sys_FindGameSelectorEntryById( sys_cliGameId );
+			if( !chosenEntry )
+			{
+				fprintf( stderr, "Unknown --game '%s'.\n", sys_cliGameId );
+				Sys_PrintGameSelectorEntries( );
+				Sys_Exit( 1 );
+			}
+		}
+		else if( sys_forceSelector )
+		{
+			chosenEntry = Sys_PromptGameSelector( );
+			if( !chosenEntry )
+			{
+				Sys_Exit( 0 );
+			}
+		}
+		else if( !explicitBasePath )
+		{
+#ifdef DEDICATED
+			chosenEntry = Sys_GetGameSelectorEntry( 0 );
+#else
+			if( sys_automatedRun )
+			{
+				chosenEntry = Sys_GetGameSelectorEntry( 0 );
+			}
+			else
+			{
+				chosenEntry = Sys_PromptGameSelector( );
+				if( !chosenEntry )
+				{
+					Sys_Exit( 0 );
+				}
+			}
+#endif
+		}
+
+		if( chosenEntry )
+		{
+			Sys_SetSelectedGameEntry( chosenEntry );
+			Sys_SetDefaultInstallPath( chosenEntry->basePath );
+			fprintf( stderr, "aiq3 selected game: %s (%s\\%s)\n",
+				chosenEntry->title, chosenEntry->basePath, chosenEntry->baseGame );
+		}
+	}
+
 	// Concatenate the command line for passing to Com_Init
 	for( i = 1; i < argc; i++ )
 	{
 		qboolean containsSpaces;
+
+		if( !strcmp( argv[i], "--select-game" ) )
+		{
+			continue;
+		}
+		if( !Q_strncmp( argv[i], "--game=", 7 ) )
+		{
+			continue;
+		}
+		if( ( !strcmp( argv[i], "--game" ) || !strcmp( argv[i], "--frames" ) || !strcmp( argv[i], "--timeout" ) ) && i + 1 < argc )
+		{
+			i++;
+			continue;
+		}
 
 		// For security reasons we always detect --uri, even when PROTOCOL_HANDLER is undefined
 		// Any arguments after "--uri quake3://..." is ignored
@@ -890,9 +1018,37 @@ int main( int argc, char **argv )
 #ifdef __EMSCRIPTEN__
 	emscripten_set_main_loop( Com_Frame, 0, 1 );
 #else
-	while( 1 )
 	{
-		Com_Frame( );
+		int loopStartMsec = Sys_Milliseconds( );
+		int renderedFrames = 0;
+
+		while( 1 )
+		{
+			Com_Frame( );
+			renderedFrames++;
+
+			if( sys_maxFrames > 0 && renderedFrames >= sys_maxFrames )
+			{
+				Com_Printf( "Reached frame limit (%d), exiting.\n", sys_maxFrames );
+#ifndef DEDICATED
+				CL_Shutdown( "Frame limit reached", qtrue, qtrue );
+#endif
+				SV_Shutdown( "Frame limit reached" );
+				Com_Shutdown( );
+				Sys_Exit( 0 );
+			}
+
+			if( sys_timeoutMsec > 0 && ( Sys_Milliseconds( ) - loopStartMsec ) >= sys_timeoutMsec )
+			{
+				Com_Printf( "Reached timeout (%d ms), exiting.\n", sys_timeoutMsec );
+#ifndef DEDICATED
+				CL_Shutdown( "Timeout reached", qtrue, qtrue );
+#endif
+				SV_Shutdown( "Timeout reached" );
+				Com_Shutdown( );
+				Sys_Exit( 0 );
+			}
+		}
 	}
 #endif
 

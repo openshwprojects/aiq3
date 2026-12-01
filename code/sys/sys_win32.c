@@ -768,6 +768,12 @@ dialogResult_t Sys_Dialog( dialogType_t type, const char *message, const char *t
 {
 	UINT uType;
 
+	if( Sys_IsAutomatedRun( ) )
+	{
+		Sys_Print( va( "[Sys_Dialog:%s] %s\n", title ? title : "Dialog", message ? message : "" ) );
+		return ( type == DT_YES_NO ) ? DR_NO : DR_CANCEL;
+	}
+
 	switch( type )
 	{
 		default:

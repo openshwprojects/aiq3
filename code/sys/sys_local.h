@@ -52,6 +52,7 @@ unsigned int CON_LogRead( char *out, unsigned int outSize );
 
 char *Sys_BinaryPath( void );
 char *Sys_BinaryPathRelative( const char *relative );
+int Sys_FileTime( char *path );
 
 #ifdef __APPLE__
 char *Sys_StripAppBundle( char *pwd );

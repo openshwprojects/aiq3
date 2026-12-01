@@ -1208,7 +1208,7 @@ CL_ShutdownAll
 */
 void CL_ShutdownAll(qboolean shutdownRef)
 {
-	if(CL_VideoRecording())
+	if(CL_VideoRecording() && (shutdownRef || !cl_forceavidemo->integer))
 		CL_CloseAVI();
 
 	if(clc.demorecording)
@@ -1468,7 +1468,7 @@ void CL_Disconnect( qboolean showMainMenu ) {
 #endif
 
 	// Stop recording any video
-	if( CL_VideoRecording( ) ) {
+	if( CL_VideoRecording( ) && !cl_forceavidemo->integer ) {
 		// Finish rendering current frame
 		SCR_UpdateScreen( );
 		CL_CloseAVI( );
@@ -3391,7 +3391,7 @@ void CL_Video_f( void )
   char  filename[ MAX_OSPATH ];
   int   i, last;
 
-  if( !clc.demoplaying )
+  if( !clc.demoplaying && !cl_forceavidemo->integer )
   {
     Com_Printf( "The video command can only be used when playing back demos\n" );
     return;
@@ -3444,6 +3444,57 @@ CL_StopVideo_f
 void CL_StopVideo_f( void )
 {
   CL_CloseAVI( );
+}
+
+static void CL_UiKey_f( void )
+{
+	int keynum;
+	unsigned t;
+
+	if ( Cmd_Argc() < 2 ) {
+		Com_Printf( "usage: ui_key <keyname>\n" );
+		return;
+	}
+
+	keynum = Key_StringToKeynum( Cmd_Argv( 1 ) );
+	if ( keynum < 0 ) {
+		Com_Printf( "ui_key: unknown key '%s'\n", Cmd_Argv( 1 ) );
+		return;
+	}
+
+	t = (unsigned)Sys_Milliseconds();
+	CL_KeyEvent( keynum, qtrue, t );
+	CL_KeyEvent( keynum, qfalse, t );
+}
+
+static void CL_UiMouse_f( void )
+{
+	int dx, dy;
+
+	if ( Cmd_Argc() < 3 ) {
+		Com_Printf( "usage: ui_mouse <dx> <dy>\n" );
+		return;
+	}
+
+	dx = atoi( Cmd_Argv( 1 ) );
+	dy = atoi( Cmd_Argv( 2 ) );
+	CL_MouseEvent( dx, dy, Sys_Milliseconds() );
+}
+
+static void CL_UiType_f( void )
+{
+	const char *text;
+	int i;
+
+	if ( Cmd_Argc() < 2 ) {
+		Com_Printf( "usage: ui_type <text>\n" );
+		return;
+	}
+
+	text = Cmd_Args();
+	for ( i = 0; text[i] != '\0'; i++ ) {
+		CL_CharEvent( (unsigned char)text[i] );
+	}
 }
 
 /*
@@ -3741,6 +3792,9 @@ void CL_Init( void ) {
 	Cmd_AddCommand ("model", CL_SetModel_f );
 	Cmd_AddCommand ("video", CL_Video_f );
 	Cmd_AddCommand ("stopvideo", CL_StopVideo_f );
+	Cmd_AddCommand ("ui_key", CL_UiKey_f );
+	Cmd_AddCommand ("ui_mouse", CL_UiMouse_f );
+	Cmd_AddCommand ("ui_type", CL_UiType_f );
 	if( !com_dedicated->integer ) {
 		Cmd_AddCommand ("sayto", CL_Sayto_f );
 		Cmd_SetCommandCompletionFunc( "sayto", CL_CompletePlayerName );
@@ -3818,6 +3872,9 @@ void CL_Shutdown(char *finalmsg, qboolean disconnect, qboolean quit)
 	Cmd_RemoveCommand ("model");
 	Cmd_RemoveCommand ("video");
 	Cmd_RemoveCommand ("stopvideo");
+	Cmd_RemoveCommand ("ui_key");
+	Cmd_RemoveCommand ("ui_mouse");
+	Cmd_RemoveCommand ("ui_type");
 
 	CL_ShutdownInput();
 	Con_Shutdown();

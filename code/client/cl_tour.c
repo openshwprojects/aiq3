@@ -1,0 +1,346 @@
+/*
+===========================================================================
+Copyright (C) 1999-2005 Id Software, Inc.
+
+This file is part of Quake III Arena source code.
+
+Quake III Arena source code is free software; you can redistribute it
+and/or modify it under the terms of the GNU General Public License as
+published by the Free Software Foundation; either version 2 of the License,
+or (at your option) any later version.
+===========================================================================
+*/
+
+#include "client.h"
+#include "cl_tour.h"
+
+#define MAX_TOUR_WAYPOINTS 128
+
+typedef struct {
+	vec3_t pos;
+	float pitch;
+	float pauseSec;
+	float lookYaw;
+	qboolean hasLookYaw;
+	qboolean walkPace;
+} tourWaypoint_t;
+
+static tourWaypoint_t s_waypoints[MAX_TOUR_WAYPOINTS];
+static int s_numWaypoints = 0;
+static int s_curWaypoint = 0;
+static qboolean s_tourActive = qfalse;
+static float s_pauseRemaining = 0.0f;
+static float s_pauseTotal = 0.0f;
+static float s_pauseBaseYaw = 0.0f;
+static qboolean s_inPause = qfalse;
+static float s_yawVel = 0.0f;
+static float s_pitchVel = 0.0f;
+static float s_elapsedSec = 0.0f;
+static float s_bestDist2d = 1e9f;
+static float s_stuckTimer = 0.0f;
+static char s_finishCmd[256] = { 0 };
+
+static float CL_TourAngleDelta( float target, float current )
+{
+	float diff = AngleNormalize180( target - current );
+	return diff;
+}
+
+static float CL_TourSpringStep( float current, float target, float *vel, float stiffness, float damping, float maxSpeed, float dt )
+{
+	float diff = CL_TourAngleDelta( target, current );
+	float accel = diff * stiffness - ( *vel ) * damping;
+
+	*vel += accel * dt;
+	if ( *vel > maxSpeed ) {
+		*vel = maxSpeed;
+	} else if ( *vel < -maxSpeed ) {
+		*vel = -maxSpeed;
+	}
+
+	return current + ( *vel ) * dt;
+}
+
+static void CL_TourClear_f( void )
+{
+	s_numWaypoints = 0;
+	s_curWaypoint = 0;
+	s_tourActive = qfalse;
+	s_inPause = qfalse;
+	s_pauseRemaining = 0.0f;
+	s_yawVel = 0.0f;
+	s_pitchVel = 0.0f;
+	s_finishCmd[0] = '\0';
+}
+
+/*
+ * tour_add <x> <y> <z> [pitch] [pauseSec] [lookYaw|auto] [walk:0|1]
+ */
+static void CL_TourAdd_f( void )
+{
+	tourWaypoint_t *wp;
+
+	if ( Cmd_Argc() < 4 ) {
+		Com_Printf( "usage: tour_add <x> <y> <z> [pitch] [pauseSec] [lookYaw|auto] [walk:0|1]\n" );
+		return;
+	}
+
+	if ( s_numWaypoints >= MAX_TOUR_WAYPOINTS ) {
+		Com_Printf( "tour_add: MAX_TOUR_WAYPOINTS (%d) reached\n", MAX_TOUR_WAYPOINTS );
+		return;
+	}
+
+	wp = &s_waypoints[s_numWaypoints++];
+	Com_Memset( wp, 0, sizeof( *wp ) );
+	wp->pos[0] = (float)atof( Cmd_Argv( 1 ) );
+	wp->pos[1] = (float)atof( Cmd_Argv( 2 ) );
+	wp->pos[2] = (float)atof( Cmd_Argv( 3 ) );
+	wp->pitch = ( Cmd_Argc() >= 5 ) ? (float)atof( Cmd_Argv( 4 ) ) : 2.0f;
+	wp->pauseSec = ( Cmd_Argc() >= 6 ) ? (float)atof( Cmd_Argv( 5 ) ) : 0.0f;
+	if ( Cmd_Argc() >= 7 && Q_stricmp( Cmd_Argv( 6 ), "auto" ) != 0 ) {
+		wp->lookYaw = (float)atof( Cmd_Argv( 6 ) );
+		wp->hasLookYaw = qtrue;
+	}
+	wp->walkPace = ( Cmd_Argc() >= 8 ) ? ( atoi( Cmd_Argv( 7 ) ) != 0 ) : qfalse;
+}
+
+static void CL_TourFinishCmd_f( void )
+{
+	if ( Cmd_Argc() < 2 ) {
+		s_finishCmd[0] = '\0';
+		return;
+	}
+	Q_strncpyz( s_finishCmd, Cmd_Args(), sizeof( s_finishCmd ) );
+}
+
+static void CL_TourStart_f( void )
+{
+	if ( s_numWaypoints <= 0 ) {
+		Com_Printf( "tour_start: no waypoints added\n" );
+		return;
+	}
+
+	s_curWaypoint = 0;
+	s_tourActive = qtrue;
+	s_inPause = qfalse;
+	s_pauseRemaining = 0.0f;
+	s_yawVel = 0.0f;
+	s_pitchVel = 0.0f;
+	s_elapsedSec = 0.0f;
+	s_stuckTimer = 0.0f;
+	s_bestDist2d = 1e9f;
+	Com_Printf( "Started human tour with %d waypoints\n", s_numWaypoints );
+}
+
+static void CL_TourStop_f( void )
+{
+	s_tourActive = qfalse;
+}
+
+void CL_TourInit( void )
+{
+	Cmd_AddCommand( "tour_clear", CL_TourClear_f );
+	Cmd_AddCommand( "tour_add", CL_TourAdd_f );
+	Cmd_AddCommand( "tour_finish_cmd", CL_TourFinishCmd_f );
+	Cmd_AddCommand( "tour_start", CL_TourStart_f );
+	Cmd_AddCommand( "tour_stop", CL_TourStop_f );
+}
+
+void CL_TourShutdown( void )
+{
+	s_tourActive = qfalse;
+	Cmd_RemoveCommand( "tour_clear" );
+	Cmd_RemoveCommand( "tour_add" );
+	Cmd_RemoveCommand( "tour_finish_cmd" );
+	Cmd_RemoveCommand( "tour_start" );
+	Cmd_RemoveCommand( "tour_stop" );
+}
+
+void CL_TourApplyMove( usercmd_t *cmd, int frameMsec )
+{
+	float dt;
+	vec3_t playerPos;
+	float deltaYawOffset, deltaPitchOffset;
+	float curWorldYaw, curWorldPitch;
+	float desiredWorldYaw, desiredWorldPitch;
+	float newWorldYaw, newWorldPitch;
+	tourWaypoint_t *wp;
+	float dx, dy, dz, dist2d;
+
+	if ( !s_tourActive || clc.state != CA_ACTIVE || !cl.snap.valid ) {
+		return;
+	}
+
+	if ( s_curWaypoint >= s_numWaypoints ) {
+		s_tourActive = qfalse;
+		if ( s_finishCmd[0] ) {
+			Cbuf_AddText( va( "%s\n", s_finishCmd ) );
+		}
+		return;
+	}
+
+	dt = (float)frameMsec * 0.001f;
+	if ( dt <= 0.0f ) {
+		dt = 0.001f;
+	} else if ( dt > 0.1f ) {
+		dt = 0.1f;
+	}
+	s_elapsedSec += dt;
+
+	VectorCopy( cl.snap.ps.origin, playerPos );
+	deltaYawOffset = SHORT2ANGLE( cl.snap.ps.delta_angles[YAW] );
+	deltaPitchOffset = SHORT2ANGLE( cl.snap.ps.delta_angles[PITCH] );
+	curWorldYaw = AngleNormalize180( cl.viewangles[YAW] + deltaYawOffset );
+	curWorldPitch = AngleNormalize180( cl.viewangles[PITCH] + deltaPitchOffset );
+
+	wp = &s_waypoints[s_curWaypoint];
+	dx = wp->pos[0] - playerPos[0];
+	dy = wp->pos[1] - playerPos[1];
+	dz = wp->pos[2] - playerPos[2];
+	dist2d = sqrtf( dx * dx + dy * dy );
+
+	if ( !s_inPause && dist2d < 34.0f ) {
+		if ( wp->pauseSec > 0.05f ) {
+			s_inPause = qtrue;
+			s_pauseTotal = wp->pauseSec;
+			s_pauseRemaining = wp->pauseSec;
+			s_pauseBaseYaw = wp->hasLookYaw ? wp->lookYaw : curWorldYaw;
+		} else {
+			Com_Printf( "[skipnotify]tour: reached wp %d/%d at (%.0f, %.0f, %.0f)\n",
+				s_curWaypoint + 1, s_numWaypoints, playerPos[0], playerPos[1], playerPos[2] );
+			s_curWaypoint++;
+			s_stuckTimer = 0.0f;
+			s_bestDist2d = 1e9f;
+			if ( s_curWaypoint >= s_numWaypoints ) {
+				s_tourActive = qfalse;
+				Com_Printf( "[skipnotify]tour: completed all %d waypoints\n", s_numWaypoints );
+				if ( s_finishCmd[0] ) {
+					Cbuf_AddText( va( "%s\n", s_finishCmd ) );
+				}
+				return;
+			}
+			wp = &s_waypoints[s_curWaypoint];
+			dx = wp->pos[0] - playerPos[0];
+			dy = wp->pos[1] - playerPos[1];
+			dz = wp->pos[2] - playerPos[2];
+			dist2d = sqrtf( dx * dx + dy * dy );
+		}
+	}
+
+	if ( s_inPause ) {
+		float progress = 1.0f - ( s_pauseRemaining / ( s_pauseTotal > 0.01f ? s_pauseTotal : 1.0f ) );
+
+		if ( wp->hasLookYaw ) {
+			desiredWorldYaw = AngleNormalize180( wp->lookYaw + 2.0f * sinf( s_elapsedSec * 1.6f ) );
+			desiredWorldPitch = wp->pitch + 1.2f * sinf( s_elapsedSec * 1.9f );
+		} else {
+			float panOffset = 22.0f * sinf( progress * 6.2831853f );
+			desiredWorldYaw = AngleNormalize180( s_pauseBaseYaw + panOffset );
+			desiredWorldPitch = wp->pitch + 3.5f * sinf( progress * 3.1415926f );
+		}
+
+		newWorldYaw = CL_TourSpringStep( curWorldYaw, desiredWorldYaw, &s_yawVel, 14.0f, 7.5f, 92.0f, dt );
+		newWorldPitch = CL_TourSpringStep( curWorldPitch, desiredWorldPitch, &s_pitchVel, 12.0f, 7.0f, 58.0f, dt );
+
+		cl.viewangles[YAW] = newWorldYaw - deltaYawOffset;
+		cl.viewangles[PITCH] = Com_Clamp( -70.0f, 70.0f, newWorldPitch ) - deltaPitchOffset;
+
+		cmd->forwardmove = 0;
+		cmd->rightmove = 0;
+		cmd->upmove = 0;
+
+		s_pauseRemaining -= dt;
+		if ( s_pauseRemaining <= 0.0f ) {
+			Com_Printf( "[skipnotify]tour: finished pause wp %d/%d at (%.0f, %.0f, %.0f)\n",
+				s_curWaypoint + 1, s_numWaypoints, playerPos[0], playerPos[1], playerPos[2] );
+			s_inPause = qfalse;
+			s_curWaypoint++;
+			s_stuckTimer = 0.0f;
+			s_bestDist2d = 1e9f;
+		}
+		return;
+	}
+
+	desiredWorldYaw = (float)( atan2( dy, dx ) * 180.0 / M_PI );
+
+	if ( wp->hasLookYaw ) {
+		if ( wp->pauseSec <= 0.05f ) {
+			// Sideways / point-of-interest glance while walking through a room or hallway
+			desiredWorldYaw = wp->lookYaw;
+		} else if ( dist2d < 85.0f ) {
+			// Smoothly begin turning gaze toward the pause target as we slow to a stop
+			float blend = ( 85.0f - dist2d ) / 85.0f;
+			desiredWorldYaw = AngleNormalize180( desiredWorldYaw + CL_TourAngleDelta( wp->lookYaw, desiredWorldYaw ) * blend );
+		}
+	} else if ( dist2d < 110.0f && s_curWaypoint + 1 < s_numWaypoints && wp->pauseSec <= 0.05f ) {
+		// Smoothly blend look-ahead toward next waypoint as we approach a corner
+		tourWaypoint_t *nextWp = &s_waypoints[s_curWaypoint + 1];
+		float ndx = nextWp->pos[0] - wp->pos[0];
+		float ndy = nextWp->pos[1] - wp->pos[1];
+		if ( ndx * ndx + ndy * ndy > 100.0f ) {
+			float nextYaw = (float)( atan2( ndy, ndx ) * 180.0 / M_PI );
+			float blend = ( 110.0f - dist2d ) / 110.0f * 0.55f;
+			desiredWorldYaw = AngleNormalize180( desiredWorldYaw + CL_TourAngleDelta( nextYaw, desiredWorldYaw ) * blend );
+		}
+	}
+
+	// Add subtle natural human head/hand drift while walking down corridors
+	desiredWorldYaw = AngleNormalize180( desiredWorldYaw + 2.2f * sinf( s_elapsedSec * 1.35f ) );
+
+	// Look naturally up/down stairs based on elevation delta, plus waypoint pitch
+	{
+		float slopePitch = 0.0f;
+		if ( dist2d > 20.0f ) {
+			slopePitch = (float)( -atan2( dz, dist2d ) * 180.0 / M_PI ) * 0.55f;
+			slopePitch = Com_Clamp( -18.0f, 18.0f, slopePitch );
+		}
+		desiredWorldPitch = wp->pitch + slopePitch + 1.2f * sinf( s_elapsedSec * 2.1f );
+	}
+
+	newWorldYaw = CL_TourSpringStep( curWorldYaw, desiredWorldYaw, &s_yawVel, 20.0f, 9.0f, 125.0f, dt );
+	newWorldPitch = CL_TourSpringStep( curWorldPitch, desiredWorldPitch, &s_pitchVel, 16.0f, 8.0f, 70.0f, dt );
+
+	cl.viewangles[YAW] = newWorldYaw - deltaYawOffset;
+	cl.viewangles[PITCH] = Com_Clamp( -70.0f, 70.0f, newWorldPitch ) - deltaPitchOffset;
+
+	// Decompose world movement direction into player-local forwardmove + rightmove so corners feel fluid
+	{
+		float moveAngleRad = (float)( ( atan2( dy, dx ) * 180.0 / M_PI - newWorldYaw ) * M_PI / 180.0 );
+		float speedScale = wp->walkPace ? 68.0f : 112.0f;
+		float fwd = cosf( moveAngleRad ) * speedScale;
+		float right = -sinf( moveAngleRad ) * speedScale;
+
+		// Slow down slightly when approaching a stop/pause waypoint
+		if ( wp->pauseSec > 0.05f && dist2d < 90.0f ) {
+			float slow = 0.45f + 0.55f * ( dist2d / 90.0f );
+			fwd *= slow;
+			right *= slow;
+		}
+
+		cmd->forwardmove = ClampChar( (int)fwd );
+		cmd->rightmove = ClampChar( (int)right );
+		if ( wp->walkPace ) {
+			cmd->buttons |= BUTTON_WALKING;
+		} else {
+			cmd->buttons &= ~BUTTON_WALKING;
+		}
+	}
+
+	// Unstick helper if waiting on a sliding door or brushing a step/pillar
+	if ( dist2d < s_bestDist2d - 4.0f ) {
+		s_bestDist2d = dist2d;
+		s_stuckTimer = 0.0f;
+	} else {
+		s_stuckTimer += dt;
+		if ( s_stuckTimer > 0.9f && s_stuckTimer < 1.3f ) {
+			cmd->rightmove = ( ( s_curWaypoint & 1 ) ? 80 : -80 );
+			cmd->upmove = 60;
+		} else if ( s_stuckTimer > 2.8f ) {
+			// Skip unreachable waypoint rather than getting stuck forever
+			Com_Printf( "[skipnotify]tour: advancing past stalled waypoint %d\n", s_curWaypoint + 1 );
+			s_curWaypoint++;
+			s_stuckTimer = 0.0f;
+			s_bestDist2d = 1e9f;
+		}
+	}
+}

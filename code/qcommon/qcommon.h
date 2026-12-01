@@ -1118,13 +1118,13 @@ FILE	*Sys_Mkfifo( const char *ospath );
 char	*Sys_Cwd( void );
 void	Sys_SetDefaultInstallPath(const char *path);
 char	*Sys_DefaultInstallPath(void);
+char	*Sys_DefaultAppPath(void);
+const char *Sys_SelectedBaseGame(void);
+const char *Sys_SelectedHomeName(void);
+qboolean Sys_IsAutomatedRun(void);
 char	*Sys_SteamPath(void);
 char	*Sys_GogPath(void);
 char	*Sys_MicrosoftStorePath(void);
-
-#ifdef __APPLE__
-char    *Sys_DefaultAppPath(void);
-#endif
 
 char	*Sys_DefaultHomeConfigPath(void);
 char	*Sys_DefaultHomeDataPath(void);

@@ -2705,9 +2705,13 @@ void Com_Init( char *commandLine ) {
 	// done early so bind command exists
 	CL_InitKeyCommands();
 
-	com_standalone = Cvar_Get("com_standalone", "0", CVAR_ROM);
-	com_basegame = Cvar_Get("com_basegame", BASEGAME, CVAR_INIT);
-	com_homepath = Cvar_Get("com_homepath", "", CVAR_INIT|CVAR_PROTECTED);
+	{
+		const char *selectedBaseGame = Sys_SelectedBaseGame();
+		const char *selectedHomeName = Sys_SelectedHomeName();
+		com_standalone = Cvar_Get("com_standalone", "0", CVAR_ROM);
+		com_basegame = Cvar_Get("com_basegame", (selectedBaseGame && selectedBaseGame[0]) ? selectedBaseGame : BASEGAME, CVAR_INIT);
+		com_homepath = Cvar_Get("com_homepath", (selectedHomeName && selectedHomeName[0]) ? selectedHomeName : "", CVAR_INIT|CVAR_PROTECTED);
+	}
 
 	FS_InitFilesystem ();
 
