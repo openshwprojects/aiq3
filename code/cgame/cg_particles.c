@@ -93,56 +93,37 @@ typedef enum
 #define	MAX_SHADER_ANIMS		32
 #define	MAX_SHADER_ANIM_FRAMES	64
 
-#ifndef WOLF_PARTICLES
-static char *shaderAnimNames[MAX_SHADER_ANIMS] = {
-	"explode1",
-	NULL
-};
-static qhandle_t shaderAnims[MAX_SHADER_ANIMS][MAX_SHADER_ANIM_FRAMES];
-static int	shaderAnimCounts[MAX_SHADER_ANIMS] = {
-	23
-};
-static float	shaderAnimSTRatio[MAX_SHADER_ANIMS] = {
-	1.0f
-};
-static int	numShaderAnims;
-// done.
-#else
 static char *shaderAnimNames[MAX_SHADER_ANIMS] = {
 	"explode1",
 	"blacksmokeanim",
 	"twiltb2",
 	"expblue",
-	"blacksmokeanimb",	// uses 'explode1' sequence
+	"blacksmokeanimb",
 	"blood",
 	NULL
 };
 static qhandle_t shaderAnims[MAX_SHADER_ANIMS][MAX_SHADER_ANIM_FRAMES];
 static int	shaderAnimCounts[MAX_SHADER_ANIMS] = {
 	23,
-	25,
+	23,
 	45,
 	25,
 	23,
-	5,
+	5
 };
 static float	shaderAnimSTRatio[MAX_SHADER_ANIMS] = {
-	1.405f,
 	1.0f,
 	1.0f,
 	1.0f,
 	1.0f,
 	1.0f,
+	1.0f
 };
-#endif
+static int	numShaderAnims;
+static qboolean	rtcwParticleAnimsLoaded = qfalse;
 
 #define		PARTICLE_GRAVITY	40
-
-#ifdef WOLF_PARTICLES
-#define		MAX_PARTICLES	1024 * 8
-#else
-#define		MAX_PARTICLES 1024
-#endif
+#define		MAX_PARTICLES		(1024 * 4)
 
 cparticle_t	*active_particles, *free_particles;
 cparticle_t	particles[MAX_PARTICLES];
@@ -162,6 +143,7 @@ CL_ClearParticles
 void CG_ClearParticles (void)
 {
 	int		i;
+	qboolean loadRtcwBanks;
 
 	memset( particles, 0, sizeof(particles) );
 
@@ -177,16 +159,21 @@ void CG_ClearParticles (void)
 
 	oldtime = cg.time;
 
-	// Ridah, init the shaderAnims
-	for (i=0; shaderAnimNames[i]; i++) {
+	loadRtcwBanks = cgs.isRtcw || ( trap_FS_FOpenFile( "models/weapons2/mp40/v_mp40.mdc", NULL, FS_READ ) > 0 );
+	rtcwParticleAnimsLoaded = loadRtcwBanks;
+	shaderAnimSTRatio[0] = cgs.isRtcw ? 1.405f : 1.0f;
+
+	for ( i = 0; shaderAnimNames[i]; i++ ) {
 		int j;
 
-		for (j=0; j<shaderAnimCounts[i]; j++) {
-			shaderAnims[i][j] = trap_R_RegisterShader( va("%s%i", shaderAnimNames[i], j+1) );
+		if ( i > 0 && !loadRtcwBanks ) {
+			break;
+		}
+		for ( j = 0; j < shaderAnimCounts[i]; j++ ) {
+			shaderAnims[i][j] = trap_R_RegisterShader( va( "%s%i", shaderAnimNames[i], j + 1 ) );
 		}
 	}
 	numShaderAnims = i;
-	// done.
 
 	initparticles = qtrue;
 }
@@ -1308,12 +1295,11 @@ void CG_ParticleExplosion (char *animStr, vec3_t origin, vec3_t vel, int duratio
 		CG_Error( "CG_ParticleExplosion: animStr is probably an index rather than a string" );
 
 	// find the animation string
-	for (anim=0; shaderAnimNames[anim]; anim++) {
+	for (anim=0; anim < numShaderAnims && shaderAnimNames[anim]; anim++) {
 		if (!Q_stricmp( animStr, shaderAnimNames[anim] ))
 			break;
 	}
-	if (!shaderAnimNames[anim]) {
-		CG_Error("CG_ParticleExplosion: unknown animation string: %s", animStr);
+	if (anim >= numShaderAnims || !shaderAnimNames[anim]) {
 		return;
 	}
 
@@ -1324,11 +1310,7 @@ void CG_ParticleExplosion (char *animStr, vec3_t origin, vec3_t vel, int duratio
 	p->next = active_particles;
 	active_particles = p;
 	p->time = cg.time;
-#ifdef WOLF_PARTICLES
-	p->alpha = 1.0;
-#else
-	p->alpha = 0.5;
-#endif
+	p->alpha = ( anim > 0 || cgs.isRtcw ) ? 0.92f : 0.5f;
 	p->alphavel = 0;
 
 	if (duration < 0) {

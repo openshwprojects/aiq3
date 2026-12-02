@@ -116,6 +116,77 @@ static void CG_MachineGunEjectBrass( centity_t *cent ) {
 
 /*
 ==========================
+CG_PanzerFaustEjectBrass
+
+Tosses the spent smoking Panzerfaust disposable tube after warhead launch
+==========================
+*/
+static void CG_PanzerFaustEjectBrass( centity_t *cent ) {
+	localEntity_t	*le;
+	refEntity_t		*re;
+	vec3_t			velocity, xvelocity;
+	vec3_t			offset, xoffset;
+	vec3_t			v[3];
+	float			waterScale = 1.0f;
+
+	if ( cg_brassTime.integer <= 0 || !cgs.media.panzerfaustBrassModel ) {
+		return;
+	}
+
+	le = CG_AllocLocalEntity();
+	re = &le->refEntity;
+
+	velocity[0] = 85.0f + 25.0f * crandom();
+	velocity[1] = -95.0f + 25.0f * crandom();
+	velocity[2] = 90.0f + 30.0f * crandom();
+
+	le->leType = LE_FRAGMENT;
+	le->startTime = cg.time;
+	le->endTime = le->startTime + ( cg_brassTime.integer * 3 ) + (int)( cg_brassTime.integer * random() );
+
+	le->pos.trType = TR_GRAVITY;
+	le->pos.trTime = cg.time;
+
+	AnglesToAxis( cent->lerpAngles, v );
+
+	offset[0] = 18.0f;
+	offset[1] = -10.0f;
+	offset[2] = 18.0f;
+
+	xoffset[0] = offset[0] * v[0][0] + offset[1] * v[1][0] + offset[2] * v[2][0];
+	xoffset[1] = offset[0] * v[0][1] + offset[1] * v[1][1] + offset[2] * v[2][1];
+	xoffset[2] = offset[0] * v[0][2] + offset[1] * v[1][2] + offset[2] * v[2][2];
+	VectorAdd( cent->lerpOrigin, xoffset, re->origin );
+	VectorCopy( re->origin, le->pos.trBase );
+
+	if ( CG_PointContents( re->origin, -1 ) & CONTENTS_WATER ) {
+		waterScale = 0.10f;
+	}
+
+	xvelocity[0] = velocity[0] * v[0][0] + velocity[1] * v[1][0] + velocity[2] * v[2][0];
+	xvelocity[1] = velocity[0] * v[0][1] + velocity[1] * v[1][1] + velocity[2] * v[2][1];
+	xvelocity[2] = velocity[0] * v[0][2] + velocity[1] * v[1][2] + velocity[2] * v[2][2];
+	VectorScale( xvelocity, waterScale, le->pos.trDelta );
+
+	AxisCopy( axisDefault, re->axis );
+	re->hModel = cgs.media.panzerfaustBrassModel;
+	le->sizeScale = 2.4f;
+	le->bounceFactor = 0.35f * waterScale;
+
+	le->angles.trType = TR_LINEAR;
+	le->angles.trTime = cg.time;
+	VectorCopy( cent->lerpAngles, le->angles.trBase );
+	le->angles.trDelta[0] = ( crandom() * 140.0f ) / 1000.0f;
+	le->angles.trDelta[1] = ( 160.0f + crandom() * 80.0f ) / 1000.0f;
+	le->angles.trDelta[2] = ( crandom() * 180.0f ) / 1000.0f;
+
+	le->leFlags = LEF_TUMBLE | LEF_SMOKING;
+	le->leBounceSoundType = LEBS_BRASS;
+	le->leMarkType = LEMT_NONE;
+}
+
+/*
+==========================
 CG_ShotgunEjectBrass
 ==========================
 */
@@ -364,9 +435,9 @@ static void CG_RocketTrail( centity_t *ent, const weaponInfo_t *wi ) {
 	up[1] = 0;
 	up[2] = 0;
 
-	step = 50;
-
 	es = &ent->currentState;
+	step = ( es->weapon == WP_PANZERFAUST ) ? 15 : 50;
+
 	startTime = ent->trailTime;
 	t = step * ( (startTime + step) / step );
 
@@ -387,6 +458,20 @@ static void CG_RocketTrail( centity_t *ent, const weaponInfo_t *wi ) {
 	if ( contents & ( CONTENTS_WATER | CONTENTS_SLIME | CONTENTS_LAVA ) ) {
 		if ( contents & lastContents & CONTENTS_WATER ) {
 			CG_BubbleTrail( lastPos, origin, 8 );
+		}
+		return;
+	}
+
+	if ( es->weapon == WP_PANZERFAUST ) {
+		for ( ; t <= ent->trailTime ; t += step ) {
+			float rnd = random();
+			vec3_t drift;
+			BG_EvaluateTrajectory( &es->pos, t, lastPos );
+			VectorSet( drift, crandom() * 12.0f, crandom() * 12.0f, 10.0f + random() * 18.0f );
+			CG_ParticleExplosion( "blacksmokeanim", lastPos, drift, 750 + (int)( rnd * 1050.0f ), 6, 18 + (int)( rnd * 26.0f ) );
+			if ( ( t / step ) & 1 ) {
+				CG_ParticleExplosion( "twiltb2", lastPos, vec3_origin, 110, 5, 11 );
+			}
 		}
 		return;
 	}
@@ -747,6 +832,16 @@ static void CG_EnsureRtcwSharedWeaponMedia( int weaponNum ) {
 		cgs.media.sfx_bullet_metalhit[0] = trap_S_RegisterSound( "sound/weapons/bullethit_metal1.wav", qfalse );
 		cgs.media.sfx_bullet_metalhit[1] = trap_S_RegisterSound( "sound/weapons/bullethit_metal2.wav", qfalse );
 		cgs.media.sfx_bullet_metalhit[2] = trap_S_RegisterSound( "sound/weapons/bullethit_metal3.wav", qfalse );
+		cgs.media.panzerfaustBrassModel = trap_R_RegisterModel( "models/weapons2/shells/pf_shell.md3" );
+		cgs.media.rocketExplosionShader = trap_R_RegisterShader( "rocketExplosion" );
+		cgs.media.debBlock[0] = trap_R_RegisterModel( "models/mapobjects/debris/brick1.md3" );
+		cgs.media.debBlock[1] = trap_R_RegisterModel( "models/mapobjects/debris/brick2.md3" );
+		cgs.media.debBlock[2] = trap_R_RegisterModel( "models/mapobjects/debris/brick3.md3" );
+		cgs.media.debRock[0] = trap_R_RegisterModel( "models/mapobjects/debris/rubble1.md3" );
+		cgs.media.debRock[1] = trap_R_RegisterModel( "models/mapobjects/debris/rubble2.md3" );
+		cgs.media.debRock[2] = trap_R_RegisterModel( "models/mapobjects/debris/rubble3.md3" );
+		cgs.media.debBounce1Sound = trap_S_RegisterSound( "sound/world/brickfall.wav", qfalse );
+		cgs.media.debBounce2Sound = trap_S_RegisterSound( "sound/world/stonefall.wav", qfalse );
 	}
 
 	if ( ( weaponNum == WP_SNIPERRIFLE || weaponNum == WP_FG42SCOPE ) && !cgs.media.reticleShaderSimpleQ ) {
@@ -1007,12 +1102,13 @@ static void CG_RegisterRtcwWeapon( int weaponNum, weaponInfo_t *weaponInfo ) {
 		weaponInfo->missileModel = trap_R_RegisterModel( "models/ammo/rocket/rocket.md3" );
 		weaponInfo->missileSound = trap_S_RegisterSound( "sound/weapons/rocket/rockfly.wav", qfalse );
 		weaponInfo->missileTrailFunc = CG_RocketTrail;
-		weaponInfo->missileDlight = 200;
+		weaponInfo->missileDlight = 220;
 		weaponInfo->wiTrailTime = 2000;
 		weaponInfo->trailRadius = 64;
-		MAKERGB( weaponInfo->missileDlightColor, 1.0f, 0.75f, 0.0f );
-		MAKERGB( weaponInfo->flashDlightColor, 1.0f, 0.75f, 0.0f );
+		MAKERGB( weaponInfo->missileDlightColor, 1.0f, 0.75f, 0.2f );
+		MAKERGB( weaponInfo->flashDlightColor, 1.0f, 0.75f, 0.2f );
 		weaponInfo->flashSound[0] = trap_S_RegisterSound( "sound/weapons/rocket/rocklf1a.wav", qfalse );
+		weaponInfo->ejectBrassFunc = CG_PanzerFaustEjectBrass;
 		break;
 
 	case WP_RTCW_GRENADE:
@@ -2428,6 +2524,15 @@ void CG_AddPlayerWeapon( refEntity_t *parent, playerState_t *ps, centity_t *cent
 			}
 		}
 
+		if ( !cg_paused.integer && weaponNum == WP_PANZERFAUST &&
+			 cent->muzzleFlashTime > 0 && cg.time - cent->muzzleFlashTime < 1000 && !( rand() % 3 ) ) {
+			vec3_t smokeVel;
+			float fade = 1.0f - (float)( cg.time - cent->muzzleFlashTime ) / 1000.0f;
+			qhandle_t smokeSh = cgs.media.smokeParticleShader ? cgs.media.smokeParticleShader : cgs.media.smokePuffShader;
+			VectorSet( smokeVel, crandom() * 10.0f, crandom() * 10.0f, 20.0f + random() * 16.0f );
+			CG_SmokePuff( flash.origin, smokeVel, 12.0f, 0.85f, 0.85f, 0.85f, 0.28f * fade, 750, cg.time, 0, 0, smokeSh );
+		}
+
 		if ( weaponNum == WP_FLAMETHROWER ) {
 			qboolean flameFiring = ( ( ps->eFlags & EF_FIRING ) && ps->weaponstate == WEAPON_FIRING && ps->pm_type != PM_NOCLIP ) ? qtrue : qfalse;
 			if ( flameFiring && ( trap_CM_PointContents( cg.refdef.vieworg, 0 ) & MASK_WATER ) ) {
@@ -3212,6 +3317,61 @@ CG_MissileHitWall
 Caused by an EV_MISSILE_MISS event, or directly by local bullet tracing
 =================
 */
+static void CG_AddExplosionDebris( vec3_t origin, vec3_t dir ) {
+	int i, count;
+
+	count = 7 + ( rand() & 3 );
+	for ( i = 0; i < count; i++ ) {
+		localEntity_t *le;
+		refEntity_t *re;
+		qhandle_t hMod = 0;
+
+		if ( ( i & 1 ) && cgs.media.debRock[i % 3] ) {
+			hMod = cgs.media.debRock[i % 3];
+		} else if ( cgs.media.debBlock[i % 3] ) {
+			hMod = cgs.media.debBlock[i % 3];
+		}
+		if ( !hMod ) {
+			continue;
+		}
+
+		le = CG_AllocLocalEntity();
+		re = &le->refEntity;
+		le->leType = LE_FRAGMENT;
+		le->startTime = cg.time;
+		le->endTime = le->startTime + 2200 + ( rand() & 1023 );
+		le->sizeScale = 0.85f + random() * 0.65f;
+
+		VectorMA( origin, 10.0f, dir, le->pos.trBase );
+		le->pos.trBase[0] += crandom() * 12.0f;
+		le->pos.trBase[1] += crandom() * 12.0f;
+		le->pos.trBase[2] += random() * 12.0f;
+		VectorCopy( le->pos.trBase, re->origin );
+
+		le->pos.trType = TR_GRAVITY;
+		le->pos.trTime = cg.time;
+		le->pos.trDelta[0] = dir[0] * ( 140.0f + random() * 120.0f ) + crandom() * 190.0f;
+		le->pos.trDelta[1] = dir[1] * ( 140.0f + random() * 120.0f ) + crandom() * 190.0f;
+		le->pos.trDelta[2] = dir[2] * 120.0f + 180.0f + random() * 200.0f;
+
+		le->angles.trType = TR_LINEAR;
+		le->angles.trTime = cg.time;
+		le->angles.trBase[0] = random() * 360.0f;
+		le->angles.trBase[1] = random() * 360.0f;
+		le->angles.trBase[2] = random() * 360.0f;
+		le->angles.trDelta[0] = crandom() * 320.0f;
+		le->angles.trDelta[1] = crandom() * 320.0f;
+		le->angles.trDelta[2] = crandom() * 320.0f;
+
+		AxisCopy( axisDefault, re->axis );
+		re->hModel = hMod;
+		le->bounceFactor = 0.38f;
+		le->leFlags = LEF_TUMBLE;
+		le->leBounceSoundType = LEBS_ROCK;
+		le->leMarkType = LEMT_NONE;
+	}
+}
+
 void CG_MissileHitWall( int weapon, int clientNum, vec3_t origin, vec3_t dir, impactSound_t soundType ) {
 	qhandle_t		mod;
 	qhandle_t		mark;
@@ -3362,6 +3522,49 @@ void CG_MissileHitWall( int weapon, int clientNum, vec3_t origin, vec3_t dir, im
 			CG_ParticleExplosion( "explode1", sprOrg, sprVel, 1400, 20, 30 );
 		}
 		break;
+	case WP_PANZERFAUST:
+	case WP_RTCW_GRENADE:
+	case WP_RTCW_PINEAPPLE:
+	case WP_RTCW_DYNAMITE:
+		mod = 0;
+		shader = cgs.media.rocketExplosionShader;
+		sfx = ( weapon == WP_RTCW_DYNAMITE && cgs.media.sfx_dynamiteexp ) ? cgs.media.sfx_dynamiteexp : cgs.media.sfx_rockexp;
+		mark = cgs.media.burnMarkShader;
+		radius = ( weapon == WP_PANZERFAUST || weapon == WP_RTCW_DYNAMITE ) ? 72 : 52;
+		light = ( weapon == WP_PANZERFAUST || weapon == WP_RTCW_DYNAMITE ) ? 480 : 320;
+		isSprite = qtrue;
+		duration = 1000;
+		lightColor[0] = 0.95f;
+		lightColor[1] = 0.62f;
+		lightColor[2] = 0.18f;
+		{
+			int k;
+			VectorMA( origin, 20.0f, dir, sprOrg );
+			VectorScale( dir, 52.0f, sprVel );
+			CG_ParticleExplosion( "explode1", sprOrg, sprVel, 1250, 34, 88 );
+
+			for ( k = 0; k < 4; k++ ) {
+				vec3_t subOrg, subVel;
+				VectorMA( origin, 14.0f + random() * 14.0f, dir, subOrg );
+				subOrg[0] += crandom() * 18.0f;
+				subOrg[1] += crandom() * 18.0f;
+				subOrg[2] += random() * 16.0f;
+				VectorSet( subVel, dir[0] * 40.0f + crandom() * 55.0f, dir[1] * 40.0f + crandom() * 55.0f, 35.0f + random() * 55.0f );
+				CG_ParticleExplosion( "explode1", subOrg, subVel, 900 + ( rand() & 511 ), 22, 62 );
+			}
+			for ( k = 0; k < 5; k++ ) {
+				vec3_t smkOrg, smkVel;
+				VectorMA( origin, 18.0f, dir, smkOrg );
+				smkOrg[0] += crandom() * 22.0f;
+				smkOrg[1] += crandom() * 22.0f;
+				smkOrg[2] += 8.0f + random() * 18.0f;
+				VectorSet( smkVel, crandom() * 32.0f, crandom() * 32.0f, 42.0f + random() * 48.0f );
+				CG_ParticleExplosion( "blacksmokeanimb", smkOrg, smkVel, 1800 + ( rand() & 1023 ), 24, 78 );
+			}
+			CG_AddExplosionDebris( origin, dir );
+			CG_StartShakeCamera( ( weapon == WP_PANZERFAUST || weapon == WP_RTCW_DYNAMITE ) ? 0.20f : 0.14f, 800, origin, 1100.0f );
+		}
+		break;
 	case WP_RAILGUN:
 		mod = cgs.media.ringFlashModel;
 		shader = cgs.media.railExplosionShader;
@@ -3479,6 +3682,10 @@ void CG_MissileHitPlayer( int weapon, vec3_t origin, vec3_t dir, int entityNum )
 	switch ( weapon ) {
 	case WP_GRENADE_LAUNCHER:
 	case WP_ROCKET_LAUNCHER:
+	case WP_PANZERFAUST:
+	case WP_RTCW_GRENADE:
+	case WP_RTCW_PINEAPPLE:
+	case WP_RTCW_DYNAMITE:
 #ifdef MISSIONPACK
 	case WP_NAILGUN:
 	case WP_CHAINGUN:

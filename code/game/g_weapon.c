@@ -428,8 +428,24 @@ ROCKET
 
 void Weapon_RocketLauncher_Fire (gentity_t *ent) {
 	gentity_t	*m;
+	vec3_t		launchPos;
 
-	m = fire_rocket (ent, muzzle, forward);
+	VectorCopy( muzzle, launchPos );
+	if ( ent->s.weapon == WP_PANZERFAUST ) {
+		trace_t tr;
+		vec3_t shoulderPos;
+
+		VectorMA( muzzle, 6.0f, right, shoulderPos );
+		VectorMA( shoulderPos, -4.0f, up, shoulderPos );
+		trap_Trace( &tr, muzzle, NULL, NULL, shoulderPos, ent->s.number, MASK_SHOT );
+		VectorCopy( tr.endpos, launchPos );
+
+		if ( ent->client ) {
+			VectorMA( ent->client->ps.velocity, -64.0f, forward, ent->client->ps.velocity );
+		}
+	}
+
+	m = fire_rocket (ent, launchPos, forward);
 	m->damage *= s_quadFactor;
 	m->splashDamage *= s_quadFactor;
 

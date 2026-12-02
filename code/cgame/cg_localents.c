@@ -312,6 +312,12 @@ void CG_AddFragment( localEntity_t *le ) {
 		if ( le->leBounceSoundType == LEBS_BLOOD ) {
 			CG_BloodTrail( le );
 		}
+		if ( ( le->leFlags & LEF_SMOKING ) && ( ( cg.time >> 5 ) != ( ( cg.time - cg.frametime ) >> 5 ) ) ) {
+			vec3_t smokeVel;
+			qhandle_t smokeSh = cgs.media.smokeParticleShader ? cgs.media.smokeParticleShader : cgs.media.smokePuffShader;
+			VectorSet( smokeVel, crandom() * 8.0f, crandom() * 8.0f, 18.0f + random() * 14.0f );
+			CG_SmokePuff( le->refEntity.origin, smokeVel, 9.0f, 0.8f, 0.8f, 0.8f, 0.30f, 700, cg.time, 0, 0, smokeSh );
+		}
 
 		return;
 	}

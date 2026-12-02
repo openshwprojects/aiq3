@@ -271,7 +271,8 @@ typedef enum {
 	LEF_TUMBLE			 = 0x0002,			// tumble over time, used for ejecting shells
 	LEF_SOUND1			 = 0x0004,			// sound 1 for kamikaze
 	LEF_SOUND2			 = 0x0008,			// sound 2 for kamikaze
-	LEF_NOTOUCHPARENT	 = 0x0010			// skip parent bmodel when tracing debris
+	LEF_NOTOUCHPARENT	 = 0x0010,			// skip parent bmodel when tracing debris
+	LEF_SMOKING			 = 0x0020			// emit trailing smoke puffs (spent Panzerfaust tube)
 } leFlag_t;
 
 typedef enum {
@@ -812,6 +813,7 @@ typedef struct {
 	qhandle_t	machinegunBrassModel;
 	qhandle_t	smallgunBrassModel;
 	qhandle_t	shotgunBrassModel;
+	qhandle_t	panzerfaustBrassModel;
 
 	qhandle_t	railRingsShader;
 	qhandle_t	railCoreShader;
