@@ -107,6 +107,9 @@ field_t fields[] = {
 	{"dmg", FOFS(damage), F_INT},
 	{"angles", FOFS(s.angles), F_VECTOR},
 	{"angle", FOFS(s.angles), F_ANGLEHACK},
+	{"closespeed", FOFS(closespeed), F_FLOAT},
+	{"rotate", FOFS(rotate), F_VECTOR},
+	{"degrees", FOFS(angle), F_FLOAT},
 	{"stand", FOFS(s.frame), F_INT},
 	{"targetShaderName", FOFS(targetShaderName), F_STRING},
 	{"targetShaderNewName", FOFS(targetShaderNewName), F_STRING},
@@ -131,6 +134,7 @@ void SP_func_bobbing (gentity_t *ent);
 void SP_func_pendulum( gentity_t *ent );
 void SP_func_button (gentity_t *ent);
 void SP_func_door (gentity_t *ent);
+void SP_func_door_rotating (gentity_t *ent);
 void SP_func_train (gentity_t *ent);
 void SP_func_timer (gentity_t *self);
 
@@ -195,6 +199,7 @@ spawn_t	spawns[] = {
 	{"func_plat", SP_func_plat},
 	{"func_button", SP_func_button},
 	{"func_door", SP_func_door},
+	{"func_door_rotating", SP_func_door_rotating},
 	{"func_static", SP_func_static},
 	{"func_rotating", SP_func_rotating},
 	{"func_bobbing", SP_func_bobbing},

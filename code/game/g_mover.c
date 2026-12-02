@@ -466,6 +466,13 @@ void G_MoverTeam( gentity_t *ent ) {
 				}
 			}
 		}
+		if ( part->s.apos.trType == TR_LINEAR_STOP ) {
+			if ( level.time >= part->s.apos.trTime + part->s.apos.trDuration ) {
+				if ( part->reached ) {
+					part->reached( part );
+				}
+			}
+		}
 	}
 }
 
@@ -517,6 +524,7 @@ void SetMoverState( gentity_t *ent, moverState_t moverState, int time ) {
 	case MOVER_POS1:
 		VectorCopy( ent->pos1, ent->s.pos.trBase );
 		ent->s.pos.trType = TR_STATIONARY;
+		ent->active = qfalse;
 		break;
 	case MOVER_POS2:
 		VectorCopy( ent->pos2, ent->s.pos.trBase );
@@ -536,8 +544,42 @@ void SetMoverState( gentity_t *ent, moverState_t moverState, int time ) {
 		VectorScale( delta, f, ent->s.pos.trDelta );
 		ent->s.pos.trType = TR_LINEAR_STOP;
 		break;
+	case MOVER_POS1ROTATE:
+		ent->s.apos.trTime = time;
+		VectorClear( ent->s.apos.trBase );
+		VectorClear( ent->s.apos.trDelta );
+		ent->s.apos.trType = TR_STATIONARY;
+		ent->active = qfalse;
+		BG_EvaluateTrajectory( &ent->s.apos, level.time, ent->r.currentAngles );
+		break;
+	case MOVER_POS2ROTATE:
+		ent->s.apos.trTime = time;
+		VectorScale( ent->rotate, ent->angle, ent->s.apos.trBase );
+		VectorClear( ent->s.apos.trDelta );
+		ent->s.apos.trType = TR_STATIONARY;
+		BG_EvaluateTrajectory( &ent->s.apos, level.time, ent->r.currentAngles );
+		break;
+	case MOVER_1TO2ROTATE:
+		ent->s.apos.trTime = time;
+		VectorClear( ent->s.apos.trBase );
+		ent->s.apos.trDuration = ent->gDuration > 0 ? ent->gDuration : 1000;
+		f = 1000.0f / ent->s.apos.trDuration;
+		VectorScale( ent->rotate, f * ent->angle, ent->s.apos.trDelta );
+		ent->s.apos.trType = TR_LINEAR_STOP;
+		BG_EvaluateTrajectory( &ent->s.apos, level.time, ent->r.currentAngles );
+		break;
+	case MOVER_2TO1ROTATE:
+		ent->s.apos.trTime = time;
+		VectorScale( ent->rotate, ent->angle, ent->s.apos.trBase );
+		ent->s.apos.trDuration = ent->gDurationBack > 0 ? ent->gDurationBack : ( ent->gDuration > 0 ? ent->gDuration : 1000 );
+		f = 1000.0f / ent->s.apos.trDuration;
+		VectorScale( ent->s.apos.trBase, -f, ent->s.apos.trDelta );
+		ent->s.apos.trType = TR_LINEAR_STOP;
+		ent->active = qfalse;
+		BG_EvaluateTrajectory( &ent->s.apos, level.time, ent->r.currentAngles );
+		break;
 	}
-	BG_EvaluateTrajectory( &ent->s.pos, level.time, ent->r.currentOrigin );	
+	BG_EvaluateTrajectory( &ent->s.pos, level.time, ent->r.currentOrigin );
 	trap_LinkEntity( ent );
 }
 
@@ -558,6 +600,70 @@ void MatchTeam( gentity_t *teamLeader, int moverState, int time ) {
 }
 
 
+
+static void MatchTeamReverseAngleOnSlaves( gentity_t *teamLeader, int moverState, int time ) {
+	gentity_t *slave;
+
+	for ( slave = teamLeader ; slave ; slave = slave->teamchain ) {
+		slave->angle *= -1.0f;
+		SetMoverState( slave, moverState, time );
+	}
+}
+
+static void ReturnToPos1Rotate( gentity_t *ent ) {
+	MatchTeam( ent, MOVER_2TO1ROTATE, level.time );
+
+	ent->s.loopSound = ent->sound3to2;
+	if ( ent->sound2to1 ) {
+		G_AddEvent( ent, EV_GENERAL_SOUND, ent->sound2to1 );
+	}
+}
+
+static qboolean IsBinaryMoverBlocked( gentity_t *ent, gentity_t *other, gentity_t *activator ) {
+	vec3_t dir, angles, pos, vec, forward;
+	float dot;
+	qboolean is_relay = qfalse;
+
+	if ( Q_stricmp( ent->classname, "func_door_rotating" ) != 0 ) {
+		return qfalse;
+	}
+	if ( ent->spawnflags & 32 ) { // FORCE
+		return qfalse;
+	}
+	if ( !activator ) {
+		if ( other && Q_stricmp( other->classname, "target_relay" ) == 0 ) {
+			is_relay = qtrue;
+		} else {
+			return qfalse;
+		}
+	}
+
+	VectorAdd( ent->r.absmin, ent->r.absmax, pos );
+	VectorScale( pos, 0.5f, pos );
+
+	VectorSubtract( pos, ent->s.origin, dir );
+	vectoangles( dir, angles );
+
+	if ( ent->rotate[YAW] ) {
+		angles[YAW] += ent->angle;
+	} else if ( ent->rotate[PITCH] ) {
+		angles[PITCH] += ent->angle;
+	} else if ( ent->rotate[ROLL] ) {
+		angles[ROLL] += ent->angle;
+	}
+
+	AngleVectors( angles, forward, NULL, NULL );
+	if ( is_relay ) {
+		VectorSubtract( other->r.currentOrigin, pos, vec );
+	} else {
+		VectorSubtract( activator->r.currentOrigin, pos, vec );
+	}
+	VectorNormalize( vec );
+	dot = DotProduct( vec, forward );
+	return ( dot >= 0.0f ) ? qtrue : qfalse;
+}
+
+void Blocked_DoorRotate( gentity_t *ent, gentity_t *other );
 
 /*
 ================
@@ -596,15 +702,24 @@ void Reached_BinaryMover( gentity_t *ent ) {
 			G_AddEvent( ent, EV_GENERAL_SOUND, ent->soundPos2 );
 		}
 
-		// return to pos1 after a delay
-		ent->think = ReturnToPos1;
-		ent->nextthink = level.time + ent->wait;
-
 		// fire targets
 		if ( !ent->activator ) {
 			ent->activator = ent;
 		}
 		G_UseTargets( ent, ent->activator );
+
+		if ( ent->flags & FL_TOGGLE ) {
+			ent->active = qfalse;
+			ent->think = ReturnToPos1;
+			ent->nextthink = 0;
+			return;
+		}
+
+		// return to pos1 after a delay
+		if ( ent->wait != -1000 ) {
+			ent->think = ReturnToPos1;
+			ent->nextthink = level.time + ent->wait;
+		}
 	} else if ( ent->moverState == MOVER_2TO1 ) {
 		// reached pos1
 		SetMoverState( ent, MOVER_POS1, level.time );
@@ -615,6 +730,39 @@ void Reached_BinaryMover( gentity_t *ent ) {
 		}
 
 		// close areaportals
+		if ( ent->teammaster == ent || !ent->teammaster ) {
+			trap_AdjustAreaPortalState( ent, qfalse );
+		}
+	} else if ( ent->moverState == MOVER_1TO2ROTATE ) {
+		SetMoverState( ent, MOVER_POS2ROTATE, level.time );
+
+		if ( ent->soundPos2 ) {
+			G_AddEvent( ent, EV_GENERAL_SOUND, ent->soundPos2 );
+		}
+
+		if ( !ent->activator ) {
+			ent->activator = ent;
+		}
+		G_UseTargets( ent, ent->activator );
+
+		if ( ent->flags & FL_TOGGLE ) {
+			ent->active = qfalse;
+			ent->think = ReturnToPos1Rotate;
+			ent->nextthink = 0;
+			return;
+		}
+
+		if ( ent->wait != -1000 ) {
+			ent->think = ReturnToPos1Rotate;
+			ent->nextthink = level.time + ent->wait;
+		}
+	} else if ( ent->moverState == MOVER_2TO1ROTATE ) {
+		SetMoverState( ent, MOVER_POS1ROTATE, level.time );
+
+		if ( ent->soundPos1 ) {
+			G_AddEvent( ent, EV_GENERAL_SOUND, ent->soundPos1 );
+		}
+
 		if ( ent->teammaster == ent || !ent->teammaster ) {
 			trap_AdjustAreaPortalState( ent, qfalse );
 		}
@@ -641,6 +789,19 @@ void Use_BinaryMover( gentity_t *ent, gentity_t *other, gentity_t *activator ) {
 
 	ent->activator = activator;
 
+	if ( ( ent->moverState == MOVER_POS1 || ent->moverState == MOVER_POS1ROTATE ) &&
+		 IsBinaryMoverBlocked( ent, other, activator ) ) {
+		MatchTeamReverseAngleOnSlaves( ent, MOVER_1TO2ROTATE, level.time + 50 );
+		if ( ent->sound1to2 ) {
+			G_AddEvent( ent, EV_GENERAL_SOUND, ent->sound1to2 );
+		}
+		ent->s.loopSound = ent->sound2to3;
+		if ( ent->teammaster == ent || !ent->teammaster ) {
+			trap_AdjustAreaPortalState( ent, qtrue );
+		}
+		return;
+	}
+
 	if ( ent->moverState == MOVER_POS1 ) {
 		// start moving 50 msec later, becase if this was player
 		// triggered, level.time hasn't been advanced yet
@@ -661,9 +822,37 @@ void Use_BinaryMover( gentity_t *ent, gentity_t *other, gentity_t *activator ) {
 		return;
 	}
 
+	if ( ent->moverState == MOVER_POS1ROTATE ) {
+		MatchTeam( ent, MOVER_1TO2ROTATE, level.time + 50 );
+
+		if ( ent->sound1to2 ) {
+			G_AddEvent( ent, EV_GENERAL_SOUND, ent->sound1to2 );
+		}
+
+		ent->s.loopSound = ent->sound2to3;
+
+		if ( ent->teammaster == ent || !ent->teammaster ) {
+			trap_AdjustAreaPortalState( ent, qtrue );
+		}
+		return;
+	}
+
 	// if all the way up, just delay before coming down
 	if ( ent->moverState == MOVER_POS2 ) {
-		ent->nextthink = level.time + ent->wait;
+		if ( ent->flags & FL_TOGGLE ) {
+			ent->nextthink = level.time + 50;
+		} else if ( ent->wait != -1000 ) {
+			ent->nextthink = level.time + ent->wait;
+		}
+		return;
+	}
+
+	if ( ent->moverState == MOVER_POS2ROTATE ) {
+		if ( ent->flags & FL_TOGGLE ) {
+			ent->nextthink = level.time + 50;
+		} else if ( ent->wait != -1000 ) {
+			ent->nextthink = level.time + ent->wait;
+		}
 		return;
 	}
 
@@ -693,6 +882,22 @@ void Use_BinaryMover( gentity_t *ent, gentity_t *other, gentity_t *activator ) {
 
 		MatchTeam( ent, MOVER_2TO1, level.time - ( total - partial ) );
 
+		if ( ent->sound2to1 ) {
+			G_AddEvent( ent, EV_GENERAL_SOUND, ent->sound2to1 );
+		}
+		return;
+	}
+
+	if ( ent->moverState == MOVER_2TO1ROTATE ) {
+		Blocked_DoorRotate( ent, NULL );
+		if ( ent->sound1to2 ) {
+			G_AddEvent( ent, EV_GENERAL_SOUND, ent->sound1to2 );
+		}
+		return;
+	}
+
+	if ( ent->moverState == MOVER_1TO2ROTATE ) {
+		Blocked_DoorRotate( ent, NULL );
 		if ( ent->sound2to1 ) {
 			G_AddEvent( ent, EV_GENERAL_SOUND, ent->sound2to1 );
 		}
@@ -855,6 +1060,20 @@ Touch_DoorTrigger
 ================
 */
 void Touch_DoorTrigger( gentity_t *ent, gentity_t *other, trace_t *trace ) {
+	if ( ent->parent && !Q_stricmp( ent->parent->classname, "func_door_rotating" ) ) {
+		if ( !other->client || other->client->sess.sessionTeam == TEAM_SPECTATOR ) {
+			return;
+		}
+		if ( ent->parent->moverState == MOVER_POS1ROTATE ) {
+			G_TryDoor( ent->parent, ent, other );
+		} else if ( ent->parent->moverState == MOVER_POS2ROTATE &&
+					!( ent->parent->flags & FL_TOGGLE ) &&
+					ent->parent->wait != -1000 ) {
+			ent->parent->nextthink = level.time + ent->parent->wait;
+		}
+		return;
+	}
+
 	if ( other->client && other->client->sess.sessionTeam == TEAM_SPECTATOR ) {
 		// if the door is not open and not opening
 		if ( ent->parent->moverState != MOVER_1TO2 &&
@@ -926,6 +1145,364 @@ void Think_SpawnNewDoorTrigger( gentity_t *ent ) {
 
 void Think_MatchTeam( gentity_t *ent ) {
 	MatchTeam( ent, ent->moverState, level.time );
+}
+
+/*
+===============================================================================
+
+RTCW ROTATING & KEYED DOORS (func_door_rotating)
+
+===============================================================================
+*/
+
+static int G_SoundIndexIfExists( const char *path ) {
+	if ( !path || !path[0] ) {
+		return 0;
+	}
+	if ( trap_FS_FOpenFile( path, NULL, FS_READ ) <= 0 ) {
+		return 0;
+	}
+	return G_SoundIndex( (char *)path );
+}
+
+static int G_DoorSoundIndex( int doortype, const char *suffix ) {
+	int mappedType = ( doortype == 1 ) ? 5 : doortype; // movers.sounds maps door1_* -> door5_*.wav
+	int idx = G_SoundIndexIfExists( va( "sound/movers/doors/door%i_%s.wav", mappedType, suffix ) );
+	if ( !idx && !Q_stricmp( suffix, "locked" ) ) {
+		idx = G_SoundIndexIfExists( "sound/movers/doors/default_door_locked.wav" );
+	}
+	return idx;
+}
+
+static void DoorSetSounds( gentity_t *ent, int doortype, qboolean isRotating ) {
+	ent->sound1to2 = G_DoorSoundIndex( doortype, "open" );
+	ent->soundPos2 = G_DoorSoundIndex( doortype, "endo" );
+	ent->sound2to1 = G_DoorSoundIndex( doortype, "close" );
+	ent->soundPos1 = G_DoorSoundIndex( doortype, "endc" );
+	ent->sound2to3 = G_DoorSoundIndex( doortype, "loopo" );
+	ent->sound3to2 = G_DoorSoundIndex( doortype, "loopc" );
+	ent->soundPos3 = G_DoorSoundIndex( doortype, "locked" );
+
+	if ( isRotating ) {
+		ent->soundKicked = G_DoorSoundIndex( doortype, "kicked" );
+		ent->soundKickedEnd = G_DoorSoundIndex( doortype, "kickedend" );
+	}
+}
+
+void Blocked_DoorRotate( gentity_t *ent, gentity_t *other ) {
+	gentity_t *slave;
+	int time;
+
+	if ( other ) {
+		if ( !other->client ) {
+			if ( other->s.eType == ET_ITEM && other->item && other->item->giType == IT_TEAM ) {
+				Team_DroppedFlagThink( other );
+				return;
+			}
+			G_TempEntity( other->s.origin, EV_ITEM_POP );
+			G_FreeEntity( other );
+			return;
+		}
+		if ( ent->damage ) {
+			G_Damage( other, ent, ent, NULL, NULL, ent->damage, 0, MOD_CRUSH );
+		}
+	}
+
+	// If the opener walks up right behind an outward-swinging door, let it keep opening rather than slamming back
+	if ( ent->moverState == MOVER_1TO2ROTATE && other && other == ent->activator ) {
+		return;
+	}
+
+	for ( slave = ent ; slave ; slave = slave->teamchain ) {
+		time = level.time - ( slave->s.apos.trDuration - ( level.time - slave->s.apos.trTime ) );
+		if ( slave->moverState == MOVER_1TO2ROTATE ) {
+			SetMoverState( slave, MOVER_2TO1ROTATE, time );
+		} else {
+			SetMoverState( slave, MOVER_1TO2ROTATE, time );
+		}
+		trap_LinkEntity( slave );
+	}
+}
+
+static qboolean G_FindNonAIBrushTargeter( gentity_t *ent ) {
+	gentity_t *targeter = NULL;
+
+	if ( !ent->targetname ) {
+		return qfalse;
+	}
+
+	while ( ( targeter = G_Find( targeter, FOFS( target ), ent->targetname ) ) != NULL ) {
+		if ( Q_stricmp( targeter->classname, "trigger_aidoor" ) &&
+			 Q_stricmp( targeter->classname, "func_invisible_user" ) &&
+			 Q_stricmp( targeter->classname, "target_lock" ) ) {
+			return qtrue;
+		}
+	}
+
+	return qfalse;
+}
+
+static void Think_SpawnRotatingDoorTrigger( gentity_t *ent ) {
+	gentity_t *other;
+	vec3_t mins, maxs;
+	int i, best;
+
+	if ( !ent ) {
+		return;
+	}
+
+	VectorCopy( ent->r.absmin, mins );
+	VectorCopy( ent->r.absmax, maxs );
+
+	for ( other = ent->teamchain ; other ; other = other->teamchain ) {
+		AddPointToBounds( other->r.absmin, mins, maxs );
+		AddPointToBounds( other->r.absmax, mins, maxs );
+	}
+
+	// Expand horizontally across the thinnest horizontal axis so approaching players swing it open smoothly
+	best = ( ( maxs[1] - mins[1] ) < ( maxs[0] - mins[0] ) ) ? 1 : 0;
+	for ( i = 0 ; i < 2 ; i++ ) {
+		if ( i == best ) {
+			maxs[i] += 84.0f;
+			mins[i] -= 84.0f;
+		} else {
+			maxs[i] += 14.0f;
+			mins[i] -= 14.0f;
+		}
+	}
+
+	other = G_Spawn();
+	other->classname = "door_trigger";
+	VectorCopy( mins, other->r.mins );
+	VectorCopy( maxs, other->r.maxs );
+	other->parent = ent;
+	other->r.contents = CONTENTS_TRIGGER;
+	other->touch = Touch_DoorTrigger;
+	other->count = best;
+	trap_LinkEntity( other );
+
+	MatchTeam( ent, ent->moverState, level.time );
+}
+
+static void FinishSpawningKeyedMover( gentity_t *ent ) {
+	gentity_t *slave;
+
+	if ( ent->key == KEY_UNLOCKED_ENT ) {
+		if ( ent->targetname && G_FindNonAIBrushTargeter( ent ) ) {
+			ent->key = KEY_LOCKED_TARGET;
+		} else {
+			ent->key = KEY_NONE;
+		}
+	}
+
+	if ( !( ent->flags & FL_TEAMMEMBER ) ) {
+		for ( slave = ent ; slave ; slave = slave->teamchain ) {
+			if ( slave != ent ) {
+				slave->key = ent->key;
+			}
+		}
+
+		// Standard unlocked hinged room doors also get an approach trigger so players and tours walk cleanly through
+		if ( !Q_stricmp( ent->classname, "func_door_rotating" ) &&
+			 ent->key == KEY_NONE &&
+			 !ent->takedamage &&
+			 !( ent->spawnflags & ( 4 | 8 | 64 ) ) ) {
+			Think_SpawnRotatingDoorTrigger( ent );
+		} else {
+			Think_MatchTeam( ent );
+		}
+	}
+}
+
+void G_TryDoor( gentity_t *ent, gentity_t *other, gentity_t *activator ) {
+	qboolean locked = qfalse;
+
+	if ( !ent ) {
+		return;
+	}
+
+	if ( ent->s.apos.trType == TR_STATIONARY && ent->s.pos.trType == TR_STATIONARY ) {
+		if ( ent->moverState == MOVER_POS2ROTATE || ent->moverState == MOVER_POS2 ) {
+			// Manual toggle/close when already open
+			if ( other == activator ) {
+				if ( ent->teammaster && ent->team && ent != ent->teammaster ) {
+					if ( ent->teammaster->moverState == MOVER_POS2ROTATE ) {
+						ReturnToPos1Rotate( ent->teammaster );
+					} else {
+						ReturnToPos1( ent->teammaster );
+					}
+				} else {
+					if ( ent->moverState == MOVER_POS2ROTATE ) {
+						ReturnToPos1Rotate( ent );
+					} else {
+						ReturnToPos1( ent );
+					}
+				}
+			}
+			return;
+		}
+
+		if ( !ent->active ) {
+			if ( ent->key >= KEY_LOCKED_ENT ) {
+				locked = qtrue;
+			} else if ( ent->key == KEY_LOCKED_TARGET ) {
+				if ( !other || !other->target || !ent->targetname || Q_stricmp( other->target, ent->targetname ) != 0 ) {
+					locked = qtrue;
+				}
+			}
+
+			if ( locked ) {
+				if ( ent->soundPos3 ) {
+					G_AddEvent( ent, EV_GENERAL_SOUND, ent->soundPos3 );
+				}
+				return;
+			}
+
+			if ( ent->teammaster && ent->team && ent != ent->teammaster ) {
+				ent->teammaster->active = qtrue;
+				Use_BinaryMover( ent->teammaster, activator, activator );
+				G_UseTargets( ent->teammaster, activator );
+			} else {
+				ent->active = qtrue;
+				Use_BinaryMover( ent, activator, activator );
+				G_UseTargets( ent, activator );
+			}
+		}
+	}
+}
+
+static void InitMoverRotate( gentity_t *ent ) {
+	float light;
+	vec3_t color;
+	qboolean lightSet, colorSet;
+
+	if ( ent->model2 ) {
+		ent->s.modelindex2 = G_ModelIndex( ent->model2 );
+	}
+
+	lightSet = G_SpawnFloat( "light", "100", &light );
+	colorSet = G_SpawnVector( "color", "1 1 1", color );
+	if ( lightSet || colorSet ) {
+		int r = (int)( color[0] * 255 );
+		int g = (int)( color[1] * 255 );
+		int b = (int)( color[2] * 255 );
+		int i = (int)( light / 4 );
+		if ( r > 255 ) r = 255;
+		if ( g > 255 ) g = 255;
+		if ( b > 255 ) b = 255;
+		if ( i > 255 ) i = 255;
+		ent->s.constantLight = r | ( g << 8 ) | ( b << 16 ) | ( i << 24 );
+	}
+
+	ent->use = Use_BinaryMover;
+	if ( !( ent->spawnflags & 64 ) ) { // STAYOPEN
+		ent->reached = Reached_BinaryMover;
+	}
+
+	ent->moverState = MOVER_POS1ROTATE;
+	ent->r.svFlags = SVF_USE_CURRENT_ORIGIN;
+	ent->s.eType = ET_MOVER;
+	VectorCopy( ent->s.origin, ent->pos1 );
+	VectorCopy( ent->s.origin, ent->pos2 );
+	VectorCopy( ent->s.origin, ent->s.pos.trBase );
+	VectorCopy( ent->pos1, ent->r.currentOrigin );
+	ent->s.pos.trType = TR_STATIONARY;
+	ent->s.apos.trType = TR_STATIONARY;
+	VectorClear( ent->s.apos.trBase );
+	VectorClear( ent->r.currentAngles );
+	trap_LinkEntity( ent );
+
+	if ( !ent->speed ) {
+		ent->speed = 1000;
+	}
+	ent->s.apos.trDuration = (int)ent->speed;
+	if ( ent->s.apos.trDuration <= 0 ) {
+		ent->s.apos.trDuration = 1;
+	}
+	ent->gDuration = ent->s.apos.trDuration;
+	ent->gDurationBack = ent->closespeed > 0 ? (int)ent->closespeed : ent->gDuration;
+}
+
+void SP_func_door_rotating( gentity_t *ent ) {
+	int key, doortype;
+	float doorTime;
+
+	G_SpawnInt( "type", "0", &doortype );
+	if ( doortype ) {
+		DoorSetSounds( ent, doortype, qtrue );
+		if ( doortype == 5 ) {
+			ent->flags |= FL_DOORNOISE;
+		}
+	}
+
+	if ( !ent->speed ) {
+		if ( G_SpawnFloat( "time", "0", &doorTime ) && doorTime > 0 ) {
+			ent->speed = doorTime;
+		} else {
+			ent->speed = 1000;
+		}
+	}
+
+	if ( !ent->angle ) {
+		ent->angle = 90.0f;
+	}
+
+	// REVERSE
+	if ( ent->spawnflags & 16 ) {
+		ent->angle *= -1.0f;
+	}
+
+	// TOGGLE
+	if ( ent->spawnflags & 2 ) {
+		ent->flags |= FL_TOGGLE;
+	}
+
+	if ( G_SpawnInt( "key", "", &key ) ) {
+		if ( key == -1 ) {
+			ent->key = KEY_LOCKED_ENT;
+		} else if ( key > KEY_NUM_KEYS || key < KEY_NONE ) {
+			ent->key = KEY_UNLOCKED_ENT;
+		} else {
+			ent->key = key;
+		}
+	} else {
+		ent->key = KEY_UNLOCKED_ENT;
+	}
+
+	VectorClear( ent->rotate );
+	if ( ent->spawnflags & 4 ) {
+		ent->rotate[2] = 1.0f; // X_AXIS (roll)
+	} else if ( ent->spawnflags & 8 ) {
+		ent->rotate[0] = 1.0f; // Y_AXIS (pitch)
+	} else {
+		ent->rotate[1] = 1.0f; // Z_AXIS (yaw)
+	}
+
+	if ( !ent->wait ) {
+		ent->wait = 2.0f;
+	}
+	ent->wait *= 1000.0f;
+
+	trap_SetBrushModel( ent, ent->model );
+	InitMoverRotate( ent );
+
+	if ( !( ent->flags & FL_TEAMMEMBER ) ) {
+		int health;
+		G_SpawnInt( "health", "0", &health );
+		if ( health ) {
+			ent->takedamage = qtrue;
+		}
+	}
+
+	ent->nextthink = level.time + FRAMETIME;
+	ent->think = FinishSpawningKeyedMover;
+
+	VectorCopy( ent->s.origin, ent->s.pos.trBase );
+	VectorCopy( ent->s.pos.trBase, ent->r.currentOrigin );
+	VectorCopy( ent->s.apos.trBase, ent->r.currentAngles );
+	ent->blocked = Blocked_DoorRotate;
+
+	trap_LinkEntity( ent );
 }
 
 

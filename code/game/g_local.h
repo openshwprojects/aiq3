@@ -51,14 +51,30 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define FL_NO_BOTS				0x00002000	// spawn point not for bot use
 #define FL_NO_HUMANS			0x00004000	// spawn point just for bots
 #define FL_FORCE_GESTURE		0x00008000	// force gesture on client
+#define FL_TOGGLE				0x00010000	// mover waits in both start and end states for trigger
+#define FL_DOORNOISE			0x00020000	// rotating door always plays full open/close sound
 
 // movers are things like doors, plats, buttons, etc
 typedef enum {
 	MOVER_POS1,
 	MOVER_POS2,
 	MOVER_1TO2,
-	MOVER_2TO1
+	MOVER_2TO1,
+
+	MOVER_POS1ROTATE,
+	MOVER_POS2ROTATE,
+	MOVER_1TO2ROTATE,
+	MOVER_2TO1ROTATE
 } moverState_t;
+
+// RTCW door lock states
+typedef enum {
+	KEY_UNLOCKED_ENT = -2,
+	KEY_NONE = 0,
+	KEY_NUM_KEYS = 16,
+	KEY_LOCKED_TARGET = 98,
+	KEY_LOCKED_ENT = 99
+} doorKeyState_t;
 
 #define SP_PODIUM_MODEL		"models/mapobjects/podium/podium4.md3"
 
@@ -174,6 +190,20 @@ struct gentity_s {
 	float		random;
 
 	gitem_t		*item;			// for bonus items
+
+	// rotating & keyed mover state (RTCW func_door_rotating / doors)
+	float		angle;
+	float		closespeed;
+	vec3_t		rotate;
+	int			gDuration;
+	int			gDurationBack;
+	int			key;
+	int			soundPos3;
+	int			sound2to3;
+	int			sound3to2;
+	int			soundKicked;
+	int			soundKickedEnd;
+	qboolean	active;
 };
 
 
@@ -530,6 +560,7 @@ gentity_t *fire_prox( gentity_t *self, vec3_t start, vec3_t aimdir );
 //
 void G_RunMover( gentity_t *ent );
 void Touch_DoorTrigger( gentity_t *ent, gentity_t *other, trace_t *trace );
+void G_TryDoor( gentity_t *ent, gentity_t *other, gentity_t *activator );
 
 //
 // g_trigger.c

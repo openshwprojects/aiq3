@@ -1677,6 +1677,39 @@ void Cmd_SetViewpos_f( gentity_t *ent ) {
 	TeleportPlayer( ent, origin, angles );
 }
 
+/*
+=================
+Cmd_Activate_f
+
+Trace forward from the player's eye position to interact with RTCW doors
+=================
+*/
+void Cmd_Activate_f( gentity_t *ent ) {
+	vec3_t start, end, forward;
+	trace_t tr;
+	gentity_t *traceEnt;
+
+	if ( !ent || !ent->client || ent->health <= 0 ) {
+		return;
+	}
+
+	VectorCopy( ent->client->ps.origin, start );
+	start[2] += ent->client->ps.viewheight;
+	AngleVectors( ent->client->ps.viewangles, forward, NULL, NULL );
+	VectorMA( start, 96.0f, forward, end );
+
+	trap_Trace( &tr, start, NULL, NULL, end, ent->s.number, MASK_SOLID );
+	if ( tr.fraction >= 1.0f || tr.entityNum >= ENTITYNUM_WORLD ) {
+		return;
+	}
+
+	traceEnt = &g_entities[tr.entityNum];
+	if ( !Q_stricmp( traceEnt->classname, "func_door_rotating" ) ||
+		 !Q_stricmp( traceEnt->classname, "func_door" ) ) {
+		G_TryDoor( traceEnt, ent, ent );
+	}
+}
+
 
 
 /*
@@ -1815,6 +1848,10 @@ void ClientCommand( int clientNum ) {
 		Cmd_GameCommand_f( ent );
 	else if (Q_stricmp (cmd, "setviewpos") == 0)
 		Cmd_SetViewpos_f( ent );
+	else if (Q_stricmp (cmd, "activate") == 0 || Q_stricmp (cmd, "+activate") == 0)
+		Cmd_Activate_f( ent );
+	else if (Q_stricmp (cmd, "-activate") == 0)
+		return;
 	else if (Q_stricmp (cmd, "stats") == 0)
 		Cmd_Stats_f( ent );
 	else
