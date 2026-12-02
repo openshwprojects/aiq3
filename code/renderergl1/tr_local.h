@@ -357,6 +357,14 @@ typedef struct shader_s {
 	qboolean	noPicMip;				// for images that must always be full resolution
 	qboolean	noFog;					// RTCW nofog general shader directive
 
+	qboolean	hasSunParms;
+	vec3_t		shaderSunLight;
+	vec3_t		shaderSunDirection;
+	qboolean	hasRtcwFogVars;
+	fogParms_t	rtcwFogParms;
+	qboolean	rtcwFogClearScreen;
+	char		rtcwSunShaderName[MAX_QPATH];
+
 	fogPass_t	fogPass;				// draw a blended pass, possibly with depth test equals
 
 	qboolean	needsNormal;			// not all shaders will need all data to be gathered
@@ -746,6 +754,9 @@ typedef struct {
 
 	char		*entityString;
 	char		*entityParsePoint;
+
+	int			globalFogIndex;
+	qboolean	clearSkyToGlobalFog;
 } world_t;
 
 //======================================================================
@@ -942,6 +953,7 @@ typedef struct {
 
 	vec3_t					sunLight;			// from the sky shader for this level
 	vec3_t					sunDirection;
+	shader_t				*mapSunShader;
 
 	frontEndCounters_t		pc;
 	int						frontEndMsec;		// not in pc due to clearing issue

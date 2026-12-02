@@ -1547,9 +1547,9 @@ static	void R_LoadFogs( lump_t *l, lump_t *brushesLump, lump_t *sidesLump ) {
 	}
 	count = l->filelen / sizeof(*fogs);
 
-	// create fog structures for them
+	// create fog structures for them (+1 spare slot for optional RTCW global fogvars)
 	s_worldData.numfogs = count + 1;
-	s_worldData.fogs = ri.Hunk_Alloc ( s_worldData.numfogs*sizeof(*out), h_low);
+	s_worldData.fogs = ri.Hunk_Alloc ( ( s_worldData.numfogs + 1 ) * sizeof(*out), h_low);
 	out = s_worldData.fogs + 1;
 
 	if ( !count ) {
@@ -1781,6 +1781,81 @@ qboolean R_GetEntityToken( char *buffer, int size ) {
 	}
 }
 
+static void R_ApplyRtcwWorldShaderGlobals( void ) {
+	int i;
+	shader_t *skyShader = NULL;
+	qboolean skyIsSub = qtrue;
+	shader_t *fogShader = NULL;
+	qboolean fogIsSub = qtrue;
+	const char *sunShaderName = NULL;
+
+	for ( i = 0; i < s_worldData.numsurfaces; i++ ) {
+		shader_t *sh = s_worldData.surfaces[i].shader;
+		int nameLen;
+		qboolean isSub;
+
+		if ( !sh ) {
+			continue;
+		}
+		nameLen = (int)strlen( sh->name );
+		isSub = ( nameLen > 7 && !Q_stricmp( sh->name + nameLen - 7, "_skybox" ) );
+
+		if ( sh->isSky ) {
+			if ( !skyShader || ( skyIsSub && !isSub ) ) {
+				skyShader = sh;
+				skyIsSub = isSub;
+			}
+		}
+		if ( sh->hasRtcwFogVars ) {
+			if ( !fogShader || ( fogIsSub && !isSub ) || ( !fogShader->isSky && sh->isSky && !isSub ) ) {
+				fogShader = sh;
+				fogIsSub = isSub;
+			}
+		}
+		if ( sh->rtcwSunShaderName[0] && ( !sunShaderName || ( sh == skyShader ) ) ) {
+			sunShaderName = sh->rtcwSunShaderName;
+		}
+	}
+
+	if ( skyShader && skyShader->hasSunParms ) {
+		VectorCopy( skyShader->shaderSunLight, tr.sunLight );
+		VectorCopy( skyShader->shaderSunDirection, tr.sunDirection );
+	}
+
+	if ( sunShaderName && sunShaderName[0] ) {
+		tr.mapSunShader = R_FindShader( sunShaderName, LIGHTMAP_NONE, qtrue );
+	}
+
+	if ( fogShader ) {
+		fog_t *gfog = &s_worldData.fogs[s_worldData.numfogs];
+		int globalFogIndex = s_worldData.numfogs++;
+		float d;
+
+		s_worldData.globalFogIndex = globalFogIndex;
+		s_worldData.clearSkyToGlobalFog = fogShader->rtcwFogClearScreen;
+
+		gfog->originalBrushNumber = -1;
+		VectorSet( gfog->bounds[0], -65536.0f, -65536.0f, -65536.0f );
+		VectorSet( gfog->bounds[1],  65536.0f,  65536.0f,  65536.0f );
+		gfog->parms = fogShader->rtcwFogParms;
+		gfog->colorInt = ColorBytes4(
+			fogShader->rtcwFogParms.color[0] * tr.identityLight,
+			fogShader->rtcwFogParms.color[1] * tr.identityLight,
+			fogShader->rtcwFogParms.color[2] * tr.identityLight,
+			1.0f );
+		d = fogShader->rtcwFogParms.depthForOpaque < 1.0f ? 1.0f : fogShader->rtcwFogParms.depthForOpaque;
+		gfog->tcScale = 1.0f / ( d * 8.0f );
+		gfog->hasSurface = qfalse;
+
+		for ( i = 0; i < s_worldData.numsurfaces; i++ ) {
+			msurface_t *surf = &s_worldData.surfaces[i];
+			if ( surf->fogIndex == 0 && surf->shader && !surf->shader->isSky && !surf->shader->noFog ) {
+				surf->fogIndex = globalFogIndex;
+			}
+		}
+	}
+}
+
 /*
 =================
 RE_LoadWorldMap
@@ -1800,6 +1875,8 @@ void RE_LoadWorldMap( const char *name ) {
 	if ( tr.worldMapLoaded ) {
 		ri.Error( ERR_DROP, "ERROR: attempted to redundantly load world map" );
 	}
+
+	tr.mapSunShader = NULL;
 
 	// set default sun direction to be used if it isn't
 	// overridden by a shader
@@ -1856,6 +1933,7 @@ void RE_LoadWorldMap( const char *name ) {
 	R_LoadVisibility( &header->lumps[LUMP_VISIBILITY] );
 	R_LoadEntities( &header->lumps[LUMP_ENTITIES] );
 	R_LoadLightGrid( &header->lumps[LUMP_LIGHTGRID] );
+	R_ApplyRtcwWorldShaderGlobals();
 
 	s_worldData.dataSize = (byte *)ri.Hunk_Alloc(0, h_low) - startMarker;
 

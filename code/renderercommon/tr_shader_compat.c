@@ -205,9 +205,12 @@ rtcwShaderParmResult_t R_ParseRtcwGeneralShaderParm(
 	char **text,
 	qboolean *noMipMaps,
 	qboolean *noPicMip,
-	qboolean *noFog )
+	qboolean *noFog,
+	rtcwFogVars_t *outFogVars,
+	char *outSunShaderName,
+	int outSunShaderNameSize )
 {
-	vec3_t dummyColor;
+	vec3_t parsedColor;
 	char *arg;
 
 	if ( !Q_stricmp( token, "nomipmap" ) ) {
@@ -228,18 +231,51 @@ rtcwShaderParmResult_t R_ParseRtcwGeneralShaderParm(
 	if ( !Q_stricmp( token, "nocompress" ) ) {
 		return RTCW_SHDPARM_HANDLED;
 	}
-	if ( !Q_stricmp( token, "fogvars" ) ||
-		 !Q_stricmp( token, "skyfogvars" ) ||
+	if ( !Q_stricmp( token, "fogvars" ) ) {
+		float fogVal;
+
+		if ( !R_ParseParenVec3( shaderName, text, parsedColor ) ) {
+			return RTCW_SHDPARM_INVALID;
+		}
+		arg = COM_ParseExt( text, qfalse );
+		fogVal = arg[0] ? (float)atof( arg ) : 0.0f;
+		if ( outFogVars && fogVal > 0.0f ) {
+			VectorCopy( parsedColor, outFogVars->color );
+			/*
+			 * RTCW fogvars < 1.0 specifies GL_EXP density (1 - exp(-density * dist)),
+			 * while >= 1.0 specifies linear far distance. Mapping GL_EXP density via
+			 * depthForOpaque = 2.5 / density aligns Q3's sqrt(dist / d) fog table to
+			 * 1 - exp(-1) = 0.632 at dist = 1 / density.
+			 */
+			outFogVars->depthForOpaque = ( fogVal >= 1.0f ) ? fogVal : ( 2.5f / fogVal );
+			outFogVars->clearScreen = qtrue;
+			outFogVars->active = qtrue;
+		}
+		SkipRestOfLine( text );
+		return RTCW_SHDPARM_HANDLED;
+	}
+	if ( !Q_stricmp( token, "skyfogvars" ) ||
 		 !Q_stricmp( token, "waterfogvars" ) ) {
-		if ( !R_ParseParenVec3( shaderName, text, dummyColor ) ) {
+		if ( !R_ParseParenVec3( shaderName, text, parsedColor ) ) {
 			return RTCW_SHDPARM_INVALID;
 		}
 		COM_ParseExt( text, qfalse );
 		SkipRestOfLine( text );
 		return RTCW_SHDPARM_HANDLED;
 	}
-	if ( !Q_stricmp( token, "sunshader" ) ||
-		 !Q_stricmp( token, "lightgridmulamb" ) ||
+	if ( !Q_stricmp( token, "sunshader" ) ) {
+		arg = COM_ParseExt( text, qfalse );
+		if ( !arg[0] ) {
+			ri.Printf( PRINT_WARNING, "WARNING: missing shader name for 'sunshader' in '%s'\n", shaderName );
+			return RTCW_SHDPARM_HANDLED;
+		}
+		if ( outSunShaderName && outSunShaderNameSize > 0 ) {
+			Q_strncpyz( outSunShaderName, arg, outSunShaderNameSize );
+		}
+		SkipRestOfLine( text );
+		return RTCW_SHDPARM_HANDLED;
+	}
+	if ( !Q_stricmp( token, "lightgridmulamb" ) ||
 		 !Q_stricmp( token, "lightgridmuldir" ) ||
 		 !Q_stricmp( token, "cloudparms" ) ) {
 		SkipRestOfLine( text );
@@ -327,4 +363,77 @@ qboolean R_ParseRtcwAlphaGenNormalZFade(
 		outZFadeBounds[1] = 1.0f;
 	}
 	return qtrue;
+}
+
+const char *R_NormalizeRtcwRgbGenToken( const char *token )
+{
+	if ( !Q_stricmp( token, "diffuse" ) ) {
+		return "lightingDiffuse";
+	}
+	if ( !Q_stricmp( token, "idenity" ) ) {
+		return "identity";
+	}
+	if ( !Q_stricmp( token, "vertx" ) ) {
+		return "vertex";
+	}
+	return token;
+}
+
+qboolean R_IsRtcwAdditiveBlendAlias( const char *token )
+{
+	return ( Q_stricmp( token, "gl_add" ) == 0 );
+}
+
+qboolean R_IsRtcwDepthFuncDisable( const char *token )
+{
+	return ( Q_stricmp( token, "disable" ) == 0 );
+}
+
+void R_NormalizeShaderPath( const char *in, char *out, int outSize )
+{
+	int i;
+
+	if ( outSize <= 0 ) {
+		return;
+	}
+	if ( !in ) {
+		out[0] = '\0';
+		return;
+	}
+	for ( i = 0; in[i] && i < outSize - 1; i++ ) {
+		out[i] = ( in[i] == '\\' ) ? '/' : in[i];
+	}
+	out[i] = '\0';
+}
+
+qboolean R_ResolveRtcwFallbackImagePath( const char *normalizedPath, char *outFallback, int outSize )
+{
+	const char *baseName;
+
+	if ( !normalizedPath || !normalizedPath[0] || !outFallback || outSize <= 1 ) {
+		return qfalse;
+	}
+
+	/*
+	 * RTCW mp_pak0.pk3 overrides 'notebook1' with 'ui_mp/assets/notebook1.tga',
+	 * while the shipped image in pak0.pk3 resides at 'ui/assets/notebook1.jpg'.
+	 */
+	if ( !Q_stricmpn( normalizedPath, "ui_mp/", 6 ) ) {
+		Com_sprintf( outFallback, outSize, "ui/%s", normalizedPath + 6 );
+		return qtrue;
+	}
+
+	/*
+	 * RTCW secretdocs model references 'models\multiplayer\secretdocs\wood_m12.tga',
+	 * whereas pak0.pk3 ships 'textures/wood/wood_m12.jpg'.
+	 */
+	if ( !Q_stricmpn( normalizedPath, "models/", 7 ) ) {
+		baseName = COM_SkipPath( (char *)normalizedPath );
+		if ( !Q_stricmpn( baseName, "wood_m12.", 9 ) || !Q_stricmp( baseName, "wood_m12" ) ) {
+			Com_sprintf( outFallback, outSize, "textures/wood/%s", baseName );
+			return qtrue;
+		}
+	}
+
+	return qfalse;
 }

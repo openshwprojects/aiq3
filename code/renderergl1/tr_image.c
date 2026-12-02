@@ -21,6 +21,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 // tr_image.c
 #include "tr_local.h"
+#include "../renderercommon/tr_shader_compat.h"
 
 static byte			 s_intensitytable[256];
 static unsigned char s_gammatable[256];
@@ -1029,22 +1030,25 @@ image_t	*R_FindImageFile( const char *name, imgType_t type, imgFlags_t flags )
 	int		width, height;
 	byte	*pic;
 	long	hash;
+	char	normName[MAX_QPATH];
+	char	altPath[MAX_QPATH];
 
 	if (!name) {
 		return NULL;
 	}
 
-	hash = generateHashValue(name);
+	R_NormalizeShaderPath( name, normName, sizeof( normName ) );
+	hash = generateHashValue(normName);
 
 	//
 	// see if the image is already loaded
 	//
 	for (image=hashTable[hash]; image; image=image->next) {
-		if ( !strcmp( name, image->imgName ) ) {
+		if ( !strcmp( normName, image->imgName ) ) {
 			// the white image can be used with any set of parms, but other mismatches are errors
-			if ( strcmp( name, "*white" ) ) {
+			if ( strcmp( normName, "*white" ) ) {
 				if ( image->flags != flags ) {
-					ri.Printf( PRINT_DEVELOPER, "WARNING: reused image %s with mixed flags (%i vs %i)\n", name, image->flags, flags );
+					ri.Printf( PRINT_DEVELOPER, "WARNING: reused image %s with mixed flags (%i vs %i)\n", normName, image->flags, flags );
 				}
 			}
 			return image;
@@ -1054,12 +1058,15 @@ image_t	*R_FindImageFile( const char *name, imgType_t type, imgFlags_t flags )
 	//
 	// load the pic from disk
 	//
-	R_LoadImage( name, &pic, &width, &height );
+	R_LoadImage( normName, &pic, &width, &height );
+	if ( pic == NULL && R_ResolveRtcwFallbackImagePath( normName, altPath, sizeof( altPath ) ) ) {
+		R_LoadImage( altPath, &pic, &width, &height );
+	}
 	if ( pic == NULL ) {
 		return NULL;
 	}
 
-	image = R_CreateImage( ( char * ) name, pic, width, height, type, flags, 0 );
+	image = R_CreateImage( normName, pic, width, height, type, flags, 0 );
 	ri.Free( pic );
 	return image;
 }

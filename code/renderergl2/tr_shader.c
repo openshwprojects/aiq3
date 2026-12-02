@@ -871,6 +871,10 @@ static qboolean ParseStage( shaderStage_t *stage, char **text )
 			{
 				depthFuncBits = GLS_DEPTHFUNC_EQUAL;
 			}
+			else if ( R_IsRtcwDepthFuncDisable( token ) )
+			{
+				depthFuncBits = GLS_DEPTHTEST_DISABLE;
+			}
 			else
 			{
 				ri.Printf( PRINT_WARNING, "WARNING: unknown depthfunc '%s' in shader '%s'\n", token, shader.name );
@@ -906,7 +910,7 @@ static qboolean ParseStage( shaderStage_t *stage, char **text )
 				continue;
 			}
 			// check for "simple" blends first
-			if ( !Q_stricmp( token, "add" ) ) {
+			if ( !Q_stricmp( token, "add" ) || R_IsRtcwAdditiveBlendAlias( token ) ) {
 				blendSrcBits = GLS_SRCBLEND_ONE;
 				blendDstBits = GLS_DSTBLEND_ONE;
 			} else if ( !Q_stricmp( token, "filter" ) ) {
@@ -1189,6 +1193,7 @@ static qboolean ParseStage( shaderStage_t *stage, char **text )
 				ri.Printf( PRINT_WARNING, "WARNING: missing parameters for rgbGen in shader '%s'\n", shader.name );
 				continue;
 			}
+			token = (char *)R_NormalizeRtcwRgbGenToken( token );
 
 			if ( !Q_stricmp( token, "wave" ) )
 			{
@@ -1884,6 +1889,10 @@ static qboolean ParseShader( char **text )
 			tr.sunDirection[1] = sin( a ) * cos( b );
 			tr.sunDirection[2] = sin( b );
 
+			shader.hasSunParms = qtrue;
+			VectorCopy( tr.sunLight, shader.shaderSunLight );
+			VectorCopy( tr.sunDirection, shader.shaderSunDirection );
+
 			if (isGL2Sun)
 			{
 				token = COM_ParseExt( text, qfalse );
@@ -2059,13 +2068,35 @@ static qboolean ParseShader( char **text )
 		}
 		else
 		{
-			rtcwShaderParmResult_t rtcwRes = R_ParseRtcwGeneralShaderParm(
+			rtcwFogVars_t rtcwFog;
+			rtcwShaderParmResult_t rtcwRes;
+
+			Com_Memset( &rtcwFog, 0, sizeof( rtcwFog ) );
+			rtcwRes = R_ParseRtcwGeneralShaderParm(
 				shader.name,
 				token,
 				text,
 				&shader.noMipMaps,
 				&shader.noPicMip,
-				&shader.noFog );
+				&shader.noFog,
+				&rtcwFog,
+				shader.rtcwSunShaderName,
+				sizeof( shader.rtcwSunShaderName ) );
+			if ( rtcwFog.active ) {
+				shader.hasRtcwFogVars = qtrue;
+				VectorCopy( rtcwFog.color, shader.rtcwFogParms.color );
+				if ( r_greyscale->integer ) {
+					float luminance = LUMA( shader.rtcwFogParms.color[0], shader.rtcwFogParms.color[1], shader.rtcwFogParms.color[2] );
+					VectorSet( shader.rtcwFogParms.color, luminance, luminance, luminance );
+				} else if ( r_greyscale->value ) {
+					float luminance = LUMA( shader.rtcwFogParms.color[0], shader.rtcwFogParms.color[1], shader.rtcwFogParms.color[2] );
+					shader.rtcwFogParms.color[0] = LERP( shader.rtcwFogParms.color[0], luminance, r_greyscale->value );
+					shader.rtcwFogParms.color[1] = LERP( shader.rtcwFogParms.color[1], luminance, r_greyscale->value );
+					shader.rtcwFogParms.color[2] = LERP( shader.rtcwFogParms.color[2], luminance, r_greyscale->value );
+				}
+				shader.rtcwFogParms.depthForOpaque = rtcwFog.depthForOpaque;
+				shader.rtcwFogClearScreen = rtcwFog.clearScreen;
+			}
 			if ( rtcwRes == RTCW_SHDPARM_HANDLED ) {
 				continue;
 			} else if ( rtcwRes == RTCW_SHDPARM_SKY_ALIAS ) {
@@ -3377,6 +3408,7 @@ default shader if the real one can't be found.
 ==================
 */
 shader_t *R_FindShaderByName( const char *name ) {
+	char		normName[MAX_QPATH];
 	char		strippedName[MAX_QPATH];
 	int			hash;
 	shader_t	*sh;
@@ -3385,7 +3417,8 @@ shader_t *R_FindShaderByName( const char *name ) {
 		return tr.defaultShader;
 	}
 
-	COM_StripExtension(name, strippedName, sizeof(strippedName));
+	R_NormalizeShaderPath( name, normName, sizeof( normName ) );
+	COM_StripExtension(normName, strippedName, sizeof(strippedName));
 
 	hash = generateHashValue(strippedName, FILE_HASH_SIZE);
 
@@ -3440,6 +3473,7 @@ shader_t *R_FindShader( const char *name, int lightmapIndex, qboolean mipRawImag
 }
 
 shader_t *R_FindShaderEx( const char *name, int lightmapIndex, qboolean mipRawImage, int realLightmapIndex ) {
+	char		normName[MAX_QPATH];
 	char		strippedName[MAX_QPATH];
 	int			hash;
 	char		*shaderText;
@@ -3460,7 +3494,8 @@ shader_t *R_FindShaderEx( const char *name, int lightmapIndex, qboolean mipRawIm
 		lightmapIndex = LIGHTMAP_BY_VERTEX;
 	}
 
-	COM_StripExtension(name, strippedName, sizeof(strippedName));
+	R_NormalizeShaderPath( name, normName, sizeof( normName ) );
+	COM_StripExtension(normName, strippedName, sizeof(strippedName));
 
 	hash = generateHashValue(strippedName, FILE_HASH_SIZE);
 

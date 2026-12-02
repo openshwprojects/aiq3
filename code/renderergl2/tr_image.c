@@ -21,6 +21,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 // tr_image.c
 #include "tr_local.h"
+#include "../renderercommon/tr_shader_compat.h"
 
 #include "tr_dsa.h"
 
@@ -2520,22 +2521,25 @@ image_t	*R_FindImageFile( const char *name, imgType_t type, imgFlags_t flags )
 	int picNumMips;
 	long	hash;
 	imgFlags_t checkFlagsTrue, checkFlagsFalse;
+	char	normName[MAX_QPATH];
+	char	altPath[MAX_QPATH];
 
 	if (!name) {
 		return NULL;
 	}
 
-	hash = generateHashValue(name);
+	R_NormalizeShaderPath( name, normName, sizeof( normName ) );
+	hash = generateHashValue(normName);
 
 	//
 	// see if the image is already loaded
 	//
 	for (image=hashTable[hash]; image; image=image->next) {
-		if ( !strcmp( name, image->imgName ) ) {
+		if ( !strcmp( normName, image->imgName ) ) {
 			// the white image can be used with any set of parms, but other mismatches are errors
-			if ( strcmp( name, "*white" ) ) {
+			if ( strcmp( normName, "*white" ) ) {
 				if ( image->flags != flags ) {
-					ri.Printf( PRINT_DEVELOPER, "WARNING: reused image %s with mixed flags (%i vs %i)\n", name, image->flags, flags );
+					ri.Printf( PRINT_DEVELOPER, "WARNING: reused image %s with mixed flags (%i vs %i)\n", normName, image->flags, flags );
 				}
 			}
 			return image;
@@ -2545,7 +2549,10 @@ image_t	*R_FindImageFile( const char *name, imgType_t type, imgFlags_t flags )
 	//
 	// load the pic from disk
 	//
-	R_LoadImage( name, &pic, &width, &height, &picFormat, &picNumMips );
+	R_LoadImage( normName, &pic, &width, &height, &picFormat, &picNumMips );
+	if ( pic == NULL && R_ResolveRtcwFallbackImagePath( normName, altPath, sizeof( altPath ) ) ) {
+		R_LoadImage( altPath, &pic, &width, &height, &picFormat, &picNumMips );
+	}
 	if ( pic == NULL ) {
 		return NULL;
 	}
@@ -2562,7 +2569,7 @@ image_t	*R_FindImageFile( const char *name, imgType_t type, imgFlags_t flags )
 
 		normalFlags = (flags & ~IMGFLAG_GENNORMALMAP) | IMGFLAG_NOLIGHTSCALE;
 
-		COM_StripExtension(name, normalName, MAX_QPATH);
+		COM_StripExtension(normName, normalName, MAX_QPATH);
 		Q_strcat(normalName, MAX_QPATH, "_n");
 
 		// find normalmap in case it's there
@@ -2670,7 +2677,7 @@ image_t	*R_FindImageFile( const char *name, imgType_t type, imgFlags_t flags )
 			flags &= ~IMGFLAG_MIPMAP;
 	}
 
-	image = R_CreateImage2( ( char * ) name, pic, width, height, picFormat, picNumMips, type, flags, 0 );
+	image = R_CreateImage2( normName, pic, width, height, picFormat, picNumMips, type, flags, 0 );
 	ri.Free( pic );
 	return image;
 }

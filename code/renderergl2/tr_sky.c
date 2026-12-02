@@ -809,6 +809,10 @@ void RB_DrawSun( float scale, shader_t *shader ) {
 	float		dist;
 	vec3_t		origin, vec1, vec2;
 
+	if ( !shader ) {
+		return;
+	}
+
 	if ( !backEnd.skyRenderedThisView ) {
 		return;
 	}

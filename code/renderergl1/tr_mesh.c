@@ -256,6 +256,9 @@ int R_ComputeFogNum( md3Header_t *header, trRefEntity_t *ent ) {
 	md3Frame = ( md3Frame_t * ) ( ( byte * ) header + header->ofsFrames ) + ent->e.frame;
 	VectorAdd( ent->e.origin, md3Frame->localOrigin, localOrigin );
 	for ( i = 1 ; i < tr.world->numfogs ; i++ ) {
+		if ( i == tr.world->globalFogIndex ) {
+			continue;
+		}
 		fog = &tr.world->fogs[i];
 		for ( j = 0 ; j < 3 ; j++ ) {
 			if ( localOrigin[j] - md3Frame->radius >= fog->bounds[1][j] ) {
@@ -268,6 +271,10 @@ int R_ComputeFogNum( md3Header_t *header, trRefEntity_t *ent ) {
 		if ( j == 3 ) {
 			return i;
 		}
+	}
+
+	if ( tr.world->globalFogIndex > 0 && !( ent->e.renderfx & RF_DEPTHHACK ) ) {
+		return tr.world->globalFogIndex;
 	}
 
 	return 0;

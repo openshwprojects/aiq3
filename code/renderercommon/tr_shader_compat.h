@@ -29,6 +29,13 @@ typedef enum {
 	RTCW_STGMAP_SKIP_STAGE_LINE
 } rtcwStageMapResult_t;
 
+typedef struct {
+	qboolean active;
+	vec3_t color;
+	float depthForOpaque;
+	qboolean clearScreen;
+} rtcwFogVars_t;
+
 int R_SanitizeShaderText( const char *filename, const char *src, char *dst, int dstSize );
 
 qboolean R_ParseRtcwSurfaceParm( const char *token, int *surfaceFlags, int *contentFlags );
@@ -39,7 +46,10 @@ rtcwShaderParmResult_t R_ParseRtcwGeneralShaderParm(
 	char **text,
 	qboolean *noMipMaps,
 	qboolean *noPicMip,
-	qboolean *noFog );
+	qboolean *noFog,
+	rtcwFogVars_t *outFogVars,
+	char *outSunShaderName,
+	int outSunShaderNameSize );
 
 rtcwStageMapResult_t R_ClassifyRtcwStageMapToken(
 	const char *token,
@@ -50,5 +60,12 @@ qboolean R_ParseRtcwAlphaGenNormalZFade(
 	char **text,
 	byte *outAlphaByte,
 	float outZFadeBounds[2] );
+
+const char *R_NormalizeRtcwRgbGenToken( const char *token );
+qboolean R_IsRtcwAdditiveBlendAlias( const char *token );
+qboolean R_IsRtcwDepthFuncDisable( const char *token );
+
+void R_NormalizeShaderPath( const char *in, char *out, int outSize );
+qboolean R_ResolveRtcwFallbackImagePath( const char *normalizedPath, char *outFallback, int outSize );
 
 #endif

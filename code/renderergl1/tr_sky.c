@@ -734,6 +734,10 @@ void RB_DrawSun( float scale, shader_t *shader ) {
 	vec3_t		origin, vec1, vec2;
 	byte		sunColor[4] = { 255, 255, 255, 255 };
 
+	if ( !shader ) {
+		return;
+	}
+
 	if ( !backEnd.skyRenderedThisView ) {
 		return;
 	}

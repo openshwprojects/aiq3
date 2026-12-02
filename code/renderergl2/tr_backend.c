@@ -378,8 +378,22 @@ void RB_BeginDrawingView (void) {
 	{
 		clearBits |= GL_COLOR_BUFFER_BIT;
 	}
+	else if ( !( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) &&
+	          !( backEnd.viewParms.flags & VPF_DEPTHSHADOW ) &&
+	          !r_fastsky->integer &&
+	          tr.world && tr.world->globalFogIndex > 0 && tr.world->clearSkyToGlobalFog )
+	{
+		const fog_t *gfog = &tr.world->fogs[tr.world->globalFogIndex];
+		const unsigned char *fc = (const unsigned char *)&gfog->colorInt;
+		clearBits |= GL_COLOR_BUFFER_BIT;
+		qglClearColor( fc[0] / 255.0f, fc[1] / 255.0f, fc[2] / 255.0f, 1.0f );
+	}
 
 	qglClear( clearBits );
+	if ( clearBits & GL_COLOR_BUFFER_BIT )
+	{
+		qglClearColor( 0.0f, 0.0f, 0.0f, 1.0f );
+	}
 
 	if ( ( backEnd.refdef.rdflags & RDF_HYPERSPACE ) )
 	{
@@ -1150,7 +1164,11 @@ const void	*RB_DrawSurfs( const void *data ) {
 
 		if (r_drawSun->integer)
 		{
-			RB_DrawSun(0.1f, tr.sunShader);
+			RB_DrawSun( tr.mapSunShader ? 0.2f : 0.1f, tr.mapSunShader ? tr.mapSunShader : tr.sunShader );
+		}
+		else if ( tr.mapSunShader != NULL )
+		{
+			RB_DrawSun( 0.2f, tr.mapSunShader );
 		}
 
 		if (glRefConfig.framebufferObject && r_drawSunRays->integer)

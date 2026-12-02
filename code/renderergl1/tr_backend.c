@@ -454,7 +454,17 @@ void RB_BeginDrawingView (void) {
 		qglClearColor( 0.0f, 0.0f, 0.0f, 1.0f );	// FIXME: get color of sky
 #endif
 	}
+	else if ( !( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) && tr.world && tr.world->globalFogIndex > 0 && tr.world->clearSkyToGlobalFog )
+	{
+		const fog_t *gfog = &tr.world->fogs[tr.world->globalFogIndex];
+		const unsigned char *fc = (const unsigned char *)&gfog->colorInt;
+		clearBits |= GL_COLOR_BUFFER_BIT;
+		qglClearColor( fc[0] / 255.0f, fc[1] / 255.0f, fc[2] / 255.0f, 1.0f );
+	}
 	qglClear( clearBits );
+	if ( clearBits & GL_COLOR_BUFFER_BIT ) {
+		qglClearColor( 0.0f, 0.0f, 0.0f, 1.0f );
+	}
 
 	if ( ( backEnd.refdef.rdflags & RDF_HYPERSPACE ) )
 	{
@@ -669,8 +679,10 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 		qglDepthRange (0, 1);
 	}
 
-	if (r_drawSun->integer) {
-		RB_DrawSun(0.1f, tr.sunShader);
+	if ( r_drawSun->integer ) {
+		RB_DrawSun( tr.mapSunShader ? 0.2f : 0.1f, tr.mapSunShader ? tr.mapSunShader : tr.sunShader );
+	} else if ( tr.mapSunShader != NULL ) {
+		RB_DrawSun( 0.2f, tr.mapSunShader );
 	}
 
 	// darken down any stencil shadows
