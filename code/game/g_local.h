@@ -64,7 +64,11 @@ typedef enum {
 	MOVER_POS1ROTATE,
 	MOVER_POS2ROTATE,
 	MOVER_1TO2ROTATE,
-	MOVER_2TO1ROTATE
+	MOVER_2TO1ROTATE,
+
+	MOVER_POS3,
+	MOVER_2TO3,
+	MOVER_3TO2
 } moverState_t;
 
 // RTCW door lock states
@@ -194,6 +198,8 @@ struct gentity_s {
 	// rotating & keyed mover state (RTCW func_door_rotating / doors)
 	float		angle;
 	float		closespeed;
+	float		delay;
+	vec3_t		pos3;
 	vec3_t		rotate;
 	int			gDuration;
 	int			gDurationBack;
@@ -560,6 +566,7 @@ gentity_t *fire_prox( gentity_t *self, vec3_t start, vec3_t aimdir );
 //
 void G_RunMover( gentity_t *ent );
 void Touch_DoorTrigger( gentity_t *ent, gentity_t *other, trace_t *trace );
+void Use_BinaryMover( gentity_t *ent, gentity_t *other, gentity_t *activator );
 void G_TryDoor( gentity_t *ent, gentity_t *other, gentity_t *activator );
 
 //

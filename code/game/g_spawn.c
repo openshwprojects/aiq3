@@ -101,6 +101,7 @@ field_t fields[] = {
 	{"message", FOFS(message), F_STRING},
 	{"team", FOFS(team), F_STRING},
 	{"wait", FOFS(wait), F_FLOAT},
+	{"delay", FOFS(delay), F_FLOAT},
 	{"random", FOFS(random), F_FLOAT},
 	{"count", FOFS(count), F_INT},
 	{"health", FOFS(health), F_INT},
@@ -135,6 +136,8 @@ void SP_func_pendulum( gentity_t *ent );
 void SP_func_button (gentity_t *ent);
 void SP_func_door (gentity_t *ent);
 void SP_func_door_rotating (gentity_t *ent);
+void SP_func_secret (gentity_t *ent);
+void SP_func_invisible_user (gentity_t *ent);
 void SP_func_train (gentity_t *ent);
 void SP_func_timer (gentity_t *self);
 
@@ -200,6 +203,8 @@ spawn_t	spawns[] = {
 	{"func_button", SP_func_button},
 	{"func_door", SP_func_door},
 	{"func_door_rotating", SP_func_door_rotating},
+	{"func_secret", SP_func_secret},
+	{"func_invisible_user", SP_func_invisible_user},
 	{"func_static", SP_func_static},
 	{"func_rotating", SP_func_rotating},
 	{"func_bobbing", SP_func_bobbing},

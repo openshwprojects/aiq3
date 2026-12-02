@@ -530,9 +530,30 @@ void SetMoverState( gentity_t *ent, moverState_t moverState, int time ) {
 		VectorCopy( ent->pos2, ent->s.pos.trBase );
 		ent->s.pos.trType = TR_STATIONARY;
 		break;
+	case MOVER_POS3:
+		VectorCopy( ent->pos3, ent->s.pos.trBase );
+		ent->s.pos.trType = TR_STATIONARY;
+		break;
+	case MOVER_2TO3:
+		VectorCopy( ent->pos2, ent->s.pos.trBase );
+		VectorSubtract( ent->pos3, ent->pos2, delta );
+		f = 1000.0 / ent->s.pos.trDuration;
+		VectorScale( delta, f, ent->s.pos.trDelta );
+		ent->s.pos.trType = TR_LINEAR_STOP;
+		break;
+	case MOVER_3TO2:
+		VectorCopy( ent->pos3, ent->s.pos.trBase );
+		VectorSubtract( ent->pos2, ent->pos3, delta );
+		f = 1000.0 / ent->s.pos.trDuration;
+		VectorScale( delta, f, ent->s.pos.trDelta );
+		ent->s.pos.trType = TR_LINEAR_STOP;
+		break;
 	case MOVER_1TO2:
 		VectorCopy( ent->pos1, ent->s.pos.trBase );
 		VectorSubtract( ent->pos2, ent->pos1, delta );
+		if ( ent->closespeed > 0 && ent->gDuration > 0 ) {
+			ent->s.pos.trDuration = ent->gDuration;
+		}
 		f = 1000.0 / ent->s.pos.trDuration;
 		VectorScale( delta, f, ent->s.pos.trDelta );
 		ent->s.pos.trType = TR_LINEAR_STOP;
@@ -540,6 +561,9 @@ void SetMoverState( gentity_t *ent, moverState_t moverState, int time ) {
 	case MOVER_2TO1:
 		VectorCopy( ent->pos2, ent->s.pos.trBase );
 		VectorSubtract( ent->pos1, ent->pos2, delta );
+		if ( ent->closespeed > 0 && ent->gDurationBack > 0 ) {
+			ent->s.pos.trDuration = ent->gDurationBack;
+		}
 		f = 1000.0 / ent->s.pos.trDuration;
 		VectorScale( delta, f, ent->s.pos.trDelta );
 		ent->s.pos.trType = TR_LINEAR_STOP;
@@ -674,7 +698,7 @@ void ReturnToPos1( gentity_t *ent ) {
 	MatchTeam( ent, MOVER_2TO1, level.time );
 
 	// looping sound
-	ent->s.loopSound = ent->soundLoop;
+	ent->s.loopSound = ent->sound3to2 ? ent->sound3to2 : ent->soundLoop;
 
 	// starting sound
 	if ( ent->sound2to1 ) {
@@ -813,7 +837,7 @@ void Use_BinaryMover( gentity_t *ent, gentity_t *other, gentity_t *activator ) {
 		}
 
 		// looping sound
-		ent->s.loopSound = ent->soundLoop;
+		ent->s.loopSound = ent->sound2to3 ? ent->sound2to3 : ent->soundLoop;
 
 		// open areaportal
 		if ( ent->teammaster == ent || !ent->teammaster ) {
@@ -982,6 +1006,15 @@ void InitMover( gentity_t *ent ) {
 	ent->s.pos.trDuration = distance * 1000 / ent->speed;
 	if ( ent->s.pos.trDuration <= 0 ) {
 		ent->s.pos.trDuration = 1;
+	}
+	ent->gDuration = ent->s.pos.trDuration;
+	if ( ent->closespeed > 0 ) {
+		ent->gDurationBack = (int)( distance * 1000.0f / ent->closespeed );
+		if ( ent->gDurationBack <= 0 ) {
+			ent->gDurationBack = 1;
+		}
+	} else {
+		ent->gDurationBack = ent->gDuration;
 	}
 }
 
@@ -1180,13 +1213,35 @@ static void DoorSetSounds( gentity_t *ent, int doortype, qboolean isRotating ) {
 	ent->sound2to1 = G_DoorSoundIndex( doortype, "close" );
 	ent->soundPos1 = G_DoorSoundIndex( doortype, "endc" );
 	ent->sound2to3 = G_DoorSoundIndex( doortype, "loopo" );
+	if ( !ent->sound2to3 ) {
+		ent->sound2to3 = G_DoorSoundIndex( doortype, "loop" );
+	}
 	ent->sound3to2 = G_DoorSoundIndex( doortype, "loopc" );
+	if ( !ent->sound3to2 ) {
+		ent->sound3to2 = G_DoorSoundIndex( doortype, "loop" );
+	}
 	ent->soundPos3 = G_DoorSoundIndex( doortype, "locked" );
 
 	if ( isRotating ) {
 		ent->soundKicked = G_DoorSoundIndex( doortype, "kicked" );
 		ent->soundKickedEnd = G_DoorSoundIndex( doortype, "kickedend" );
 	}
+}
+
+static void Door_reverse_sounds( gentity_t *ent ) {
+	int stemp;
+
+	stemp = ent->sound1to2;
+	ent->sound1to2 = ent->sound2to1;
+	ent->sound2to1 = stemp;
+
+	stemp = ent->soundPos1;
+	ent->soundPos1 = ent->soundPos2;
+	ent->soundPos2 = stemp;
+
+	stemp = ent->sound2to3;
+	ent->sound2to3 = ent->sound3to2;
+	ent->sound3to2 = stemp;
 }
 
 void Blocked_DoorRotate( gentity_t *ent, gentity_t *other ) {
@@ -1322,8 +1377,8 @@ void G_TryDoor( gentity_t *ent, gentity_t *other, gentity_t *activator ) {
 	}
 
 	if ( ent->s.apos.trType == TR_STATIONARY && ent->s.pos.trType == TR_STATIONARY ) {
-		if ( ent->moverState == MOVER_POS2ROTATE || ent->moverState == MOVER_POS2 ) {
-			// Manual toggle/close when already open
+		if ( ( ent->moverState == MOVER_POS2ROTATE || ent->moverState == MOVER_POS2 ) && !( ent->flags & FL_TOGGLE ) ) {
+			// Manual close when already open; non-toggle button re-triggers refresh wait timer
 			if ( other == activator ) {
 				if ( ent->teammaster && ent->team && ent != ent->teammaster ) {
 					if ( ent->teammaster->moverState == MOVER_POS2ROTATE ) {
@@ -1338,6 +1393,8 @@ void G_TryDoor( gentity_t *ent, gentity_t *other, gentity_t *activator ) {
 						ReturnToPos1( ent );
 					}
 				}
+			} else {
+				Use_BinaryMover( ent, other, activator );
 			}
 			return;
 		}
@@ -1527,9 +1584,16 @@ void SP_func_door (gentity_t *ent) {
 	float	distance;
 	vec3_t	size;
 	float	lip;
+	int		key, doortype;
+	qboolean hasKey;
 
-	ent->sound1to2 = ent->sound2to1 = G_SoundIndex("sound/movers/doors/dr1_strt.wav");
-	ent->soundPos1 = ent->soundPos2 = G_SoundIndex("sound/movers/doors/dr1_end.wav");
+	G_SpawnInt( "type", "0", &doortype );
+	if ( doortype ) {
+		DoorSetSounds( ent, doortype, qfalse );
+	} else {
+		ent->sound1to2 = ent->sound2to1 = G_SoundIndexIfExists( "sound/movers/doors/dr1_strt.wav" );
+		ent->soundPos1 = ent->soundPos2 = G_SoundIndexIfExists( "sound/movers/doors/dr1_end.wav" );
+	}
 
 	ent->blocked = Blocked_Door;
 
@@ -1541,6 +1605,21 @@ void SP_func_door (gentity_t *ent) {
 	if (!ent->wait)
 		ent->wait = 2;
 	ent->wait *= 1000;
+
+	hasKey = G_SpawnInt( "key", "", &key );
+	if ( hasKey ) {
+		if ( key == -1 ) {
+			ent->key = KEY_LOCKED_ENT;
+		} else if ( key > KEY_NUM_KEYS || key < KEY_NONE ) {
+			ent->key = KEY_UNLOCKED_ENT;
+		} else {
+			ent->key = key;
+		}
+	} else if ( doortype || ( ent->spawnflags & 2 ) ) {
+		ent->key = KEY_UNLOCKED_ENT;
+	} else {
+		ent->key = KEY_NONE;
+	}
 
 	// default lip of 8 units
 	G_SpawnFloat( "lip", "8", &lip );
@@ -1568,6 +1647,20 @@ void SP_func_door (gentity_t *ent) {
 		VectorCopy( ent->pos2, temp );
 		VectorCopy( ent->s.origin, ent->pos2 );
 		VectorCopy( temp, ent->pos1 );
+
+		if ( ent->closespeed > 0 ) {
+			float tempSpeed = ent->speed;
+			ent->speed = ent->closespeed;
+			ent->closespeed = tempSpeed;
+		}
+		if ( doortype ) {
+			Door_reverse_sounds( ent );
+		}
+	}
+
+	// TOGGLE
+	if ( ent->spawnflags & 2 ) {
+		ent->flags |= FL_TOGGLE;
 	}
 
 	InitMover( ent );
@@ -1581,15 +1674,199 @@ void SP_func_door (gentity_t *ent) {
 		if ( health ) {
 			ent->takedamage = qtrue;
 		}
-		if ( ent->targetname || health ) {
+		if ( doortype || hasKey || ( ent->spawnflags & 2 ) ) {
+			ent->think = FinishSpawningKeyedMover;
+		} else if ( ent->targetname || health ) {
 			// non touch/shoot doors
 			ent->think = Think_MatchTeam;
 		} else {
 			ent->think = Think_SpawnNewDoorTrigger;
 		}
 	}
+}
 
+static void ReturnToPos2( gentity_t *ent ) {
+	MatchTeam( ent, MOVER_3TO2, level.time );
+	ent->s.loopSound = ent->soundLoop;
+	if ( ent->sound3to2 ) {
+		G_AddEvent( ent, EV_GENERAL_SOUND, ent->sound3to2 );
+	}
+}
 
+static void GotoPos3( gentity_t *ent ) {
+	MatchTeam( ent, MOVER_2TO3, level.time );
+	ent->s.loopSound = ent->soundLoop;
+	if ( ent->sound2to3 ) {
+		G_AddEvent( ent, EV_GENERAL_SOUND, ent->sound2to3 );
+	}
+}
+
+static void Reached_TrinaryMover( gentity_t *ent ) {
+	ent->s.loopSound = ent->soundLoop;
+
+	if ( ent->moverState == MOVER_1TO2 ) {
+		SetMoverState( ent, MOVER_POS2, level.time );
+		ent->think = GotoPos3;
+		ent->nextthink = level.time + 1000;
+		if ( ent->soundPos2 ) {
+			G_AddEvent( ent, EV_GENERAL_SOUND, ent->soundPos2 );
+		}
+	} else if ( ent->moverState == MOVER_2TO1 ) {
+		SetMoverState( ent, MOVER_POS1, level.time );
+		if ( ent->soundPos1 ) {
+			G_AddEvent( ent, EV_GENERAL_SOUND, ent->soundPos1 );
+		}
+		if ( ent->teammaster == ent || !ent->teammaster ) {
+			trap_AdjustAreaPortalState( ent, qfalse );
+		}
+	} else if ( ent->moverState == MOVER_2TO3 ) {
+		SetMoverState( ent, MOVER_POS3, level.time );
+		if ( ent->soundPos3 ) {
+			G_AddEvent( ent, EV_GENERAL_SOUND, ent->soundPos3 );
+		}
+		if ( ent->wait != -1000 ) {
+			ent->think = ReturnToPos2;
+			ent->nextthink = level.time + ent->wait;
+		}
+		if ( !ent->activator ) {
+			ent->activator = ent;
+		}
+		G_UseTargets( ent, ent->activator );
+	} else if ( ent->moverState == MOVER_3TO2 ) {
+		SetMoverState( ent, MOVER_POS2, level.time );
+		ent->think = ReturnToPos1;
+		ent->nextthink = level.time + 1000;
+		if ( ent->soundPos3 ) {
+			G_AddEvent( ent, EV_GENERAL_SOUND, ent->soundPos3 );
+		}
+	}
+}
+
+static void Use_TrinaryMover( gentity_t *ent, gentity_t *other, gentity_t *activator ) {
+	if ( ent->flags & FL_TEAMMEMBER ) {
+		Use_TrinaryMover( ent->teammaster, other, activator );
+		return;
+	}
+	ent->activator = activator;
+	if ( ent->moverState == MOVER_POS1 ) {
+		MatchTeam( ent, MOVER_1TO2, level.time + 50 );
+		if ( ent->sound1to2 ) {
+			G_AddEvent( ent, EV_GENERAL_SOUND, ent->sound1to2 );
+		}
+		ent->s.loopSound = ent->soundLoop;
+		if ( ent->teammaster == ent || !ent->teammaster ) {
+			trap_AdjustAreaPortalState( ent, qtrue );
+		}
+	} else if ( ent->moverState == MOVER_POS2 ) {
+		MatchTeam( ent, MOVER_2TO3, level.time + 50 );
+		if ( ent->sound2to3 ) {
+			G_AddEvent( ent, EV_GENERAL_SOUND, ent->sound2to3 );
+		}
+	} else if ( ent->moverState == MOVER_POS3 && ent->wait != -1000 ) {
+		ent->nextthink = level.time + ent->wait;
+	}
+}
+
+void SP_func_secret( gentity_t *ent ) {
+	vec3_t abs_movedir, angles2, size;
+	float distance, lip;
+	int key;
+
+	ent->sound1to2 = ent->sound2to1 = ent->sound2to3 = G_SoundIndexIfExists( "sound/movers/doors/dr1_strt.wav" );
+	ent->soundPos1 = ent->soundPos3 = G_SoundIndexIfExists( "sound/movers/doors/dr1_end.wav" );
+	ent->blocked = Blocked_Door;
+
+	if ( !ent->speed ) {
+		ent->speed = 100;
+	}
+	if ( !ent->wait ) {
+		ent->wait = 2;
+	}
+	ent->wait *= 1000;
+
+	if ( G_SpawnInt( "key", "", &key ) ) {
+		ent->key = ( key == -1 ) ? KEY_LOCKED_ENT : key;
+	} else {
+		ent->key = KEY_UNLOCKED_ENT;
+	}
+
+	G_SpawnFloat( "lip", "8", &lip );
+	G_SpawnInt( "dmg", "2", &ent->damage );
+
+	VectorCopy( ent->s.origin, ent->pos1 );
+	VectorCopy( ent->s.angles, angles2 );
+	angles2[1] += ( ent->spawnflags & 1 ) ? -90.0f : 90.0f;
+
+	trap_SetBrushModel( ent, ent->model );
+	G_SetMovedir( ent->s.angles, ent->movedir );
+	abs_movedir[0] = fabs( ent->movedir[0] );
+	abs_movedir[1] = fabs( ent->movedir[1] );
+	abs_movedir[2] = fabs( ent->movedir[2] );
+	VectorSubtract( ent->r.maxs, ent->r.mins, size );
+	distance = DotProduct( abs_movedir, size ) - lip;
+	VectorMA( ent->pos1, distance, ent->movedir, ent->pos2 );
+
+	G_SetMovedir( angles2, ent->movedir );
+	abs_movedir[0] = fabs( ent->movedir[0] );
+	abs_movedir[1] = fabs( ent->movedir[1] );
+	abs_movedir[2] = fabs( ent->movedir[2] );
+	distance = DotProduct( abs_movedir, size ) - lip;
+	VectorMA( ent->pos2, distance, ent->movedir, ent->pos3 );
+
+	InitMover( ent );
+	ent->use = Use_TrinaryMover;
+	ent->reached = Reached_TrinaryMover;
+
+	ent->nextthink = level.time + FRAMETIME;
+	ent->think = FinishSpawningKeyedMover;
+}
+
+static void Use_InvisibleUser( gentity_t *ent, gentity_t *other, gentity_t *activator ) {
+	if ( ent->wait > level.time ) {
+		return;
+	}
+	ent->wait = level.time + ent->delay;
+
+	if ( !other || !other->client ) {
+		// Script or relay toggle of STARTOFF flag
+		ent->spawnflags ^= 1;
+		if ( ( ent->spawnflags & 2 ) && !( ent->spawnflags & 1 ) ) {
+			G_UseTargets( ent, activator ? activator : other );
+		}
+		return;
+	}
+
+	if ( ent->spawnflags & 1 ) { // STARTOFF
+		if ( ent->soundPos1 ) {
+			G_AddEvent( ent, EV_GENERAL_SOUND, ent->soundPos1 );
+		}
+		return;
+	}
+
+	G_UseTargets( ent, other );
+}
+
+void SP_func_invisible_user( gentity_t *ent ) {
+	char *sound;
+
+	VectorCopy( ent->s.origin, ent->pos1 );
+	trap_SetBrushModel( ent, ent->model );
+	VectorCopy( ent->pos1, ent->r.currentOrigin );
+	ent->s.pos.trType = TR_STATIONARY;
+	VectorCopy( ent->pos1, ent->s.pos.trBase );
+	ent->r.contents = CONTENTS_TRIGGER;
+	ent->r.svFlags = SVF_NOCLIENT;
+	ent->delay *= 1000.0f;
+	ent->use = Use_InvisibleUser;
+	trap_LinkEntity( ent );
+
+	if ( !( ent->spawnflags & 4 ) ) {
+		if ( G_SpawnString( "offnoise", "0", &sound ) ) {
+			ent->soundPos1 = G_SoundIndexIfExists( sound );
+		} else {
+			ent->soundPos1 = G_SoundIndexIfExists( "sound/movers/invis_user_off.wav" );
+		}
+	}
 }
 
 /*

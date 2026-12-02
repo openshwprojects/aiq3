@@ -1681,13 +1681,17 @@ void Cmd_SetViewpos_f( gentity_t *ent ) {
 =================
 Cmd_Activate_f
 
-Trace forward from the player's eye position to interact with RTCW doors
+Trace forward from the player's eye position to interact with RTCW doors,
+buttons, levers, and func_invisible_user activation brushes.
 =================
 */
 void Cmd_Activate_f( gentity_t *ent ) {
 	vec3_t start, end, forward;
 	trace_t tr;
 	gentity_t *traceEnt;
+	gentity_t *unlinked[8];
+	int numUnlinked = 0;
+	int step, i;
 
 	if ( !ent || !ent->client || ent->health <= 0 ) {
 		return;
@@ -1698,14 +1702,50 @@ void Cmd_Activate_f( gentity_t *ent ) {
 	AngleVectors( ent->client->ps.viewangles, forward, NULL, NULL );
 	VectorMA( start, 96.0f, forward, end );
 
-	trap_Trace( &tr, start, NULL, NULL, end, ent->s.number, MASK_SOLID );
-	if ( tr.fraction >= 1.0f || tr.entityNum >= ENTITYNUM_WORLD ) {
+	// Skip non-interactive trigger volumes (door_trigger, trigger_multiple, trigger_hurt, etc.)
+	// so the ray reaches func_invisible_user or solid buttons/doors cleanly
+	for ( step = 0 ; step < 8 ; step++ ) {
+		trap_Trace( &tr, start, NULL, NULL, end, ent->s.number,
+			( CONTENTS_SOLID | CONTENTS_BODY | CONTENTS_CORPSE | CONTENTS_TRIGGER ) );
+		if ( tr.entityNum >= ENTITYNUM_WORLD ) {
+			break;
+		}
+		traceEnt = &g_entities[tr.entityNum];
+		if ( ( traceEnt->r.contents & CONTENTS_TRIGGER ) &&
+			 ( !traceEnt->classname || Q_stricmp( traceEnt->classname, "func_invisible_user" ) != 0 ) ) {
+			if ( numUnlinked < 8 ) {
+				unlinked[numUnlinked++] = traceEnt;
+				trap_UnlinkEntity( traceEnt );
+				continue;
+			}
+		}
+		break;
+	}
+
+	for ( i = 0 ; i < numUnlinked ; i++ ) {
+		trap_LinkEntity( unlinked[i] );
+	}
+
+	if ( tr.entityNum >= ENTITYNUM_WORLD || ( tr.fraction >= 1.0f && !tr.startsolid ) ) {
 		return;
 	}
 
 	traceEnt = &g_entities[tr.entityNum];
-	if ( !Q_stricmp( traceEnt->classname, "func_door_rotating" ) ||
-		 !Q_stricmp( traceEnt->classname, "func_door" ) ) {
+	if ( !traceEnt->classname ) {
+		return;
+	}
+
+	if ( !Q_stricmp( traceEnt->classname, "func_invisible_user" ) ) {
+		if ( traceEnt->use ) {
+			traceEnt->use( traceEnt, ent, ent );
+		}
+	} else if ( !Q_stricmp( traceEnt->classname, "func_button" ) ) {
+		if ( traceEnt->s.pos.trType == TR_STATIONARY && traceEnt->moverState == MOVER_POS1 ) {
+			Use_BinaryMover( traceEnt, ent, ent );
+		}
+	} else if ( !Q_stricmp( traceEnt->classname, "func_door_rotating" ) ||
+				!Q_stricmp( traceEnt->classname, "func_door" ) ||
+				!Q_stricmp( traceEnt->classname, "func_secret" ) ) {
 		G_TryDoor( traceEnt, ent, ent );
 	}
 }

@@ -255,7 +255,13 @@ void G_UseTargets( gentity_t *ent, gentity_t *activator ) {
 			G_Printf ("WARNING: Entity used itself.\n");
 		} else {
 			if ( t->use ) {
-				t->use (t, ent, activator);
+				if ( activator &&
+					 ( !Q_stricmp( t->classname, "func_door_rotating" ) ||
+					   ( !Q_stricmp( t->classname, "func_door" ) && ( t->key != KEY_NONE || ( t->flags & FL_TOGGLE ) ) ) ) ) {
+					G_TryDoor( t, ent, activator );
+				} else {
+					t->use (t, ent, activator);
+				}
 			}
 		}
 		if ( !ent->inuse ) {
