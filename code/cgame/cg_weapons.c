@@ -56,14 +56,18 @@ static void CG_MachineGunEjectBrass( centity_t *cent ) {
 
 	AnglesToAxis( cent->lerpAngles, v );
 
-	offset[0] = 8;
-	offset[1] = -4;
-	offset[2] = 24;
+	if ( cent->pe.hasEjectBrassOrigin ) {
+		VectorCopy( cent->pe.ejectBrassOrigin, re->origin );
+	} else {
+		offset[0] = 8;
+		offset[1] = -4;
+		offset[2] = 24;
 
-	xoffset[0] = offset[0] * v[0][0] + offset[1] * v[1][0] + offset[2] * v[2][0];
-	xoffset[1] = offset[0] * v[0][1] + offset[1] * v[1][1] + offset[2] * v[2][1];
-	xoffset[2] = offset[0] * v[0][2] + offset[1] * v[1][2] + offset[2] * v[2][2];
-	VectorAdd( cent->lerpOrigin, xoffset, re->origin );
+		xoffset[0] = offset[0] * v[0][0] + offset[1] * v[1][0] + offset[2] * v[2][0];
+		xoffset[1] = offset[0] * v[0][1] + offset[1] * v[1][1] + offset[2] * v[2][1];
+		xoffset[2] = offset[0] * v[0][2] + offset[1] * v[1][2] + offset[2] * v[2][2];
+		VectorAdd( cent->lerpOrigin, xoffset, re->origin );
+	}
 
 	VectorCopy( re->origin, le->pos.trBase );
 
@@ -77,7 +81,11 @@ static void CG_MachineGunEjectBrass( centity_t *cent ) {
 	VectorScale( xvelocity, waterScale, le->pos.trDelta );
 
 	AxisCopy( axisDefault, re->axis );
-	re->hModel = cgs.media.machinegunBrassModel;
+	if ( cgs.isRtcw && cgs.media.smallgunBrassModel && cent->currentState.weapon != WP_BFG ) {
+		re->hModel = cgs.media.smallgunBrassModel;
+	} else {
+		re->hModel = cgs.media.machinegunBrassModel;
+	}
 
 	le->bounceFactor = 0.4 * waterScale;
 
@@ -598,6 +606,306 @@ static void CG_GrenadeTrail( centity_t *ent, const weaponInfo_t *wi ) {
 
 /*
 =================
+CG_ParseRtcwWeaponConfig
+
+Parse Return to Castle Wolfenstein models/weapons2/<weap>/weapon.cfg
+=================
+*/
+static qboolean CG_ParseRtcwWeaponConfig( const char *filename, weaponInfo_t *wi ) {
+	char		*text_p, *prev;
+	int			len, i;
+	float		fps;
+	char		*token;
+	qboolean	newfmt = qfalse;
+	char		text[8192];
+	fileHandle_t f;
+
+	len = trap_FS_FOpenFile( filename, &f, FS_READ );
+	if ( len <= 0 || len >= (int)sizeof( text ) ) {
+		if ( len >= (int)sizeof( text ) ) {
+			trap_FS_FCloseFile( f );
+		}
+		return qfalse;
+	}
+	trap_FS_Read( text, len, f );
+	text[len] = '\0';
+	trap_FS_FCloseFile( f );
+
+	text_p = text;
+	while ( 1 ) {
+		prev = text_p;
+		token = COM_Parse( &text_p );
+		if ( !token[0] ) {
+			break;
+		}
+		if ( !Q_stricmp( token, "newfmt" ) ) {
+			newfmt = qtrue;
+			continue;
+		}
+		if ( ( token[0] >= '0' && token[0] <= '9' ) || token[0] == '-' ) {
+			text_p = prev;
+			break;
+		}
+	}
+
+	for ( i = 0; i < MAX_RTCW_WP_ANIMS; i++ ) {
+		token = COM_Parse( &text_p );
+		if ( !token[0] ) {
+			if ( i > RTCW_WEAP_IDLE1 ) {
+				for ( ; i < MAX_RTCW_WP_ANIMS; i++ ) {
+					wi->weapAnimations[i] = wi->weapAnimations[RTCW_WEAP_IDLE1];
+					wi->weapAnimBits[i] = wi->weapAnimBits[RTCW_WEAP_IDLE1];
+				}
+			}
+			break;
+		}
+		wi->weapAnimations[i].firstFrame = atoi( token );
+
+		token = COM_Parse( &text_p );
+		if ( !token[0] ) {
+			break;
+		}
+		wi->weapAnimations[i].numFrames = atoi( token );
+
+		token = COM_Parse( &text_p );
+		if ( !token[0] ) {
+			break;
+		}
+		fps = atof( token );
+		if ( fps <= 0.0f ) {
+			fps = 20.0f;
+		}
+		wi->weapAnimations[i].frameLerp = (int)( 1000.0f / fps );
+		wi->weapAnimations[i].initialLerp = (int)( 1000.0f / fps );
+
+		token = COM_Parse( &text_p );
+		if ( !token[0] ) {
+			break;
+		}
+		wi->weapAnimations[i].loopFrames = atoi( token );
+		if ( wi->weapAnimations[i].loopFrames > wi->weapAnimations[i].numFrames ) {
+			wi->weapAnimations[i].loopFrames = wi->weapAnimations[i].numFrames;
+		} else if ( wi->weapAnimations[i].loopFrames < 0 ) {
+			wi->weapAnimations[i].loopFrames = 0;
+		}
+
+		wi->weapAnimBits[i] = 0;
+		if ( newfmt ) {
+			token = COM_Parse( &text_p ); // barrel anim bits
+			if ( !token[0] ) {
+				break;
+			}
+			wi->weapAnimBits[i] = atoi( token );
+
+			token = COM_Parse( &text_p ); // animated weapon bit
+			if ( !token[0] ) {
+				break;
+			}
+			if ( atoi( token ) ) {
+				wi->weapAnimBits[i] |= ( 1 << MAX_RTCW_WEAP_PARTS );
+			}
+
+			token = COM_Parse( &text_p ); // barrel hide bits
+			if ( !token[0] ) {
+				break;
+			}
+			wi->weapAnimBits[i] |= ( atoi( token ) << 8 );
+		}
+	}
+
+	return ( i > 0 ) ? qtrue : qfalse;
+}
+
+static void CG_RegisterRtcwWeapon( int weaponNum, weaponInfo_t *weaponInfo ) {
+	gitem_t		*item = NULL;
+	gitem_t		*it, *ammo;
+	const char	*tpModel = NULL;
+	const char	*fpModel = NULL;
+	const char	*iconPath = NULL;
+	char		path[MAX_QPATH];
+	char		dir[MAX_QPATH];
+	vec3_t		mins, maxs;
+	int			i, p;
+
+	// Prefer an RTCW weapon item registered in CS_ITEMS, then any RTCW weapon item for this slot
+	for ( it = bg_itemlist + 1; it->classname; it++ ) {
+		int idx = (int)( it - bg_itemlist );
+		if ( it->giType == IT_WEAPON && it->giTag == weaponNum && BG_IsRtcwItem( idx ) ) {
+			if ( cg_items[idx].registered ) {
+				item = it;
+				break;
+			}
+			if ( !item ) {
+				item = it;
+			}
+		}
+	}
+
+	// German stick grenade uses Q3's weapon_grenadelauncher classname in RTCW maps
+	if ( !item && weaponNum == WP_GRENADE_LAUNCHER ) {
+		for ( it = bg_itemlist + 1; it->classname; it++ ) {
+			if ( it->giType == IT_WEAPON && it->giTag == WP_GRENADE_LAUNCHER ) {
+				item = it;
+				break;
+			}
+		}
+		tpModel = "models/weapons2/grenade/grenade.md3";
+		fpModel = "models/weapons2/grenade/v_grenade.md3";
+		iconPath = "icons/iconw_grenade_1";
+	}
+
+	if ( !item ) {
+		return;
+	}
+
+	weaponInfo->item = item;
+	CG_RegisterItemVisuals( (int)( item - bg_itemlist ) );
+
+	if ( !tpModel ) {
+		tpModel = item->world_model[0];
+	}
+	if ( !fpModel ) {
+		fpModel = item->world_model[1] ? item->world_model[1] : tpModel;
+	}
+	if ( !iconPath ) {
+		iconPath = item->icon;
+	}
+
+	weaponInfo->isRtcwViewWeapon = qtrue;
+	weaponInfo->weaponModel = trap_R_RegisterModel( tpModel );
+	weaponInfo->viewWeaponModel = trap_R_RegisterModel( fpModel );
+	if ( !weaponInfo->viewWeaponModel ) {
+		weaponInfo->viewWeaponModel = weaponInfo->weaponModel;
+	}
+
+	if ( weaponInfo->weaponModel ) {
+		trap_R_ModelBounds( weaponInfo->weaponModel, mins, maxs );
+		for ( i = 0; i < 3; i++ ) {
+			weaponInfo->weaponMidpoint[i] = mins[i] + 0.5f * ( maxs[i] - mins[i] );
+		}
+	}
+
+	weaponInfo->weaponIcon = trap_R_RegisterShader( iconPath );
+	weaponInfo->ammoIcon = weaponInfo->weaponIcon;
+
+	for ( ammo = bg_itemlist + 1; ammo->classname; ammo++ ) {
+		if ( ammo->giType == IT_AMMO && ammo->giTag == weaponNum && BG_IsRtcwItem( (int)( ammo - bg_itemlist ) ) ) {
+			break;
+		}
+	}
+	if ( ammo && ammo->classname && ammo->world_model[0] ) {
+		weaponInfo->ammoModel = trap_R_RegisterModel( ammo->world_model[0] );
+	}
+
+	if ( fpModel ) {
+		int k;
+		Q_strncpyz( dir, fpModel, sizeof( dir ) );
+		for ( k = (int)strlen( dir ) - 1; k >= 0; k-- ) {
+			if ( dir[k] == '/' || dir[k] == '\\' ) {
+				dir[k + 1] = '\0';
+				break;
+			}
+		}
+		if ( k >= 0 ) {
+			Com_sprintf( path, sizeof( path ), "%sweapon.cfg", dir );
+			weaponInfo->hasWeapAnims = CG_ParseRtcwWeaponConfig( path, weaponInfo );
+		}
+
+		COM_StripExtension( fpModel, path, sizeof( path ) );
+		Q_strcat( path, sizeof( path ), "_hand.md3" );
+		weaponInfo->handsModel = trap_R_RegisterModel( path );
+
+		COM_StripExtension( fpModel, path, sizeof( path ) );
+		Q_strcat( path, sizeof( path ), "_flash.md3" );
+		weaponInfo->viewFlashModel = trap_R_RegisterModel( path );
+
+		for ( p = 0; p < MAX_RTCW_WEAP_PARTS; p++ ) {
+			COM_StripExtension( fpModel, path, sizeof( path ) );
+			if ( p == 0 ) {
+				Q_strcat( path, sizeof( path ), "_barrel.md3" );
+			} else {
+				Q_strcat( path, sizeof( path ), va( "_barrel%d.md3", p + 1 ) );
+			}
+			weaponInfo->viewPartModels[p] = trap_R_RegisterModel( path );
+		}
+	}
+
+	if ( tpModel ) {
+		COM_StripExtension( tpModel, path, sizeof( path ) );
+		Q_strcat( path, sizeof( path ), "_flash.md3" );
+		weaponInfo->flashModel = trap_R_RegisterModel( path );
+		if ( !weaponInfo->flashModel ) {
+			weaponInfo->flashModel = weaponInfo->viewFlashModel;
+		}
+	}
+
+	switch ( weaponNum ) {
+	case WP_GAUNTLET: // Knife
+		weaponInfo->flashSound[0] = trap_S_RegisterSound( "sound/weapons/knife/knife_slash1.wav", qfalse );
+		weaponInfo->flashSound[1] = trap_S_RegisterSound( "sound/weapons/knife/knife_slash2.wav", qfalse );
+		break;
+	case WP_MACHINEGUN: // Luger / Colt
+		MAKERGB( weaponInfo->flashDlightColor, 1.0f, 0.6f, 0.23f );
+		if ( item->sounds && item->sounds[0] ) {
+			weaponInfo->flashSound[0] = trap_S_RegisterSound( item->sounds, qfalse );
+		} else {
+			weaponInfo->flashSound[0] = trap_S_RegisterSound( "sound/weapons/luger/lugerf1.wav", qfalse );
+		}
+		weaponInfo->ejectBrassFunc = CG_MachineGunEjectBrass;
+		break;
+	case WP_SHOTGUN: // MP40
+		MAKERGB( weaponInfo->flashDlightColor, 1.0f, 0.6f, 0.23f );
+		weaponInfo->flashSound[0] = trap_S_RegisterSound( "sound/weapons/mp40/mp40f1.wav", qfalse );
+		weaponInfo->ejectBrassFunc = CG_MachineGunEjectBrass;
+		break;
+	case WP_PLASMAGUN: // Thompson
+		MAKERGB( weaponInfo->flashDlightColor, 1.0f, 0.6f, 0.23f );
+		weaponInfo->flashSound[0] = trap_S_RegisterSound( "sound/weapons/thompson/thompsonf1.wav", qfalse );
+		weaponInfo->ejectBrassFunc = CG_MachineGunEjectBrass;
+		break;
+	case WP_GRAPPLING_HOOK: // Sten
+		weaponInfo->viewFlashModel = 0; // Sten is suppressed (no muzzle flash)
+		weaponInfo->flashSound[0] = trap_S_RegisterSound( "sound/weapons/sten/stenf1.wav", qfalse );
+		weaponInfo->ejectBrassFunc = CG_MachineGunEjectBrass;
+		break;
+	case WP_RAILGUN: // Mauser
+		MAKERGB( weaponInfo->flashDlightColor, 1.0f, 0.6f, 0.23f );
+		weaponInfo->flashSound[0] = trap_S_RegisterSound( "sound/weapons/mauser/mauserf1.wav", qfalse );
+		weaponInfo->ejectBrassFunc = CG_MachineGunEjectBrass;
+		break;
+	case WP_ROCKET_LAUNCHER: // Panzerfaust
+		weaponInfo->missileModel = trap_R_RegisterModel( "models/ammo/rocket/rocket.md3" );
+		weaponInfo->missileSound = trap_S_RegisterSound( "sound/weapons/rocket/rockfly.wav", qfalse );
+		weaponInfo->missileTrailFunc = CG_RocketTrail;
+		weaponInfo->missileDlight = 200;
+		weaponInfo->wiTrailTime = 2000;
+		weaponInfo->trailRadius = 64;
+		MAKERGB( weaponInfo->missileDlightColor, 1.0f, 0.75f, 0.0f );
+		MAKERGB( weaponInfo->flashDlightColor, 1.0f, 0.75f, 0.0f );
+		weaponInfo->flashSound[0] = trap_S_RegisterSound( "sound/weapons/rocket/rocklf1a.wav", qfalse );
+		break;
+	case WP_GRENADE_LAUNCHER: // Stick / Pineapple Grenade
+		weaponInfo->missileModel = weaponInfo->weaponModel;
+		weaponInfo->missileTrailFunc = CG_GrenadeTrail;
+		weaponInfo->wiTrailTime = 700;
+		weaponInfo->trailRadius = 32;
+		break;
+	case WP_LIGHTNING: // Tesla / Flamethrower
+		MAKERGB( weaponInfo->flashDlightColor, 0.2f, 0.6f, 1.0f );
+		weaponInfo->flashSound[0] = trap_S_RegisterSound( "sound/weapons/tesla/teslaf1.wav", qfalse );
+		break;
+	case WP_BFG: // Venom
+		MAKERGB( weaponInfo->flashDlightColor, 1.0f, 0.6f, 0.23f );
+		weaponInfo->flashSound[0] = trap_S_RegisterSound( "sound/weapons/venom/venomf1.wav", qfalse );
+		weaponInfo->ejectBrassFunc = CG_MachineGunEjectBrass;
+		break;
+	default:
+		break;
+	}
+}
+
+/*
+=================
 CG_RegisterWeapon
 
 The server says this item is used on this level
@@ -622,6 +930,11 @@ void CG_RegisterWeapon( int weaponNum ) {
 
 	memset( weaponInfo, 0, sizeof( *weaponInfo ) );
 	weaponInfo->registered = qtrue;
+
+	if ( cgs.isRtcw ) {
+		CG_RegisterRtcwWeapon( weaponNum, weaponInfo );
+		return;
+	}
 
 	for ( item = bg_itemlist + 1 ; item->classname ; item++ ) {
 		if ( item->giType == IT_WEAPON && item->giTag == weaponNum ) {
@@ -893,11 +1206,8 @@ void CG_RegisterItemVisuals( int itemNum ) {
 	}
 
 	if ( item->giType == IT_WEAPON ) {
-		CG_RegisterWeapon( item->giTag );
-
 		if ( BG_IsRtcwItem( itemNum ) && item->world_model[0] ) {
 			char path[MAX_QPATH];
-			weaponInfo_t *wi = &cg_weapons[item->giTag];
 
 			COM_StripExtension( item->world_model[0], path, sizeof( path ) );
 			Q_strcat( path, sizeof( path ), "_stand.md3" );
@@ -906,38 +1216,11 @@ void CG_RegisterItemVisuals( int itemNum ) {
 			COM_StripExtension( item->world_model[0], path, sizeof( path ) );
 			Q_strcat( path, sizeof( path ), "_barrel.md3" );
 			itemInfo->barrelModel = trap_R_RegisterModel( path );
-
-			// If Q3 base weapon assets are absent (RTCW mode), populate the held weapon slot too
-			if ( !wi->weaponModel && itemInfo->models[0] ) {
-				vec3_t mins, maxs;
-				int i;
-
-				wi->item = item;
-				wi->weaponModel = itemInfo->models[0];
-				wi->barrelModel = itemInfo->barrelModel;
-				wi->weaponIcon = itemInfo->icon;
-				wi->ammoIcon = itemInfo->icon;
-
-				COM_StripExtension( item->world_model[0], path, sizeof( path ) );
-				Q_strcat( path, sizeof( path ), "_flash.md3" );
-				wi->flashModel = trap_R_RegisterModel( path );
-
-				if ( item->world_model[1] ) {
-					COM_StripExtension( item->world_model[1], path, sizeof( path ) );
-					Q_strcat( path, sizeof( path ), "_hand.md3" );
-					wi->handsModel = trap_R_RegisterModel( path );
-				}
-				if ( wi->weaponModel ) {
-					trap_R_ModelBounds( wi->weaponModel, mins, maxs );
-					for ( i = 0; i < 3; i++ ) {
-						wi->weaponMidpoint[i] = mins[i] + 0.5f * ( maxs[i] - mins[i] );
-					}
-				}
-				if ( item->sounds && item->sounds[0] ) {
-					wi->flashSound[0] = trap_S_RegisterSound( item->sounds, qfalse );
-				}
-			}
+		} else if ( cgs.isRtcw && !Q_stricmp( item->classname, "weapon_grenadelauncher" ) ) {
+			itemInfo->models[0] = trap_R_RegisterModel( "models/weapons2/grenade/grenade.md3" );
+			itemInfo->icon = trap_R_RegisterShader( "icons/iconw_grenade_1" );
 		}
+		CG_RegisterWeapon( item->giTag );
 	}
 
 	//
@@ -1277,6 +1560,144 @@ static void CG_AddWeaponWithPowerups( refEntity_t *gun, int powerups ) {
 
 
 /*
+==============
+CG_GetRtcwPartFrames
+
+Compute per-part frame offset and visibility from RTCW weapon.cfg bitmasks
+==============
+*/
+static qboolean CG_GetRtcwPartFrames( centity_t *cent, refEntity_t *part, const refEntity_t *parent, int partid, const weaponInfo_t *wi ) {
+	int i;
+	int frameoffset = 0;
+	int animIndex;
+	int animBits;
+	const animation_t *anim;
+
+	if ( !wi->hasWeapAnims || !cent->pe.weap.animation ) {
+		return qtrue;
+	}
+
+	anim = cent->pe.weap.animation;
+	animIndex = cent->pe.weap.animationNumber & ~ANIM_TOGGLEBIT;
+	if ( animIndex < 0 || animIndex >= MAX_RTCW_WP_ANIMS ) {
+		animIndex = RTCW_WEAP_IDLE1;
+	}
+	animBits = wi->weapAnimBits[animIndex];
+
+	if ( partid == MAX_RTCW_WEAP_PARTS ) {
+		if ( animBits & ( 1 << MAX_RTCW_WEAP_PARTS ) ) {
+			part->backlerp = parent->backlerp;
+			part->oldframe = parent->oldframe - anim->firstFrame;
+			part->frame    = parent->frame - anim->firstFrame;
+		}
+		return qtrue;
+	}
+
+	// check hide bit in high byte
+	if ( animBits & ( 1 << ( partid + 8 ) ) ) {
+		return qfalse;
+	}
+
+	for ( i = 0; i < animIndex; i++ ) {
+		if ( wi->weapAnimBits[i] & ( 1 << partid ) ) {
+			frameoffset += wi->weapAnimations[i].numFrames;
+		}
+	}
+
+	if ( animBits & ( 1 << partid ) ) {
+		part->backlerp = parent->backlerp;
+		part->oldframe = frameoffset + ( parent->oldframe - anim->firstFrame );
+		part->frame    = frameoffset + ( parent->frame - anim->firstFrame );
+	}
+
+	return qtrue;
+}
+
+static void CG_SetRtcwWeapLerpFrameAnimation( weaponInfo_t *wi, lerpFrame_t *lf, int newAnimation ) {
+	animation_t *anim;
+	int animIndex = newAnimation & ~ANIM_TOGGLEBIT;
+
+	lf->animationNumber = newAnimation;
+	if ( animIndex < 0 || animIndex >= MAX_RTCW_WP_ANIMS ) {
+		animIndex = RTCW_WEAP_IDLE1;
+	}
+
+	anim = &wi->weapAnimations[animIndex];
+	lf->animation = anim;
+	lf->animationTime = lf->frameTime + anim->initialLerp;
+}
+
+static void CG_ClearRtcwWeapLerpFrame( weaponInfo_t *wi, lerpFrame_t *lf, int animationNumber ) {
+	lf->frameTime = lf->oldFrameTime = cg.time;
+	CG_SetRtcwWeapLerpFrameAnimation( wi, lf, animationNumber );
+	lf->oldFrame = lf->frame = lf->animation->firstFrame;
+}
+
+static void CG_RunRtcwWeapLerpFrame( weaponInfo_t *wi, lerpFrame_t *lf, int newAnimation ) {
+	int f;
+	animation_t *anim;
+
+	if ( !wi->hasWeapAnims ) {
+		lf->oldFrame = lf->frame = 0;
+		lf->backlerp = 0.0f;
+		return;
+	}
+
+	if ( !lf->animation ) {
+		CG_ClearRtcwWeapLerpFrame( wi, lf, newAnimation );
+	} else if ( newAnimation != lf->animationNumber ) {
+		if ( ( newAnimation & ~ANIM_TOGGLEBIT ) == RTCW_WEAP_RAISE ) {
+			CG_ClearRtcwWeapLerpFrame( wi, lf, newAnimation );
+		} else {
+			CG_SetRtcwWeapLerpFrameAnimation( wi, lf, newAnimation );
+		}
+	}
+
+	if ( cg.time >= lf->frameTime ) {
+		lf->oldFrame = lf->frame;
+		lf->oldFrameTime = lf->frameTime;
+
+		anim = lf->animation;
+		if ( !anim || !anim->frameLerp || anim->numFrames <= 0 ) {
+			return;
+		}
+		if ( cg.time < lf->animationTime ) {
+			lf->frameTime = lf->animationTime;
+		} else {
+			lf->frameTime = lf->oldFrameTime + anim->frameLerp;
+		}
+		f = ( lf->frameTime - lf->animationTime ) / anim->frameLerp;
+		if ( f >= anim->numFrames ) {
+			f -= anim->numFrames;
+			if ( anim->loopFrames ) {
+				f %= anim->loopFrames;
+				f += anim->numFrames - anim->loopFrames;
+			} else {
+				f = anim->numFrames - 1;
+				lf->frameTime = cg.time;
+			}
+		}
+		lf->frame = anim->firstFrame + f;
+		if ( cg.time > lf->frameTime ) {
+			lf->frameTime = cg.time;
+		}
+	}
+
+	if ( lf->frameTime > cg.time + 200 ) {
+		lf->frameTime = cg.time;
+	}
+	if ( lf->oldFrameTime > cg.time ) {
+		lf->oldFrameTime = cg.time;
+	}
+	if ( lf->frameTime == lf->oldFrameTime ) {
+		lf->backlerp = 0.0f;
+	} else {
+		lf->backlerp = 1.0f - (float)( cg.time - lf->oldFrameTime ) / ( lf->frameTime - lf->oldFrameTime );
+	}
+}
+
+
+/*
 =============
 CG_AddPlayerWeapon
 
@@ -1299,6 +1720,93 @@ void CG_AddPlayerWeapon( refEntity_t *parent, playerState_t *ps, centity_t *cent
 
 	CG_RegisterWeapon( weaponNum );
 	weapon = &cg_weapons[weaponNum];
+
+	if ( ps && weapon->isRtcwViewWeapon ) {
+		int p;
+		refEntity_t brassTag;
+
+		memset( &gun, 0, sizeof( gun ) );
+		VectorCopy( parent->lightingOrigin, gun.lightingOrigin );
+		gun.shadowPlane = parent->shadowPlane;
+		gun.renderfx = parent->renderfx;
+		gun.shaderRGBA[0] = 255;
+		gun.shaderRGBA[1] = 255;
+		gun.shaderRGBA[2] = 255;
+		gun.shaderRGBA[3] = 255;
+		gun.hModel = weapon->viewWeaponModel ? weapon->viewWeaponModel : weapon->weaponModel;
+		if ( !gun.hModel ) {
+			return;
+		}
+
+		if ( parent->hModel ) {
+			CG_PositionEntityOnTag( &gun, parent, parent->hModel, "tag_weapon" );
+		} else {
+			VectorCopy( parent->origin, gun.origin );
+			AxisCopy( parent->axis, gun.axis );
+		}
+
+		if ( CG_GetRtcwPartFrames( cent, &gun, parent, MAX_RTCW_WEAP_PARTS, weapon ) ) {
+			CG_AddWeaponWithPowerups( &gun, cent->currentState.powerups );
+		}
+
+		memset( &brassTag, 0, sizeof( brassTag ) );
+		CG_PositionEntityOnTag( &brassTag, &gun, gun.hModel, "tag_brass" );
+		VectorCopy( brassTag.origin, cent->pe.ejectBrassOrigin );
+		cent->pe.hasEjectBrassOrigin = qtrue;
+
+		for ( p = 0; p < MAX_RTCW_WEAP_PARTS; p++ ) {
+			if ( !weapon->viewPartModels[p] ) {
+				continue;
+			}
+			memset( &barrel, 0, sizeof( barrel ) );
+			VectorCopy( parent->lightingOrigin, barrel.lightingOrigin );
+			barrel.shadowPlane = parent->shadowPlane;
+			barrel.renderfx = parent->renderfx;
+			barrel.hModel = weapon->viewPartModels[p];
+
+			if ( parent->hModel ) {
+				if ( p == 0 ) {
+					CG_PositionEntityOnTag( &barrel, parent, parent->hModel, "tag_barrel" );
+				} else {
+					CG_PositionEntityOnTag( &barrel, parent, parent->hModel, va( "tag_barrel%d", p + 1 ) );
+				}
+			} else {
+				VectorCopy( gun.origin, barrel.origin );
+				AxisCopy( gun.axis, barrel.axis );
+			}
+
+			if ( CG_GetRtcwPartFrames( cent, &barrel, parent, p, weapon ) ) {
+				CG_AddWeaponWithPowerups( &barrel, cent->currentState.powerups );
+			}
+		}
+
+		if ( weaponNum == WP_GAUNTLET || weaponNum == WP_GRENADE_LAUNCHER ) {
+			return;
+		}
+		if ( cg.time - cent->muzzleFlashTime > MUZZLE_FLASH_TIME ) {
+			return;
+		}
+
+		if ( weapon->viewFlashModel ) {
+			memset( &flash, 0, sizeof( flash ) );
+			VectorCopy( parent->lightingOrigin, flash.lightingOrigin );
+			flash.shadowPlane = parent->shadowPlane;
+			flash.renderfx = parent->renderfx;
+			flash.hModel = weapon->viewFlashModel;
+			angles[YAW] = 0;
+			angles[PITCH] = 0;
+			angles[ROLL] = crandom() * 10;
+			AnglesToAxis( angles, flash.axis );
+			CG_PositionRotatedEntityOnTag( &flash, &gun, gun.hModel, "tag_flash" );
+			trap_R_AddRefEntityToScene( &flash );
+
+			if ( weapon->flashDlightColor[0] || weapon->flashDlightColor[1] || weapon->flashDlightColor[2] ) {
+				trap_R_AddLightToScene( flash.origin, 200 + ( rand() & 31 ),
+					weapon->flashDlightColor[0], weapon->flashDlightColor[1], weapon->flashDlightColor[2] );
+			}
+		}
+		return;
+	}
 
 	// add the weapon
 	memset( &gun, 0, sizeof( gun ) );
@@ -1511,6 +2019,37 @@ void CG_AddViewWeapon( playerState_t *ps ) {
 		// development tool
 		hand.frame = hand.oldframe = cg_gun_frame.integer;
 		hand.backlerp = 0;
+	} else if ( weapon->isRtcwViewWeapon ) {
+		int weapAnim;
+		int prevToggle = cent->pe.weap.animationNumber & ANIM_TOGGLEBIT;
+
+		if ( cent->pe.weapAnimWeapon != ps->weapon ) {
+			cent->pe.weap.animation = NULL;
+			cent->pe.weapAnimWeapon = ps->weapon;
+			cent->pe.lastWeapFlashTime = 0;
+			prevToggle = 0;
+		}
+
+		if ( ps->weaponstate == WEAPON_DROPPING ) {
+			weapAnim = RTCW_WEAP_DROP;
+		} else if ( ps->weaponstate == WEAPON_RAISING ) {
+			weapAnim = RTCW_WEAP_RAISE;
+		} else if ( ps->weaponstate == WEAPON_FIRING ||
+					( cent->muzzleFlashTime > 0 && cg.time - cent->muzzleFlashTime < 160 ) ) {
+			if ( cent->muzzleFlashTime != cent->pe.lastWeapFlashTime ) {
+				cent->pe.lastWeapFlashTime = cent->muzzleFlashTime;
+				prevToggle ^= ANIM_TOGGLEBIT;
+			}
+			weapAnim = RTCW_WEAP_ATTACK1 | prevToggle;
+		} else {
+			weapAnim = RTCW_WEAP_IDLE1;
+		}
+
+		CG_RunRtcwWeapLerpFrame( weapon, &cent->pe.weap, weapAnim );
+		hand.oldframe = cent->pe.weap.oldFrame;
+		hand.frame = cent->pe.weap.frame;
+		hand.backlerp = cent->pe.weap.backlerp;
+		VectorCopy( hand.origin, hand.lightingOrigin );
 	} else {
 		// get clientinfo for animation map
 		ci = &cgs.clientinfo[ cent->currentState.clientNum ];
@@ -1570,10 +2109,13 @@ void CG_DrawWeaponSelect( void ) {
 		}
 	}
 
-	x = 320 - count * 20;
+	x = cgs.isRtcw ? ( 320 - count * 28 ) : ( 320 - count * 20 );
 	y = 380;
 
 	for ( i = 1 ; i < MAX_WEAPONS ; i++ ) {
+		int iconW = cgs.isRtcw ? 48 : 32;
+		int iconH = cgs.isRtcw ? 24 : 32;
+
 		if ( !( bits & ( 1 << i ) ) ) {
 			continue;
 		}
@@ -1581,19 +2123,19 @@ void CG_DrawWeaponSelect( void ) {
 		CG_RegisterWeapon( i );
 
 		// draw weapon icon
-		CG_DrawPic( x, y, 32, 32, cg_weapons[i].weaponIcon );
+		CG_DrawPic( x, y + ( 32 - iconH ) / 2, iconW, iconH, cg_weapons[i].weaponIcon );
 
 		// draw selection marker
 		if ( i == cg.weaponSelect ) {
-			CG_DrawPic( x-4, y-4, 40, 40, cgs.media.selectShader );
+			CG_DrawPic( x-4, y-4, iconW + 8, 40, cgs.media.selectShader );
 		}
 
 		// no ammo cross on top
 		if ( !cg.snap->ps.ammo[ i ] ) {
-			CG_DrawPic( x, y, 32, 32, cgs.media.noammoShader );
+			CG_DrawPic( x + ( iconW - 32 ) / 2, y, 32, 32, cgs.media.noammoShader );
 		}
 
-		x += 40;
+		x += iconW + 8;
 	}
 
 	// draw the selected name
@@ -1650,8 +2192,8 @@ void CG_NextWeapon_f( void ) {
 		if ( cg.weaponSelect == MAX_WEAPONS ) {
 			cg.weaponSelect = 0;
 		}
-		if ( cg.weaponSelect == WP_GAUNTLET ) {
-			continue;		// never cycle to gauntlet
+		if ( cg.weaponSelect == WP_GAUNTLET && !cgs.isRtcw ) {
+			continue;		// never cycle to gauntlet in Q3; allow Knife in RTCW
 		}
 		if ( CG_WeaponSelectable( cg.weaponSelect ) ) {
 			break;
@@ -1686,8 +2228,8 @@ void CG_PrevWeapon_f( void ) {
 		if ( cg.weaponSelect == -1 ) {
 			cg.weaponSelect = MAX_WEAPONS - 1;
 		}
-		if ( cg.weaponSelect == WP_GAUNTLET ) {
-			continue;		// never cycle to gauntlet
+		if ( cg.weaponSelect == WP_GAUNTLET && !cgs.isRtcw ) {
+			continue;		// never cycle to gauntlet in Q3; allow Knife in RTCW
 		}
 		if ( CG_WeaponSelectable( cg.weaponSelect ) ) {
 			break;
@@ -1854,6 +2396,60 @@ void CG_MissileHitWall( int weapon, int clientNum, vec3_t origin, vec3_t dir, im
 	// set defaults
 	isSprite = qfalse;
 	duration = 600;
+
+	if ( cgs.isRtcw && ( weapon == WP_GAUNTLET || weapon == WP_MACHINEGUN ||
+		weapon == WP_SHOTGUN || weapon == WP_PLASMAGUN ||
+		weapon == WP_GRAPPLING_HOOK || weapon == WP_RAILGUN || weapon == WP_BFG ) ) {
+		sfx = 0;
+		mark = cgs.media.bulletMarkShader;
+		radius = 2.5f + ( rand() & 1 );
+
+		if ( weapon == WP_GAUNTLET ) {
+			sfx = cgs.media.sfx_knifehitwall;
+			radius = 1.5f;
+		} else {
+			trace_t tr;
+			vec3_t pStart, pEnd, up;
+			VectorMA( origin, 4.0f, dir, pStart );
+			VectorMA( origin, -8.0f, dir, pEnd );
+			CG_Trace( &tr, pStart, NULL, NULL, pEnd, ENTITYNUM_NONE, MASK_SHOT );
+
+			if ( tr.surfaceFlags & SURF_METALSTEPS ) {
+				sfx = cgs.media.sfx_bullet_metalhit[rand() % 3];
+				if ( cgs.media.bulletMarkShaderMetal ) {
+					mark = cgs.media.bulletMarkShaderMetal;
+				}
+			} else if ( tr.surfaceFlags & 0x40000 ) { // RTCW SURF_WOOD
+				sfx = cgs.media.sfx_bullet_woodhit[rand() % 3];
+				if ( cgs.media.bulletMarkShaderWood ) {
+					mark = cgs.media.bulletMarkShaderWood;
+				}
+				radius += 1.0f;
+			} else {
+				r = rand() & 7;
+				if ( r == 0 ) {
+					sfx = cgs.media.sfx_ric1;
+				} else if ( r == 1 ) {
+					sfx = cgs.media.sfx_ric2;
+				} else if ( r == 2 ) {
+					sfx = cgs.media.sfx_ric3;
+				}
+			}
+
+			VectorMA( origin, 6.0f, dir, sprOrg );
+			VectorSet( up, dir[0] * 6.0f, dir[1] * 6.0f, dir[2] * 6.0f + 12.0f );
+			CG_SmokePuff( sprOrg, up, 10.0f, 0.85f, 0.85f, 0.85f, 0.28f, 450, cg.time, 0, 0,
+				cgs.media.smokeParticleShader ? cgs.media.smokeParticleShader : cgs.media.smokePuffShader );
+		}
+
+		if ( sfx ) {
+			trap_S_StartSound( origin, ENTITYNUM_WORLD, CHAN_AUTO, sfx );
+		}
+		if ( mark ) {
+			CG_ImpactMark( mark, origin, dir, random() * 360.0f, 1, 1, 1, 1, qtrue, radius, qfalse );
+		}
+		return;
+	}
 
 	switch ( weapon ) {
 	default:

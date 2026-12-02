@@ -142,7 +142,11 @@ typedef struct {
 
 
 typedef struct {
-	lerpFrame_t		legs, torso, flag;
+	lerpFrame_t		legs, torso, flag, weap;
+	int				weapAnimWeapon;
+	int				lastWeapFlashTime;
+	vec3_t			ejectBrassOrigin;
+	qboolean		hasEjectBrassOrigin;
 	int				painTime;
 	int				painDirection;	// flip from 0 to 1
 	int				lightningFiring;
@@ -375,6 +379,24 @@ typedef struct {
 } clientInfo_t;
 
 
+#define MAX_RTCW_WEAP_PARTS		5
+#define MAX_RTCW_WP_ANIMS		12
+
+enum {
+	RTCW_WEAP_IDLE1 = 0,
+	RTCW_WEAP_IDLE2,
+	RTCW_WEAP_ATTACK1,
+	RTCW_WEAP_ATTACK2,
+	RTCW_WEAP_ATTACK3,
+	RTCW_WEAP_DROP,
+	RTCW_WEAP_RAISE,
+	RTCW_WEAP_RELOAD1,
+	RTCW_WEAP_RELOAD2,
+	RTCW_WEAP_RELOAD3,
+	RTCW_WEAP_ALTSWITCHFROM,
+	RTCW_WEAP_ALTSWITCHTO
+};
+
 // each WP_* weapon enum has an associated weaponInfo_t
 // that contains media references necessary to present the
 // weapon and its effects
@@ -386,6 +408,14 @@ typedef struct weaponInfo_s {
 	qhandle_t		weaponModel;
 	qhandle_t		barrelModel;
 	qhandle_t		flashModel;
+
+	qboolean		isRtcwViewWeapon;
+	qboolean		hasWeapAnims;
+	qhandle_t		viewWeaponModel;
+	qhandle_t		viewFlashModel;
+	qhandle_t		viewPartModels[MAX_RTCW_WEAP_PARTS];
+	animation_t		weapAnimations[MAX_RTCW_WP_ANIMS];
+	int				weapAnimBits[MAX_RTCW_WP_ANIMS];
 
 	vec3_t			weaponMidpoint;		// so it will rotate centered instead of by tag
 
@@ -715,6 +745,7 @@ typedef struct {
 	qhandle_t	smoke2;
 
 	qhandle_t	machinegunBrassModel;
+	qhandle_t	smallgunBrassModel;
 	qhandle_t	shotgunBrassModel;
 
 	qhandle_t	railRingsShader;
@@ -756,6 +787,8 @@ typedef struct {
 	qhandle_t	wakeMarkShader;
 	qhandle_t	bloodMarkShader;
 	qhandle_t	bulletMarkShader;
+	qhandle_t	bulletMarkShaderWood;
+	qhandle_t	bulletMarkShaderMetal;
 	qhandle_t	burnMarkShader;
 	qhandle_t	holeMarkShader;
 	qhandle_t	energyMarkShader;
@@ -986,6 +1019,12 @@ typedef struct {
 	sfxHandle_t	wstbimpdSound;
 	sfxHandle_t	wstbactvSound;
 
+	qhandle_t	smokeParticleShader;
+	qhandle_t	sparkParticleShader;
+	sfxHandle_t	sfx_knifehitwall;
+	sfxHandle_t	sfx_bullet_woodhit[3];
+	sfxHandle_t	sfx_bullet_metalhit[3];
+
 } cgMedia_t;
 
 
@@ -1036,6 +1075,7 @@ typedef struct {
 	int				flagStatus;
 
 	qboolean  newHud;
+	qboolean  isRtcw;
 
 	//
 	// locally derived information from gamestate

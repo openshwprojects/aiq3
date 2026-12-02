@@ -930,9 +930,9 @@ Only in One Flag CTF games
 		  NULL },
 		"icons/iconw_mp40_1",
 		"MP40",
-		30,
+		32,
 		IT_WEAPON,
-		WP_MACHINEGUN,
+		WP_SHOTGUN,
 		"",
 		"sound/weapons/mp40/mp40f1.wav"
 	},
@@ -944,7 +944,7 @@ Only in One Flag CTF games
 		"9mm Rounds",
 		16,
 		IT_AMMO,
-		WP_MACHINEGUN,
+		WP_SHOTGUN,
 		"",
 		""
 	},
@@ -956,7 +956,7 @@ Only in One Flag CTF games
 		"9mm",
 		32,
 		IT_AMMO,
-		WP_MACHINEGUN,
+		WP_SHOTGUN,
 		"",
 		""
 	},
@@ -968,7 +968,7 @@ Only in One Flag CTF games
 		"9mm Box",
 		64,
 		IT_AMMO,
-		WP_MACHINEGUN,
+		WP_SHOTGUN,
 		"",
 		""
 	},
@@ -1058,7 +1058,7 @@ Only in One Flag CTF games
 		"Thompson",
 		30,
 		IT_WEAPON,
-		WP_MACHINEGUN,
+		WP_PLASMAGUN,
 		"",
 		"sound/weapons/thompson/thompsonf1.wav"
 	},
@@ -1073,7 +1073,7 @@ Only in One Flag CTF games
 		"Sten",
 		32,
 		IT_WEAPON,
-		WP_MACHINEGUN,
+		WP_GRAPPLING_HOOK,
 		"",
 		"sound/weapons/sten/stenf1.wav"
 	},
@@ -1208,9 +1208,9 @@ Only in One Flag CTF games
 		"Venom",
 		100,
 		IT_WEAPON,
-		WP_MACHINEGUN,
+		WP_BFG,
 		"",
-		""
+		"sound/weapons/venom/venomf1.wav"
 	},
 	{
 		"weapon_flamethrower",
@@ -1250,7 +1250,7 @@ Only in One Flag CTF games
 		".45cal Rounds",
 		15,
 		IT_AMMO,
-		WP_MACHINEGUN,
+		WP_PLASMAGUN,
 		"",
 		""
 	},
@@ -1262,7 +1262,7 @@ Only in One Flag CTF games
 		".45cal",
 		30,
 		IT_AMMO,
-		WP_MACHINEGUN,
+		WP_PLASMAGUN,
 		"",
 		""
 	},
@@ -1274,7 +1274,7 @@ Only in One Flag CTF games
 		".45cal Box",
 		60,
 		IT_AMMO,
-		WP_MACHINEGUN,
+		WP_PLASMAGUN,
 		"",
 		""
 	},
@@ -1358,7 +1358,7 @@ Only in One Flag CTF games
 		"12.7mm",
 		50,
 		IT_AMMO,
-		WP_MACHINEGUN,
+		WP_BFG,
 		"",
 		""
 	},

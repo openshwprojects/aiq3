@@ -324,6 +324,14 @@ void Cmd_Give_f (gentity_t *ent)
 	// spawn a specific item right on the player
 	if ( !give_all ) {
 		it = BG_FindItem (name);
+		if ( !it ) {
+			for ( i = 1; i < bg_numItems; i++ ) {
+				if ( bg_itemlist[i].classname && !Q_stricmp( bg_itemlist[i].classname, name ) ) {
+					it = &bg_itemlist[i];
+					break;
+				}
+			}
+		}
 		if (!it) {
 			return;
 		}

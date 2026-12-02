@@ -23,6 +23,12 @@ typedef struct {
 	float lookYaw;
 	qboolean hasLookYaw;
 	qboolean walkPace;
+	float fireDelaySec;
+	float fireDurationSec;
+	qboolean hasFire;
+	float cmdDelaySec;
+	char arrivalCmd[128];
+	qboolean cmdExecuted;
 } tourWaypoint_t;
 
 static tourWaypoint_t s_waypoints[MAX_TOUR_WAYPOINTS];
@@ -104,13 +110,49 @@ static void CL_TourAdd_f( void )
 	wp->walkPace = ( Cmd_Argc() >= 8 ) ? ( atoi( Cmd_Argv( 7 ) ) != 0 ) : qfalse;
 }
 
+static void CL_TourWpFire_f( void )
+{
+	tourWaypoint_t *wp;
+
+	if ( s_numWaypoints <= 0 || Cmd_Argc() < 3 ) {
+		Com_Printf( "usage: tour_wp_fire <delaySec> <durationSec>\n" );
+		return;
+	}
+	wp = &s_waypoints[s_numWaypoints - 1];
+	wp->fireDelaySec = (float)atof( Cmd_Argv( 1 ) );
+	wp->fireDurationSec = (float)atof( Cmd_Argv( 2 ) );
+	wp->hasFire = qtrue;
+}
+
+static void CL_TourWpCmd_f( void )
+{
+	tourWaypoint_t *wp;
+
+	if ( s_numWaypoints <= 0 || Cmd_Argc() < 3 ) {
+		Com_Printf( "usage: tour_wp_cmd <delaySec> <cmd>\n" );
+		return;
+	}
+	wp = &s_waypoints[s_numWaypoints - 1];
+	wp->cmdDelaySec = (float)atof( Cmd_Argv( 1 ) );
+	if ( Cmd_Argc() == 3 ) {
+		Q_strncpyz( wp->arrivalCmd, Cmd_Argv( 2 ), sizeof( wp->arrivalCmd ) );
+	} else {
+		Q_strncpyz( wp->arrivalCmd, Cmd_ArgsFrom( 2 ), sizeof( wp->arrivalCmd ) );
+	}
+	wp->cmdExecuted = qfalse;
+}
+
 static void CL_TourFinishCmd_f( void )
 {
 	if ( Cmd_Argc() < 2 ) {
 		s_finishCmd[0] = '\0';
 		return;
 	}
-	Q_strncpyz( s_finishCmd, Cmd_Args(), sizeof( s_finishCmd ) );
+	if ( Cmd_Argc() == 2 ) {
+		Q_strncpyz( s_finishCmd, Cmd_Argv( 1 ), sizeof( s_finishCmd ) );
+	} else {
+		Q_strncpyz( s_finishCmd, Cmd_Args(), sizeof( s_finishCmd ) );
+	}
 }
 
 static void CL_TourStart_f( void )
@@ -141,6 +183,8 @@ void CL_TourInit( void )
 {
 	Cmd_AddCommand( "tour_clear", CL_TourClear_f );
 	Cmd_AddCommand( "tour_add", CL_TourAdd_f );
+	Cmd_AddCommand( "tour_wp_fire", CL_TourWpFire_f );
+	Cmd_AddCommand( "tour_wp_cmd", CL_TourWpCmd_f );
 	Cmd_AddCommand( "tour_finish_cmd", CL_TourFinishCmd_f );
 	Cmd_AddCommand( "tour_start", CL_TourStart_f );
 	Cmd_AddCommand( "tour_stop", CL_TourStop_f );
@@ -151,6 +195,8 @@ void CL_TourShutdown( void )
 	s_tourActive = qfalse;
 	Cmd_RemoveCommand( "tour_clear" );
 	Cmd_RemoveCommand( "tour_add" );
+	Cmd_RemoveCommand( "tour_wp_fire" );
+	Cmd_RemoveCommand( "tour_wp_cmd" );
 	Cmd_RemoveCommand( "tour_finish_cmd" );
 	Cmd_RemoveCommand( "tour_start" );
 	Cmd_RemoveCommand( "tour_stop" );
@@ -205,7 +251,12 @@ void CL_TourApplyMove( usercmd_t *cmd, int frameMsec )
 			s_pauseTotal = wp->pauseSec;
 			s_pauseRemaining = wp->pauseSec;
 			s_pauseBaseYaw = wp->hasLookYaw ? wp->lookYaw : curWorldYaw;
+			wp->cmdExecuted = qfalse;
 		} else {
+			if ( wp->arrivalCmd[0] && !wp->cmdExecuted ) {
+				wp->cmdExecuted = qtrue;
+				Cbuf_AddText( va( "%s\n", wp->arrivalCmd ) );
+			}
 			Com_Printf( "[skipnotify]tour: reached wp %d/%d at (%.0f, %.0f, %.0f)\n",
 				s_curWaypoint + 1, s_numWaypoints, playerPos[0], playerPos[1], playerPos[2] );
 			s_curWaypoint++;
@@ -229,18 +280,26 @@ void CL_TourApplyMove( usercmd_t *cmd, int frameMsec )
 
 	if ( s_inPause ) {
 		float progress = 1.0f - ( s_pauseRemaining / ( s_pauseTotal > 0.01f ? s_pauseTotal : 1.0f ) );
+		float pauseElapsed = s_pauseTotal - s_pauseRemaining;
+		qboolean steadyAim = ( wp->hasFire || wp->arrivalCmd[0] ) ? qtrue : qfalse;
+
+		if ( wp->arrivalCmd[0] && !wp->cmdExecuted && pauseElapsed >= wp->cmdDelaySec ) {
+			wp->cmdExecuted = qtrue;
+			Cbuf_AddText( va( "%s\n", wp->arrivalCmd ) );
+		}
 
 		if ( wp->hasLookYaw ) {
-			desiredWorldYaw = AngleNormalize180( wp->lookYaw + 2.0f * sinf( s_elapsedSec * 1.6f ) );
-			desiredWorldPitch = wp->pitch + 1.2f * sinf( s_elapsedSec * 1.9f );
+			float swayScale = steadyAim ? 0.25f : 1.0f;
+			desiredWorldYaw = AngleNormalize180( wp->lookYaw + 2.0f * swayScale * sinf( s_elapsedSec * 1.6f ) );
+			desiredWorldPitch = wp->pitch + 1.2f * swayScale * sinf( s_elapsedSec * 1.9f );
 		} else {
 			float panOffset = 22.0f * sinf( progress * 6.2831853f );
 			desiredWorldYaw = AngleNormalize180( s_pauseBaseYaw + panOffset );
 			desiredWorldPitch = wp->pitch + 3.5f * sinf( progress * 3.1415926f );
 		}
 
-		newWorldYaw = CL_TourSpringStep( curWorldYaw, desiredWorldYaw, &s_yawVel, 14.0f, 7.5f, 92.0f, dt );
-		newWorldPitch = CL_TourSpringStep( curWorldPitch, desiredWorldPitch, &s_pitchVel, 12.0f, 7.0f, 58.0f, dt );
+		newWorldYaw = CL_TourSpringStep( curWorldYaw, desiredWorldYaw, &s_yawVel, steadyAim ? 26.0f : 14.0f, 8.5f, 135.0f, dt );
+		newWorldPitch = CL_TourSpringStep( curWorldPitch, desiredWorldPitch, &s_pitchVel, steadyAim ? 22.0f : 12.0f, 8.0f, 90.0f, dt );
 
 		cl.viewangles[YAW] = newWorldYaw - deltaYawOffset;
 		cl.viewangles[PITCH] = Com_Clamp( -70.0f, 70.0f, newWorldPitch ) - deltaPitchOffset;
@@ -248,6 +307,13 @@ void CL_TourApplyMove( usercmd_t *cmd, int frameMsec )
 		cmd->forwardmove = 0;
 		cmd->rightmove = 0;
 		cmd->upmove = 0;
+
+		if ( wp->hasFire && pauseElapsed >= wp->fireDelaySec &&
+			 pauseElapsed <= ( wp->fireDelaySec + wp->fireDurationSec ) ) {
+			cmd->buttons |= BUTTON_ATTACK;
+		} else if ( wp->hasFire ) {
+			cmd->buttons &= ~BUTTON_ATTACK;
+		}
 
 		s_pauseRemaining -= dt;
 		if ( s_pauseRemaining <= 0.0f ) {

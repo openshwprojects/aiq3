@@ -225,6 +225,14 @@ int Pickup_Ammo (gentity_t *ent, gentity_t *other)
 	}
 
 	Add_Ammo (other, ent->item->giTag, quantity);
+	if ( G_IsRtcwArchive() && ent->item->classname ) {
+		if ( !Q_stricmpn( ent->item->classname, "ammo_9mm", 8 ) ) {
+			Add_Ammo( other, WP_MACHINEGUN, quantity );
+			Add_Ammo( other, WP_GRAPPLING_HOOK, quantity );
+		} else if ( !Q_stricmpn( ent->item->classname, "ammo_45cal", 10 ) ) {
+			Add_Ammo( other, WP_MACHINEGUN, quantity );
+		}
+	}
 
 	return RESPAWN_AMMO;
 }
@@ -260,8 +268,17 @@ int Pickup_Weapon (gentity_t *ent, gentity_t *other) {
 	other->client->ps.stats[STAT_WEAPONS] |= ( 1 << ent->item->giTag );
 
 	Add_Ammo( other, ent->item->giTag, quantity );
+	if ( G_IsRtcwArchive() && ent->item->classname ) {
+		if ( !Q_stricmp( ent->item->classname, "weapon_mp40" ) ||
+			 !Q_stricmp( ent->item->classname, "weapon_sten" ) ) {
+			Add_Ammo( other, WP_MACHINEGUN, quantity );
+		} else if ( !Q_stricmp( ent->item->classname, "weapon_luger" ) ||
+					!Q_stricmp( ent->item->classname, "weapon_silencer" ) ) {
+			Add_Ammo( other, WP_SHOTGUN, quantity );
+		}
+	}
 
-	if (ent->item->giTag == WP_GRAPPLING_HOOK)
+	if ( ent->item->giTag == WP_GRAPPLING_HOOK && !G_IsRtcwArchive() )
 		other->client->ps.ammo[ent->item->giTag] = -1; // unlimited ammo
 
 	// team deathmatch has slow weapon respawns
@@ -899,8 +916,13 @@ void ClearRegisteredItems( void ) {
 	memset( itemRegistered, 0, sizeof( itemRegistered ) );
 
 	// players always start with the base weapon
-	RegisterItem( BG_FindItemForWeapon( WP_MACHINEGUN ) );
-	RegisterItem( BG_FindItemForWeapon( WP_GAUNTLET ) );
+	if ( G_IsRtcwArchive() ) {
+		RegisterItem( BG_FindItem( "Knife" ) );
+		RegisterItem( BG_FindItem( "Luger" ) );
+	} else {
+		RegisterItem( BG_FindItemForWeapon( WP_MACHINEGUN ) );
+		RegisterItem( BG_FindItemForWeapon( WP_GAUNTLET ) );
+	}
 #ifdef MISSIONPACK
 	if( g_gametype.integer == GT_HARVESTER ) {
 		RegisterItem( BG_FindItem( "Red Cube" ) );

@@ -60,6 +60,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 bot_state_t	*botstates[MAX_CLIENTS];
 //number of bots
 int numbots;
+//whether BotInitLibrary succeeded
+static qboolean botlib_initialized = qfalse;
 //floating point time
 float floattime;
 //time to do a regular update
@@ -1407,6 +1409,10 @@ int BotAIStartFrame(int time) {
 	static int botlib_residual;
 	static int lastbotthink_time;
 
+	if ( !botlib_initialized ) {
+		return qfalse;
+	}
+
 	G_CheckBotSpawn();
 
 	trap_Cvar_Update(&bot_rocketjump);
@@ -1678,15 +1684,15 @@ int BotAISetup( int restart ) {
 
 	//if the game is restarted for a tournament
 	if (restart) {
-		return qtrue;
+		return botlib_initialized;
 	}
 
 	//initialize the bot states
 	memset( botstates, 0, sizeof(botstates) );
 
 	errnum = BotInitLibrary();
-	if (errnum != BLERR_NOERROR) return qfalse;
-	return qtrue;
+	botlib_initialized = (errnum == BLERR_NOERROR) ? qtrue : qfalse;
+	return botlib_initialized;
 }
 
 /*
@@ -1708,8 +1714,9 @@ int BotAIShutdown( int restart ) {
 		}
 		//don't shutdown the bot library
 	}
-	else {
+	else if ( botlib_initialized ) {
 		trap_BotLibShutdown();
+		botlib_initialized = qfalse;
 	}
 	return qtrue;
 }

@@ -58,7 +58,28 @@ GAUNTLET
 */
 
 void Weapon_Gauntlet( gentity_t *ent ) {
+	if ( G_IsRtcwArchive() ) {
+		trace_t		tr;
+		vec3_t		end;
+		gentity_t	*traceEnt;
+		gentity_t	*tent;
 
+		AngleVectors( ent->client->ps.viewangles, forward, right, up );
+		CalcMuzzlePoint( ent, forward, right, up, muzzle );
+		VectorMA( muzzle, 48, forward, end );
+		trap_Trace( &tr, muzzle, NULL, NULL, end, ent->s.number, MASK_SHOT );
+		if ( tr.fraction < 1.0f && !( tr.surfaceFlags & SURF_NOIMPACT ) ) {
+			traceEnt = &g_entities[tr.entityNum];
+			if ( traceEnt->takedamage ) {
+				G_Damage( traceEnt, ent, ent, forward, tr.endpos, 20 * s_quadFactor, 0, MOD_GAUNTLET );
+			} else {
+				SnapVectorTowards( tr.endpos, muzzle );
+				tent = G_TempEntity( tr.endpos, EV_MISSILE_MISS );
+				tent->s.eventParm = DirToByte( tr.plane.normal );
+				tent->s.weapon = WP_GAUNTLET;
+			}
+		}
+	}
 }
 
 /*
@@ -830,6 +851,34 @@ void FireWeapon( gentity_t *ent ) {
 	CalcMuzzlePointOrigin ( ent, ent->client->oldOrigin, forward, right, up, muzzle );
 
 	// fire the specific weapon
+	if ( G_IsRtcwArchive() ) {
+		switch ( ent->s.weapon ) {
+		case WP_GAUNTLET:
+			Weapon_Gauntlet( ent );
+			return;
+		case WP_MACHINEGUN: // Luger / Colt
+			Bullet_Fire( ent, 150, 18, MOD_MACHINEGUN );
+			return;
+		case WP_SHOTGUN: // MP40
+			Bullet_Fire( ent, 250, 14, MOD_MACHINEGUN );
+			return;
+		case WP_PLASMAGUN: // Thompson
+			Bullet_Fire( ent, 250, 18, MOD_MACHINEGUN );
+			return;
+		case WP_GRAPPLING_HOOK: // Sten
+			Bullet_Fire( ent, 200, 14, MOD_MACHINEGUN );
+			return;
+		case WP_RAILGUN: // Mauser Rifle
+			Bullet_Fire( ent, 50, 80, MOD_RAILGUN );
+			return;
+		case WP_BFG: // Venom
+			Bullet_Fire( ent, 400, 20, MOD_MACHINEGUN );
+			return;
+		default:
+			break;
+		}
+	}
+
 	switch( ent->s.weapon ) {
 	case WP_GAUNTLET:
 		Weapon_Gauntlet( ent );

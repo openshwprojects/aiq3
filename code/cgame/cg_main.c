@@ -760,6 +760,16 @@ static void CG_RegisterSounds( void ) {
 	cgs.media.hgrenb1aSound = trap_S_RegisterSound("sound/weapons/grenade/hgrenb1a.wav", qfalse);
 	cgs.media.hgrenb2aSound = trap_S_RegisterSound("sound/weapons/grenade/hgrenb2a.wav", qfalse);
 
+	if ( cgs.isRtcw ) {
+		cgs.media.sfx_knifehitwall = trap_S_RegisterSound( "sound/weapons/knife/knife_hitwall1.wav", qfalse );
+		cgs.media.sfx_bullet_woodhit[0] = trap_S_RegisterSound( "sound/weapons/bullethit_wood1.wav", qfalse );
+		cgs.media.sfx_bullet_woodhit[1] = trap_S_RegisterSound( "sound/weapons/bullethit_wood2.wav", qfalse );
+		cgs.media.sfx_bullet_woodhit[2] = trap_S_RegisterSound( "sound/weapons/bullethit_wood3.wav", qfalse );
+		cgs.media.sfx_bullet_metalhit[0] = trap_S_RegisterSound( "sound/weapons/bullethit_metal1.wav", qfalse );
+		cgs.media.sfx_bullet_metalhit[1] = trap_S_RegisterSound( "sound/weapons/bullethit_metal2.wav", qfalse );
+		cgs.media.sfx_bullet_metalhit[2] = trap_S_RegisterSound( "sound/weapons/bullethit_metal3.wav", qfalse );
+	}
+
 #ifdef MISSIONPACK
 	trap_S_RegisterSound("sound/player/james/death1.wav", qfalse );
 	trap_S_RegisterSound("sound/player/james/death2.wav", qfalse );
@@ -956,6 +966,9 @@ static void CG_RegisterGraphics( void ) {
 	cgs.media.armorIcon  = trap_R_RegisterShaderNoMip( "icons/iconr_yellow" );
 
 	cgs.media.machinegunBrassModel = trap_R_RegisterModel( "models/weapons2/shells/m_shell.md3" );
+	if ( cgs.isRtcw ) {
+		cgs.media.smallgunBrassModel = trap_R_RegisterModel( "models/weapons2/shells/sm_shell.md3" );
+	}
 	cgs.media.shotgunBrassModel = trap_R_RegisterModel( "models/weapons2/shells/s_shell.md3" );
 
 	cgs.media.gibAbdomen = trap_R_RegisterModel( "models/gibs/abdomen.md3" );
@@ -975,9 +988,14 @@ static void CG_RegisterGraphics( void ) {
 
 	cgs.media.bloodExplosionShader = trap_R_RegisterShader( "bloodExplosion" );
 
-	cgs.media.bulletFlashModel = trap_R_RegisterModel("models/weaphits/bullet.md3");
-	cgs.media.ringFlashModel = trap_R_RegisterModel("models/weaphits/ring02.md3");
-	cgs.media.dishFlashModel = trap_R_RegisterModel("models/weaphits/boom01.md3");
+	if ( !cgs.isRtcw ) {
+		cgs.media.bulletFlashModel = trap_R_RegisterModel("models/weaphits/bullet.md3");
+		cgs.media.ringFlashModel = trap_R_RegisterModel("models/weaphits/ring02.md3");
+		cgs.media.dishFlashModel = trap_R_RegisterModel("models/weaphits/boom01.md3");
+	} else {
+		cgs.media.smokeParticleShader = trap_R_RegisterShader( "smokeParticle" );
+		cgs.media.sparkParticleShader = trap_R_RegisterShader( "sparkParticle" );
+	}
 #ifdef MISSIONPACK
 	cgs.media.teleportEffectModel = trap_R_RegisterModel( "models/powerups/pop.md3" );
 #else
@@ -1023,6 +1041,10 @@ static void CG_RegisterGraphics( void ) {
 
 	// wall marks
 	cgs.media.bulletMarkShader = trap_R_RegisterShader( "gfx/damage/bullet_mrk" );
+	if ( cgs.isRtcw ) {
+		cgs.media.bulletMarkShaderWood = trap_R_RegisterShader( "gfx/damage/wood_mrk" );
+		cgs.media.bulletMarkShaderMetal = trap_R_RegisterShader( "gfx/damage/metal_mrk" );
+	}
 	cgs.media.burnMarkShader = trap_R_RegisterShader( "gfx/damage/burn_med_mrk" );
 	cgs.media.holeMarkShader = trap_R_RegisterShader( "gfx/damage/hole_lg_mrk" );
 	cgs.media.energyMarkShader = trap_R_RegisterShader( "gfx/damage/plasma_mrk" );
@@ -1904,6 +1926,7 @@ void CG_Init( int serverMessageNum, int serverCommandSequence, int clientNum ) {
 #endif
 
 	cg.loading = qtrue;		// force players to load instead of defer
+	cgs.isRtcw = ( trap_FS_FOpenFile( "models/weapons2/mp40/v_mp40.mdc", NULL, FS_READ ) > 0 ) ? qtrue : qfalse;
 
 	CG_LoadingString( "sounds" );
 
