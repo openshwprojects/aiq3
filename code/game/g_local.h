@@ -172,6 +172,8 @@ struct gentity_s {
 	int			splashMethodOfDeath;
 
 	int			count;
+	int			count2;
+	int			props_frame_state;
 
 	gentity_t	*chain;
 	gentity_t	*enemy;
@@ -568,6 +570,8 @@ void G_RunMover( gentity_t *ent );
 void Touch_DoorTrigger( gentity_t *ent, gentity_t *other, trace_t *trace );
 void Use_BinaryMover( gentity_t *ent, gentity_t *other, gentity_t *activator );
 void G_TryDoor( gentity_t *ent, gentity_t *other, gentity_t *activator );
+int G_SoundIndexIfExists( const char *path );
+qboolean G_IsRtcwArchive( void );
 
 //
 // g_trigger.c

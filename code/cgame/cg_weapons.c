@@ -847,7 +847,50 @@ void CG_RegisterItemVisuals( int itemNum ) {
 		itemInfo->models[2] = trap_R_RegisterModel( item->world_model[2] );
 	}
 
+	// Shared Q3/RTCW pickup classnames: when Q3's world_model[0] is absent (RTCW mode),
+	// automatically fall back to RTCW's .mdc pickup models, HUD icons, and sounds
+	if ( !itemInfo->models[0] && item->classname ) {
+		const char *rtcwModel = NULL;
+		const char *rtcwIcon = NULL;
+		const char *rtcwSound = NULL;
+
+		if ( !Q_stricmp( item->classname, "item_health_small" ) ) {
+			rtcwModel = "models/powerups/health/health_s.md3";
+			rtcwIcon = "icons/iconh_small";
+			rtcwSound = "sound/pickup/health/health_pickup.wav";
+		} else if ( !Q_stricmp( item->classname, "item_health" ) ) {
+			rtcwModel = "models/powerups/health/health_m.md3";
+			rtcwIcon = "icons/iconh_med";
+			rtcwSound = "sound/pickup/health/health_pickup.wav";
+		} else if ( !Q_stricmp( item->classname, "item_health_large" ) ) {
+			rtcwModel = "models/powerups/health/health_l.md3";
+			rtcwIcon = "icons/iconh_med";
+			rtcwSound = "sound/pickup/health/health_pickup.wav";
+		} else if ( !Q_stricmp( item->classname, "item_armor_body" ) ||
+					!Q_stricmp( item->classname, "item_armor_combat" ) ) {
+			rtcwModel = "models/powerups/armor/armor_body1.md3";
+			rtcwIcon = "icons/iconh_med";
+			rtcwSound = "sound/pickup/armor/body_pickup.wav";
+		} else if ( !Q_stricmp( item->classname, "ammo_grenades" ) ) {
+			rtcwModel = "models/powerups/ammo/amgren_bag.md3";
+			rtcwIcon = "icons/icona_grenade";
+			rtcwSound = "sound/misc/am_pkup.wav";
+		}
+
+		if ( rtcwModel ) {
+			itemInfo->models[0] = trap_R_RegisterModel( rtcwModel );
+			itemInfo->icon = trap_R_RegisterShader( rtcwIcon );
+			if ( rtcwSound && trap_FS_FOpenFile( rtcwSound, NULL, FS_READ ) > 0 ) {
+				itemInfo->pickupSound = trap_S_RegisterSound( rtcwSound, qfalse );
+			}
+			return;
+		}
+	}
+
 	itemInfo->icon = trap_R_RegisterShader( item->icon );
+	if ( item->pickup_sound && trap_FS_FOpenFile( item->pickup_sound, NULL, FS_READ ) > 0 ) {
+		itemInfo->pickupSound = trap_S_RegisterSound( item->pickup_sound, qfalse );
+	}
 
 	if ( item->giType == IT_WEAPON ) {
 		CG_RegisterWeapon( item->giTag );

@@ -495,7 +495,7 @@ static void CG_RegisterItemSounds( int itemNum ) {
 
 	item = &bg_itemlist[ itemNum ];
 
-	if( item->pickup_sound ) {
+	if ( item->pickup_sound && trap_FS_FOpenFile( item->pickup_sound, NULL, FS_READ ) > 0 ) {
 		trap_S_RegisterSound( item->pickup_sound, qfalse );
 	}
 
@@ -522,7 +522,7 @@ static void CG_RegisterItemSounds( int itemNum ) {
 			s++;
 		}
 
-		if ( !strcmp(data+len-3, "wav" )) {
+		if ( !strcmp(data+len-3, "wav" ) && trap_FS_FOpenFile( data, NULL, FS_READ ) > 0 ) {
 			trap_S_RegisterSound( data, qfalse );
 		}
 	}

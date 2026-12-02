@@ -107,6 +107,11 @@ void SP_trigger_multiple( gentity_t *ent ) {
 	trap_LinkEntity (ent);
 }
 
+void SP_trigger_once( gentity_t *ent ) {
+	ent->wait = -1;
+	SP_trigger_multiple( ent );
+}
+
 
 
 /*

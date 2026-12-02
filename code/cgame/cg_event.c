@@ -759,7 +759,13 @@ void CG_EntityEvent( centity_t *cent, vec3_t position ) {
 				}
 #endif
 			} else {
-				trap_S_StartSound (NULL, es->number, CHAN_AUTO,	trap_S_RegisterSound( item->pickup_sound, qfalse ) );
+				sfxHandle_t sfx = cg_items[index].pickupSound;
+				if ( !sfx && item->pickup_sound ) {
+					sfx = trap_S_RegisterSound( item->pickup_sound, qfalse );
+				}
+				if ( sfx ) {
+					trap_S_StartSound( NULL, es->number, CHAN_AUTO, sfx );
+				}
 			}
 
 			// show icon and name on status bar

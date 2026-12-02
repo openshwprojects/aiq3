@@ -623,8 +623,15 @@ typedef enum {
 	IT_HOLDABLE,			// single use, holdable item
 							// EFX: rotate + bob
 	IT_PERSISTANT_POWERUP,
-	IT_TEAM
+	IT_TEAM,
+	IT_TREASURE,			// RTCW gold / chalice / crown score pickups
+	IT_CLIPBOARD,			// RTCW desk clipboards & journals
+	IT_KEY					// RTCW inventory keys & binoculars
 } itemType_t;
+
+// entityState_t->generic1 flags for RTCW world items (avoids bits 2 & 4 used by MISSIONPACK team powerups)
+#define RTCW_ITEM_SPIN				1
+#define RTCW_ITEM_STATIC_ORIENT		8
 
 #define MAX_ITEM_MODELS 4
 

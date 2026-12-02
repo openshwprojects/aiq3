@@ -340,6 +340,20 @@ int Pickup_Armor( gentity_t *ent, gentity_t *other ) {
 	return RESPAWN_ARMOR;
 }
 
+static void Think_ResetClipboard( gentity_t *ent ) {
+	ent->s.frame = 0;
+}
+
+static int Pickup_Treasure( gentity_t *ent, gentity_t *other ) {
+	int pts = ent->count ? ent->count : ent->item->quantity;
+	other->client->ps.persistant[PERS_SCORE] += pts;
+	return -1;
+}
+
+static int Pickup_Key( gentity_t *ent, gentity_t *other ) {
+	return -1;
+}
+
 //======================================================================
 
 /*
@@ -472,12 +486,49 @@ void Touch_Item (gentity_t *ent, gentity_t *other, trace_t *trace) {
 	case IT_HOLDABLE:
 		respawn = Pickup_Holdable(ent, other);
 		break;
+	case IT_TREASURE:
+		respawn = Pickup_Treasure(ent, other);
+		break;
+	case IT_KEY:
+		respawn = Pickup_Key(ent, other);
+		break;
+	case IT_CLIPBOARD:
+		if ( ent->spawnflags & 4 ) { // PERSISTANT desk clipboard
+			ent->s.frame = 1;
+			ent->think = Think_ResetClipboard;
+			ent->nextthink = level.time + 3000;
+			G_AddEvent( other, EV_ITEM_PICKUP, ent->s.modelindex );
+			G_UseTargets( ent, other );
+			return;
+		}
+		respawn = -1;
+		break;
 	default:
 		return;
 	}
 
 	if ( !respawn ) {
 		return;
+	}
+
+	// RTCW multi-stage meals (whole -> half-eaten -> empty plate) & wall med-boxes
+	if ( ent->item->giType == IT_HEALTH && BG_IsRtcwItem( ent->s.modelindex ) && ent->item->world_model[1] ) {
+		G_AddEvent( other, EV_ITEM_PICKUP, ent->s.modelindex );
+		G_UseTargets( ent, other );
+		if ( ent->item->world_model[2] ) {
+			ent->s.frame = 2; // Leave empty plate on table
+		} else {
+			ent->s.frame = 1; // Leave opened wall med-box on wall
+		}
+		ent->r.contents = 0;
+		ent->nextthink = 0;
+		ent->think = 0;
+		trap_LinkEntity( ent );
+		return;
+	}
+
+	if ( G_IsRtcwArchive() && !( ent->spawnflags & 8 ) && respawn > 0 ) {
+		respawn = -1;
 	}
 
 	// play the normal pickup sound
@@ -663,10 +714,10 @@ void FinishSpawningItem( gentity_t *ent ) {
 	qboolean	isRtcw;
 
 	itemNum = ent->item - bg_itemlist;
-	isRtcw = BG_IsRtcwItem( itemNum );
+	isRtcw = BG_IsRtcwItem( itemNum ) || G_IsRtcwArchive();
 
 	if ( isRtcw ) {
-		// RTCW (Gray Matter / Rafael) reduced ITEM_RADIUS from 15 to 10 so weapons fit inside wooden gun racks
+		// RTCW (Gray Matter / Rafael) reduced ITEM_RADIUS from 15 to 10 so weapons and pickups fit on shelves & racks
 		const float rtcwRadius = 10.0f;
 		if ( ent->spawnflags & 1 ) {
 			VectorSet( ent->r.mins, -rtcwRadius, -rtcwRadius, -rtcwRadius );
@@ -695,8 +746,12 @@ void FinishSpawningItem( gentity_t *ent ) {
 
 	if ( isRtcw ) {
 		G_SetAngle( ent, ent->s.angles );
+		ent->s.generic1 |= RTCW_ITEM_STATIC_ORIENT;
 		if ( ent->spawnflags & 2 ) {
-			ent->s.generic1 |= 1; // RTCW explicit SPIN spawnflag
+			ent->s.generic1 |= RTCW_ITEM_SPIN; // RTCW explicit SPIN spawnflag
+		}
+		if ( ent->model && ent->model[0] ) {
+			ent->s.modelindex2 = G_ModelIndex( ent->model );
 		}
 	}
 
@@ -732,8 +787,8 @@ void FinishSpawningItem( gentity_t *ent ) {
 		return;
 	}
 
-	// powerups don't spawn in for a while
-	if ( ent->item->giType == IT_POWERUP ) {
+	// powerups don't spawn in for a while in Q3 multiplayer
+	if ( ent->item->giType == IT_POWERUP && !isRtcw ) {
 		float	respawn;
 
 		respawn = 45 + crandom() * 15;

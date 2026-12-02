@@ -1363,18 +1363,6 @@ Only in One Flag CTF games
 		""
 	},
 	{
-		"ammo_grenades",
-		"sound/misc/am_pkup.wav",
-		{ "models/powerups/ammo/amgren_bag.md3", NULL, NULL, NULL },
-		"icons/icona_grenade",
-		"Grenades",
-		4,
-		IT_AMMO,
-		WP_GRENADE_LAUNCHER,
-		"",
-		""
-	},
-	{
 		"ammo_grenades_american",
 		"sound/misc/am_pkup.wav",
 		{ "models/powerups/ammo/amgrenus_bag.md3", NULL, NULL, NULL },
@@ -1402,7 +1390,7 @@ Only in One Flag CTF games
 		"ammo_cell",
 		"sound/misc/am_pkup.wav",
 		{ "models/powerups/ammo/amcell.md3", NULL, NULL, NULL },
-		"icons/icona_cell",
+		"icons/iconw_tesla_1",
 		"Cell",
 		50,
 		IT_AMMO,
@@ -1414,7 +1402,7 @@ Only in One Flag CTF games
 		"ammo_fuel",
 		"sound/misc/am_pkup.wav",
 		{ "models/powerups/ammo/amfuel.md3", NULL, NULL, NULL },
-		"icons/icona_fuel",
+		"icons/iconw_flamethrower_1",
 		"Fuel",
 		50,
 		IT_AMMO,
@@ -1426,11 +1414,220 @@ Only in One Flag CTF games
 		"ammo_panzerfaust",
 		"sound/misc/am_pkup.wav",
 		{ "models/powerups/ammo/ampf.md3", NULL, NULL, NULL },
-		"icons/icona_panzerfaust",
+		"icons/iconw_panzerfaust_1",
 		"Panzerfaust Rockets",
 		3,
 		IT_AMMO,
 		WP_ROCKET_LAUNCHER,
+		"",
+		""
+	},
+
+	// =========================================================================
+	// Return to Castle Wolfenstein Health Meals, Medkits, Stamina, Armor,
+	// Treasure, Clipboards, Books & Inventory Keys
+	// =========================================================================
+	{
+		"item_clipboard",
+		"sound/pickup/armor/body_pickup.wav",
+		{ "models/powerups/clipboard/clipboard.md3", NULL, NULL, NULL },
+		"icons/iconh_small",
+		"Clipboard",
+		1,
+		IT_CLIPBOARD,
+		0,
+		"",
+		""
+	},
+	{
+		"item_treasure",
+		"sound/pickup/treasure/gold.wav",
+		{ "models/powerups/treasure/goldbar.md3", NULL, NULL, NULL },
+		"icons/iconh_small",
+		"Treasure Item",
+		100,
+		IT_TREASURE,
+		0,
+		"",
+		""
+	},
+	{
+		"item_health_turkey",
+		"sound/pickup/health/hot_pickup.wav",
+		{ "models/powerups/health/health_t1.md3",
+		  "models/powerups/health/health_t2.md3",
+		  "models/powerups/health/health_t3.md3",
+		  NULL },
+		"icons/iconh_turkey",
+		"Hot Meal",
+		45,
+		IT_HEALTH,
+		0,
+		"",
+		""
+	},
+	{
+		"item_health_breadandmeat",
+		"sound/pickup/health/cold_pickup.wav",
+		{ "models/powerups/health/health_b1.md3",
+		  "models/powerups/health/health_b2.md3",
+		  "models/powerups/health/health_b3.md3",
+		  NULL },
+		"icons/iconh_turkey",
+		"Cold Meal",
+		30,
+		IT_HEALTH,
+		0,
+		"",
+		""
+	},
+	{
+		"item_health_wall_box",
+		"sound/pickup/health/health_pickup.wav",
+		{ "models/powerups/health/health_wallbox1.md3",
+		  "models/powerups/health/health_wallbox2.md3",
+		  NULL,
+		  NULL },
+		"icons/iconh_wall",
+		"Health",
+		50,
+		IT_HEALTH,
+		0,
+		"",
+		""
+	},
+	{
+		"item_health_wall",
+		"sound/pickup/health/health_pickup.wav",
+		{ "models/powerups/health/health_w.md3", NULL, NULL, NULL },
+		"icons/iconh_wall",
+		"Health",
+		25,
+		IT_HEALTH,
+		0,
+		"",
+		""
+	},
+	{
+		"item_stamina_stein",
+		"sound/pickup/health/stamina_pickup.wav",
+		{ "models/powerups/instant/stamina_stein.md3", NULL, NULL, NULL },
+		"icons/stamina",
+		"Stamina",
+		25,
+		IT_POWERUP,
+		PW_HASTE,
+		"",
+		""
+	},
+	{
+		"item_stamina_brandy",
+		"sound/pickup/health/stamina_pickup.wav",
+		{ "models/powerups/instant/stamina_brandy1.md3",
+		  "models/powerups/instant/stamina_brandy2.md3",
+		  NULL,
+		  NULL },
+		"icons/stamina",
+		"Stamina",
+		25,
+		IT_POWERUP,
+		PW_HASTE,
+		"",
+		""
+	},
+	{
+		"item_armor_body_hang",
+		"sound/pickup/armor/body_pickup.wav",
+		{ "models/powerups/armor/armor_body2.md3", NULL, NULL, NULL },
+		"icons/iconh_med",
+		"Flak Jacket",
+		75,
+		IT_ARMOR,
+		0,
+		"",
+		""
+	},
+	{
+		"item_armor_head",
+		"sound/pickup/armor/head_pickup.wav",
+		{ "models/powerups/armor/armor_head1.md3", NULL, NULL, NULL },
+		"icons/iconh_small",
+		"Armored Helmet",
+		25,
+		IT_ARMOR,
+		0,
+		"",
+		""
+	},
+	{
+		"holdable_wine",
+		"sound/pickup/holdable/get_wine.wav",
+		{ "models/powerups/holdable/wine.md3", NULL, NULL, NULL },
+		"icons/wine",
+		"1921 Chateau Lafite",
+		1,
+		IT_HOLDABLE,
+		HI_MEDKIT,
+		"",
+		"sound/pickup/holdable/use_wine.wav"
+	},
+	{
+		"holdable_stamina",
+		"sound/pickup/holdable/get_stamina.wav",
+		{ "models/powerups/holdable/stamina.md3", NULL, NULL, NULL },
+		"icons/stamina",
+		"Added Stamina",
+		1,
+		IT_HOLDABLE,
+		HI_MEDKIT,
+		"",
+		"sound/pickup/holdable/use_stamina.wav"
+	},
+	{
+		"holdable_book1",
+		"sound/pickup/holdable/use_book.wav",
+		{ "models/powerups/holdable/venom_book.md3", NULL, NULL, NULL },
+		"icons/icon_vbook",
+		"Venom Tech Manual",
+		1,
+		IT_CLIPBOARD,
+		1,
+		"",
+		""
+	},
+	{
+		"holdable_book2",
+		"sound/pickup/holdable/use_book.wav",
+		{ "models/powerups/holdable/paranormal_book.md3", NULL, NULL, NULL },
+		"icons/icon_pbook",
+		"Project Book",
+		1,
+		IT_CLIPBOARD,
+		2,
+		"",
+		""
+	},
+	{
+		"holdable_book3",
+		"sound/pickup/holdable/use_book.wav",
+		{ "models/powerups/holdable/zemphr_book.md3", NULL, NULL, NULL },
+		"icons/icon_zbook",
+		"Dr. Zemph's Journal",
+		1,
+		IT_CLIPBOARD,
+		3,
+		"",
+		""
+	},
+	{
+		"key_binocs",
+		"sound/pickup/keys/binocs.wav",
+		{ "models/powerups/keys/binoculars.md3", NULL, NULL, NULL },
+		"icons/iconh_small",
+		"Binoculars",
+		1,
+		IT_KEY,
+		1,
 		"",
 		""
 	},
@@ -1615,6 +1812,10 @@ qboolean BG_CanItemBeGrabbed( int gametype, const entityState_t *ent, const play
 		return qtrue;
 
 	case IT_HEALTH:
+		if ( BG_IsRtcwItem( ent->modelindex ) && item->world_model[1] &&
+			 ent->frame >= ( item->world_model[2] ? 2 : 1 ) ) {
+			return qfalse;
+		}
 		// small and mega healths will go over the max, otherwise
 		// don't pick up if already at max
 #ifdef MISSIONPACK
@@ -1700,6 +1901,16 @@ qboolean BG_CanItemBeGrabbed( int gametype, const entityState_t *ent, const play
 	case IT_HOLDABLE:
 		// can only hold one item at a time
 		if ( ps->stats[STAT_HOLDABLE_ITEM] ) {
+			return qfalse;
+		}
+		return qtrue;
+
+	case IT_TREASURE:
+	case IT_KEY:
+		return qtrue;
+
+	case IT_CLIPBOARD:
+		if ( ent->frame ) {
 			return qfalse;
 		}
 		return qtrue;

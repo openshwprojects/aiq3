@@ -138,11 +138,13 @@ void SP_func_door (gentity_t *ent);
 void SP_func_door_rotating (gentity_t *ent);
 void SP_func_secret (gentity_t *ent);
 void SP_func_invisible_user (gentity_t *ent);
+void SP_func_explosive (gentity_t *ent);
 void SP_func_train (gentity_t *ent);
 void SP_func_timer (gentity_t *self);
 
 void SP_trigger_always (gentity_t *ent);
 void SP_trigger_multiple (gentity_t *ent);
+void SP_trigger_once (gentity_t *ent);
 void SP_trigger_push (gentity_t *ent);
 void SP_trigger_teleport (gentity_t *ent);
 void SP_trigger_hurt (gentity_t *ent);
@@ -160,6 +162,21 @@ void SP_target_kill (gentity_t *ent);
 void SP_target_position (gentity_t *ent);
 void SP_target_location (gentity_t *ent);
 void SP_target_push (gentity_t *ent);
+void SP_target_lock (gentity_t *ent);
+
+void SP_Props_Chair (gentity_t *ent);
+void SP_Props_ChairHiback (gentity_t *ent);
+void SP_Props_ChairSide (gentity_t *ent);
+void SP_Props_ChairChat (gentity_t *ent);
+void SP_Props_ChairChatArm (gentity_t *ent);
+void SP_props_statue (gentity_t *ent);
+void SP_props_decoration (gentity_t *ent);
+void SP_props_decorBRUSH (gentity_t *ent);
+void SP_props_decor_Scale (gentity_t *ent);
+void SP_alarm_box (gentity_t *ent);
+void SP_skyportal (gentity_t *ent);
+void SP_misc_vis_dummy (gentity_t *ent);
+void SP_misc_gamemodel (gentity_t *ent);
 
 void SP_light (gentity_t *self);
 void SP_info_null (gentity_t *self);
@@ -205,6 +222,7 @@ spawn_t	spawns[] = {
 	{"func_door_rotating", SP_func_door_rotating},
 	{"func_secret", SP_func_secret},
 	{"func_invisible_user", SP_func_invisible_user},
+	{"func_explosive", SP_func_explosive},
 	{"func_static", SP_func_static},
 	{"func_rotating", SP_func_rotating},
 	{"func_bobbing", SP_func_bobbing},
@@ -220,6 +238,7 @@ spawn_t	spawns[] = {
 	// could not be client side predicted (push and teleport).
 	{"trigger_always", SP_trigger_always},
 	{"trigger_multiple", SP_trigger_multiple},
+	{"trigger_once", SP_trigger_once},
 	{"trigger_push", SP_trigger_push},
 	{"trigger_teleport", SP_trigger_teleport},
 	{"trigger_hurt", SP_trigger_hurt},
@@ -239,14 +258,30 @@ spawn_t	spawns[] = {
 	{"target_position", SP_target_position},
 	{"target_location", SP_target_location},
 	{"target_push", SP_target_push},
+	{"target_lock", SP_target_lock},
 
 	{"light", SP_light},
+	{"lightJunior", SP_light},
 	{"path_corner", SP_path_corner},
 
 	{"misc_teleporter_dest", SP_misc_teleporter_dest},
 	{"misc_model", SP_misc_model},
+	{"misc_gamemodel", SP_misc_gamemodel},
+	{"misc_vis_dummy", SP_misc_vis_dummy},
 	{"misc_portal_surface", SP_misc_portal_surface},
 	{"misc_portal_camera", SP_misc_portal_camera},
+
+	{"props_chair", SP_Props_Chair},
+	{"props_chair_hiback", SP_Props_ChairHiback},
+	{"props_chair_side", SP_Props_ChairSide},
+	{"props_chair_chat", SP_Props_ChairChat},
+	{"props_chair_chatarm", SP_Props_ChairChatArm},
+	{"props_statue", SP_props_statue},
+	{"props_decoration", SP_props_decoration},
+	{"props_decorBRUSH", SP_props_decorBRUSH},
+	{"props_decoration_scale", SP_props_decor_Scale},
+	{"props_skyportal", SP_skyportal},
+	{"alarm_box", SP_alarm_box},
 
 	{"shooter_rocket", SP_shooter_rocket},
 	{"shooter_grenade", SP_shooter_grenade},
@@ -287,7 +322,7 @@ qboolean G_CallSpawn( gentity_t *ent ) {
 
 	// check item spawn functions
 	for ( item=bg_itemlist+1 ; item->classname ; item++ ) {
-		if ( !strcmp(item->classname, ent->classname) ) {
+		if ( !Q_stricmp(item->classname, ent->classname) ) {
 			G_SpawnItem( ent, item );
 			return qtrue;
 		}
@@ -295,7 +330,7 @@ qboolean G_CallSpawn( gentity_t *ent ) {
 
 	// check normal spawn functions
 	for ( s=spawns ; s->name ; s++ ) {
-		if ( !strcmp(s->name, ent->classname) ) {
+		if ( !Q_stricmp(s->name, ent->classname) ) {
 			// found it
 			s->spawn(ent);
 			return qtrue;

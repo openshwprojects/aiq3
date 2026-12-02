@@ -255,9 +255,22 @@ void Cmd_Give_f (gentity_t *ent)
 	else
 		give_all = qfalse;
 
-	if (give_all || Q_stricmp( name, "health") == 0)
+	if (give_all || Q_stricmpn( name, "health", 6 ) == 0)
 	{
+		if ( !give_all && trap_Argc() == 3 ) {
+			char amtBuf[MAX_TOKEN_CHARS];
+			int amt;
+			trap_Argv( 2, amtBuf, sizeof( amtBuf ) );
+			amt = atoi( amtBuf );
+			ent->health += amt;
+			if ( ent->health < 1 ) {
+				ent->health = 1;
+			}
+			ent->client->ps.stats[STAT_HEALTH] = ent->health;
+			return;
+		}
 		ent->health = ent->client->ps.stats[STAT_MAX_HEALTH];
+		ent->client->ps.stats[STAT_HEALTH] = ent->health;
 		if (!give_all)
 			return;
 	}
@@ -1735,7 +1748,8 @@ void Cmd_Activate_f( gentity_t *ent ) {
 		return;
 	}
 
-	if ( !Q_stricmp( traceEnt->classname, "func_invisible_user" ) ) {
+	if ( !Q_stricmp( traceEnt->classname, "func_invisible_user" ) ||
+		 !Q_stricmp( traceEnt->classname, "alarm_box" ) ) {
 		if ( traceEnt->use ) {
 			traceEnt->use( traceEnt, ent, ent );
 		}

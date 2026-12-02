@@ -1188,7 +1188,7 @@ RTCW ROTATING & KEYED DOORS (func_door_rotating)
 ===============================================================================
 */
 
-static int G_SoundIndexIfExists( const char *path ) {
+int G_SoundIndexIfExists( const char *path ) {
 	if ( !path || !path[0] ) {
 		return 0;
 	}
@@ -1196,6 +1196,14 @@ static int G_SoundIndexIfExists( const char *path ) {
 		return 0;
 	}
 	return G_SoundIndex( (char *)path );
+}
+
+qboolean G_IsRtcwArchive( void ) {
+	static int cached = -1;
+	if ( cached < 0 ) {
+		cached = ( trap_FS_FOpenFile( "models/weapons2/mp40/mp40.mdc", NULL, FS_READ ) > 0 ) ? 1 : 0;
+	}
+	return cached ? qtrue : qfalse;
 }
 
 static int G_DoorSoundIndex( int doortype, const char *suffix ) {
@@ -1865,6 +1873,124 @@ void SP_func_invisible_user( gentity_t *ent ) {
 			ent->soundPos1 = G_SoundIndexIfExists( sound );
 		} else {
 			ent->soundPos1 = G_SoundIndexIfExists( "sound/movers/invis_user_off.wav" );
+		}
+	}
+}
+
+static void FuncExplosive_Explode( gentity_t *self, gentity_t *inflictor, gentity_t *attacker, int damage, int mod ) {
+	vec3_t origin;
+
+	self->takedamage = qfalse;
+	VectorAdd( self->r.absmin, self->r.absmax, origin );
+	VectorScale( origin, 0.5f, origin );
+
+	if ( self->noise_index ) {
+		gentity_t *te = G_TempEntity( origin, EV_GENERAL_SOUND );
+		te->s.eventParm = self->noise_index;
+	}
+
+	if ( self->damage > 0 ) {
+		G_RadiusDamage( origin, attacker ? attacker : self, self->damage, self->damage, self, MOD_GRENADE_SPLASH );
+	}
+
+	G_UseTargets( self, attacker ? attacker : inflictor );
+
+	if ( self->item ) {
+		Drop_Item( self, self->item, 0 );
+	}
+
+	trap_UnlinkEntity( self );
+	G_FreeEntity( self );
+}
+
+static void FuncExplosive_Use( gentity_t *self, gentity_t *other, gentity_t *activator ) {
+	FuncExplosive_Explode( self, other, activator, self->damage, 0 );
+}
+
+static void FuncExplosive_Touch( gentity_t *self, gentity_t *other, trace_t *trace ) {
+	if ( !other || !other->client ) {
+		return;
+	}
+	FuncExplosive_Explode( self, self, other, self->damage, 0 );
+}
+
+static void FuncExplosive_Spawn( gentity_t *self, gentity_t *other, gentity_t *activator ) {
+	trap_LinkEntity( self );
+	self->use = FuncExplosive_Use;
+}
+
+void SP_func_explosive( gentity_t *ent ) {
+	int health, dam;
+	char *s;
+	char *type;
+	char *damageStr;
+	char *itemName;
+
+	trap_SetBrushModel( ent, ent->model );
+	if ( ent->model2 ) {
+		ent->s.modelindex2 = G_ModelIndex( ent->model2 );
+	}
+	ent->s.eType = ET_MOVER;
+	ent->s.pos.trType = TR_STATIONARY;
+	VectorCopy( ent->s.origin, ent->s.pos.trBase );
+	VectorCopy( ent->s.origin, ent->r.currentOrigin );
+
+	if ( ent->spawnflags & 1 ) { // START_INVIS
+		ent->use = FuncExplosive_Spawn;
+		trap_UnlinkEntity( ent );
+	} else {
+		if ( ent->targetname ) {
+			ent->use = FuncExplosive_Use;
+		}
+		trap_LinkEntity( ent );
+	}
+
+	if ( ent->spawnflags & 2 ) { // TOUCHABLE
+		ent->touch = FuncExplosive_Touch;
+	}
+
+	G_SpawnInt( "health", "100", &health );
+	ent->health = health;
+	G_SpawnInt( "dmg", "0", &dam );
+	ent->damage = dam;
+	if ( G_SpawnString( "damage", "0", &damageStr ) ) {
+		ent->damage = atoi( damageStr );
+	}
+
+	if ( ent->health > 0 ) {
+		ent->takedamage = qtrue;
+	}
+	ent->die = FuncExplosive_Explode;
+
+	if ( G_SpawnString( "item", "", &itemName ) && itemName[0] ) {
+		gitem_t *it;
+		for ( it = bg_itemlist + 1 ; it->classname ; it++ ) {
+			if ( !Q_stricmp( it->classname, itemName ) ) {
+				ent->item = it;
+				RegisterItem( it );
+				break;
+			}
+		}
+	}
+
+	if ( G_SpawnString( "noise", "NOSOUND", &s ) ) {
+		if ( Q_stricmp( s, "nosound" ) != 0 ) {
+			ent->noise_index = G_SoundIndexIfExists( s );
+		}
+	} else {
+		G_SpawnString( "type", "wood", &type );
+		if ( !Q_stricmp( type, "glass" ) ) {
+			ent->noise_index = G_SoundIndexIfExists( "sound/world/glassbreak.wav" );
+		} else if ( !Q_stricmp( type, "metal" ) || !Q_stricmp( type, "fabric" ) ) {
+			ent->noise_index = G_SoundIndexIfExists( "sound/world/metalbreak.wav" );
+		} else if ( !Q_stricmp( type, "gibs" ) ) {
+			ent->noise_index = G_SoundIndexIfExists( "sound/player/gibsplit1.wav" );
+		} else if ( !Q_stricmp( type, "brick" ) ) {
+			ent->noise_index = G_SoundIndexIfExists( "sound/world/brickfall.wav" );
+		} else if ( !Q_stricmp( type, "rock" ) || !Q_stricmp( type, "stone" ) ) {
+			ent->noise_index = G_SoundIndexIfExists( "sound/world/stonefall.wav" );
+		} else {
+			ent->noise_index = G_SoundIndexIfExists( "sound/world/boardbreak.wav" );
 		}
 	}
 }

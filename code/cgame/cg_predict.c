@@ -279,6 +279,12 @@ static void CG_TouchItem( centity_t *cent ) {
 
 	item = &bg_itemlist[ cent->currentState.modelindex ];
 
+	// Server-authoritative state transition for RTCW multi-stage meals & persistent clipboards
+	if ( item->giType == IT_CLIPBOARD ||
+		 ( BG_IsRtcwItem( cent->currentState.modelindex ) && item->giType == IT_HEALTH && item->world_model[1] ) ) {
+		return;
+	}
+
 	// Special case for flags.  
 	// We don't predict touching our own flag
 #ifdef MISSIONPACK

@@ -465,3 +465,23 @@ void SP_target_location( gentity_t *self ){
 	G_SetOrigin( self, self->s.origin );
 }
 
+static void Use_Target_Lock( gentity_t *ent, gentity_t *other, gentity_t *activator ) {
+	gentity_t *t = NULL;
+	if ( !ent->target ) {
+		return;
+	}
+	while ( ( t = G_Find( t, FOFS( targetname ), ent->target ) ) != NULL ) {
+		t->key = ent->key;
+	}
+}
+
+void SP_target_lock( gentity_t *ent ) {
+	int key;
+	if ( G_SpawnInt( "key", "0", &key ) ) {
+		ent->key = ( key == -1 ) ? KEY_LOCKED_ENT : key;
+	} else {
+		ent->key = KEY_NONE;
+	}
+	ent->use = Use_Target_Lock;
+}
+

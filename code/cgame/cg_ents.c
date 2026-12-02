@@ -258,18 +258,18 @@ static void CG_Item( centity_t *cent ) {
 		return;
 	}
 
-	if ( BG_IsRtcwItem( es->modelindex ) ) {
+	if ( BG_IsRtcwItem( es->modelindex ) || ( es->generic1 & RTCW_ITEM_STATIC_ORIENT ) ) {
 		itemInfo_t *itemInfo = &cg_items[es->modelindex];
 		vec3_t itemAngles;
 
 		memset( &ent, 0, sizeof( ent ) );
-		if ( es->generic1 & 1 ) {
+		if ( es->generic1 & RTCW_ITEM_SPIN ) {
 			VectorCopy( cg.autoAngles, itemAngles );
 		} else {
 			VectorCopy( cent->lerpAngles, itemAngles );
 		}
 
-		if ( item->giType == IT_WEAPON ) {
+		if ( item->giType == IT_WEAPON && BG_IsRtcwItem( es->modelindex ) ) {
 			if ( itemInfo->standModel ) {
 				refEntity_t stand;
 				char *tagName = es->frame ? va( "tag_stand%d", es->frame ) : "tag_stand";
@@ -318,7 +318,13 @@ static void CG_Item( centity_t *cent ) {
 			AnglesToAxis( itemAngles, ent.axis );
 			VectorCopy( cent->lerpOrigin, ent.origin );
 			VectorCopy( cent->lerpOrigin, ent.oldorigin );
-			ent.hModel = itemInfo->models[0];
+			if ( es->modelindex2 > 0 && !( es->eFlags & EF_BOUNCE_HALF ) ) {
+				ent.hModel = cgs.gameModels[es->modelindex2];
+			} else if ( es->frame > 0 && es->frame < MAX_ITEM_MODELS && itemInfo->models[es->frame] ) {
+				ent.hModel = itemInfo->models[es->frame];
+			} else {
+				ent.hModel = itemInfo->models[0];
+			}
 			ent.renderfx |= RF_MINLIGHT;
 			trap_R_AddRefEntityToScene( &ent );
 		}
@@ -656,6 +662,8 @@ static void CG_Mover( centity_t *cent ) {
 	if ( s1->solid == SOLID_BMODEL ) {
 		ent.hModel = cgs.inlineDrawModel[s1->modelindex];
 	} else {
+		ent.frame = s1->frame;
+		ent.oldframe = s1->frame;
 		ent.hModel = cgs.gameModels[s1->modelindex];
 	}
 
@@ -665,6 +673,8 @@ static void CG_Mover( centity_t *cent ) {
 	// add the secondary model
 	if ( s1->modelindex2 ) {
 		ent.skinNum = 0;
+		ent.frame = s1->frame;
+		ent.oldframe = s1->frame;
 		ent.hModel = cgs.gameModels[s1->modelindex2];
 		trap_R_AddRefEntityToScene(&ent);
 	}

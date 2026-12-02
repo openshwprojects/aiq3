@@ -424,6 +424,7 @@ typedef struct {
 	qhandle_t		standModel;
 	qhandle_t		barrelModel;
 	qhandle_t		icon;
+	sfxHandle_t		pickupSound;
 } itemInfo_t;
 
 
