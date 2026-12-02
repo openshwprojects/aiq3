@@ -141,6 +141,8 @@ typedef struct {
 } lerpFrame_t;
 
 
+#define MAX_TESLA_BOLTS			4
+
 typedef struct {
 	lerpFrame_t		legs, torso, flag, weap;
 	int				weapAnimWeapon;
@@ -158,6 +160,13 @@ typedef struct {
 	float			barrelAngle;
 	int				barrelTime;
 	qboolean		barrelSpinning;
+
+	// RTCW Tesla coil active lightning arcs
+	vec3_t			teslaEndPoints[MAX_TESLA_BOLTS];
+	int				teslaEndPointTimes[MAX_TESLA_BOLTS];
+	int				teslaEnemy[MAX_TESLA_BOLTS];
+	int				teslaDamageApplyTime;
+	int				lightningSoundTime;
 } playerEntity_t;
 
 //=================================================
@@ -173,8 +182,6 @@ typedef struct {
 #define TJFL_FIXDISTORT			( 1 << 3 )
 #define TJFL_SPARKHEADFLARE		( 1 << 4 )
 #define TJFL_NOPOLYMERGE		( 1 << 5 )
-
-#define MAX_TESLA_BOLTS			4
 
 // centity_t have a direct corespondence with gentity_t in the game, but
 // only the entityState_t is directly communicated to the cgame
@@ -520,6 +527,15 @@ typedef struct {
 // occurs, and they will have visible effects for #define STEP_TIME or whatever msec after
 
 #define MAX_PREDICTED_EVENTS	16
+#define MAX_CAMERA_SHAKE		8
+
+typedef struct {
+	int			time;
+	int			length;
+	float		scale;
+	vec3_t		src;
+	float		radius;
+} cameraShake_t;
  
 typedef struct {
 	int			clientFrame;		// incremented each frame
@@ -603,6 +619,9 @@ typedef struct {
 	vec3_t		kickAngles;
 	float		recoilPitch;
 	float		recoilPitchAngle;
+	cameraShake_t	cameraShake[MAX_CAMERA_SHAKE];
+	vec3_t			cameraShakeAngles;
+	float			cameraShakePhase;
 
 	// information screen text during loading
 	char		infoScreenText[MAX_STRING_CHARS];
@@ -1105,10 +1124,13 @@ typedef struct {
 
 	// RTCW Flamethrower & Tesla media
 	qhandle_t	flamethrowerFireStream;
+	qhandle_t	lightningHitWallShader;
 	sfxHandle_t	flameSound;
 	sfxHandle_t	flameBlowSound;
 	sfxHandle_t	flameStartSound;
 	sfxHandle_t	flameStreamSound;
+	sfxHandle_t	teslaLoopSound;
+	sfxHandle_t	teslaZapSounds[5];
 
 } cgMedia_t;
 
@@ -1819,6 +1841,7 @@ void	CG_FireFlameChunks (centity_t *cent, vec3_t origin, vec3_t angles, float sp
 void	CG_FlamethrowerFlame (centity_t *cent, vec3_t origin, const vec3_t viewAngles);
 void	CG_AddFlameChunks (void);
 void	CG_UpdateFlamethrowerSounds (void);
+void	CG_StartShakeCamera (float p, int duration, vec3_t src, float radius);
 int		CG_AddTrailJunc (int headJuncIndex, qhandle_t shader, int spawnTime, int sType, vec3_t pos, int trailLife, float alphaStart, float alphaEnd, float startWidth, float endWidth, int flags, vec3_t colorStart, vec3_t colorEnd, float sRatio, float animSpeed);
 void	CG_DynamicLightningBolt (qhandle_t shader, vec3_t start, vec3_t pend, int numBolts, float maxWidth, qboolean fade, float startAlpha, int recursion, int randseed);
 void	CG_ParticleSnow (qhandle_t pshader, vec3_t origin, vec3_t origin2, int turb, float range, int snum);

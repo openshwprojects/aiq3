@@ -897,6 +897,46 @@ static int CG_CalcViewValues( void ) {
 		CG_OffsetFirstPersonView();
 	}
 
+	// apply RTCW distance-attenuated camera shake (Tesla coil tremor, Panzerfaust/grenade explosions)
+	{
+		float val, scale, dist, x, sx;
+		float bx = 0.0f;
+		int i;
+
+		scale = 0.0f;
+		sx = (float)cg.time / 600.0f;
+		for ( i = 0; i < MAX_CAMERA_SHAKE; i++ ) {
+			if ( cg.cameraShake[i].length > 0 &&
+				 cg.cameraShake[i].time <= cg.time &&
+				 cg.cameraShake[i].time + cg.cameraShake[i].length > cg.time &&
+				 cg.cameraShake[i].radius > 0.0f ) {
+				dist = Distance( cg.cameraShake[i].src, cg.refdef.vieworg );
+				if ( dist < cg.cameraShake[i].radius ) {
+					val = cg.cameraShake[i].scale * ( 1.0f - ( dist / cg.cameraShake[i].radius ) );
+					x = 1.0f - ( (float)( cg.time - cg.cameraShake[i].time ) / (float)cg.cameraShake[i].length );
+					val *= x;
+					if ( val > scale ) {
+						scale = val;
+						bx = x;
+					}
+				}
+			}
+		}
+
+		if ( scale <= 0.0f ) {
+			VectorClear( cg.cameraShakeAngles );
+			cg.cameraShakePhase = crandom() * M_PI;
+		} else {
+			if ( scale > 1.0f ) {
+				scale = 1.0f;
+			}
+			cg.cameraShakeAngles[0] = sin( M_PI * 8.0f * sx + cg.cameraShakePhase ) * bx * 18.0f * scale;
+			cg.cameraShakeAngles[1] = sin( M_PI * 15.0f * sx + cg.cameraShakePhase ) * bx * 16.0f * scale;
+			cg.cameraShakeAngles[2] = sin( M_PI * 12.0f * sx + cg.cameraShakePhase ) * bx * 10.0f * scale;
+			VectorAdd( cg.refdefViewAngles, cg.cameraShakeAngles, cg.refdefViewAngles );
+		}
+	}
+
 	// position eye relative to origin
 	AnglesToAxis( cg.refdefViewAngles, cg.refdef.viewaxis );
 
@@ -908,6 +948,30 @@ static int CG_CalcViewValues( void ) {
 	return CG_CalcFov();
 }
 
+
+/*
+====================
+CG_StartShakeCamera
+====================
+*/
+void CG_StartShakeCamera( float p, int duration, vec3_t src, float radius ) {
+	int i;
+
+	for ( i = 0; i < MAX_CAMERA_SHAKE; i++ ) {
+		if ( cg.cameraShake[i].time > cg.time || cg.cameraShake[i].time + cg.cameraShake[i].length <= cg.time ) {
+			break;
+		}
+	}
+	if ( i == MAX_CAMERA_SHAKE ) {
+		return;
+	}
+
+	cg.cameraShake[i].scale = p;
+	cg.cameraShake[i].length = duration;
+	cg.cameraShake[i].time = cg.time;
+	VectorCopy( src, cg.cameraShake[i].src );
+	cg.cameraShake[i].radius = radius;
+}
 
 /*
 =====================

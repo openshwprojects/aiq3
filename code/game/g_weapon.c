@@ -714,6 +714,129 @@ void Weapon_LightningFire( gentity_t *ent ) {
 	}
 }
 
+/*
+======================================================================
+
+RTCW TESLA COIL GUN
+
+======================================================================
+*/
+
+static void Tesla_Fire( gentity_t *ent ) {
+	int			candEnts[16];
+	float		candDists[16];
+	vec3_t		candHits[16];
+	vec3_t		candDirs[16];
+	int			numCands = 0;
+	int			i, j;
+	int			damage;
+	trace_t		tr;
+	vec3_t		end;
+
+	damage = 16 * s_quadFactor;
+
+	// Check direct forward ray first so large brush surfaces hit right under the crosshair
+	VectorMA( muzzle, TESLA_RANGE, forward, end );
+	trap_Trace( &tr, muzzle, NULL, NULL, end, ent->s.number, MASK_SHOT );
+	if ( tr.entityNum < ENTITYNUM_MAX_NORMAL ) {
+		gentity_t *directEnt = &g_entities[tr.entityNum];
+		if ( directEnt->inuse && directEnt != ent && directEnt->takedamage &&
+			 !( directEnt->isProp && directEnt->classname && !Q_stricmp( directEnt->classname, "func_explosive" ) && ( directEnt->spawnflags & ( 32 | 64 ) ) ) ) {
+			candEnts[numCands] = directEnt->s.number;
+			candDists[numCands] = Distance( muzzle, tr.endpos );
+			VectorCopy( tr.endpos, candHits[numCands] );
+			VectorCopy( forward, candDirs[numCands] );
+			numCands++;
+		}
+	}
+
+	// Scan visible takedamage targets within the Tesla cone (players, bots, chairs, flags, charts, glass)
+	for ( i = 0; i < level.num_entities && numCands < 16; i++ ) {
+		gentity_t	*targ = &g_entities[i];
+		vec3_t		targPos, dir;
+		float		dist;
+		qboolean	alreadyAdded = qfalse;
+
+		if ( !targ->inuse || targ == ent || !targ->takedamage || targ->health <= 0 ) {
+			continue;
+		}
+		if ( targ->isProp && targ->classname && !Q_stricmp( targ->classname, "func_explosive" ) &&
+			 ( targ->spawnflags & ( 32 | 64 ) ) ) {
+			continue;
+		}
+		for ( j = 0; j < numCands; j++ ) {
+			if ( candEnts[j] == i ) {
+				alreadyAdded = qtrue;
+				break;
+			}
+		}
+		if ( alreadyAdded ) {
+			continue;
+		}
+
+		if ( targ->r.bmodel || VectorCompare( targ->r.currentOrigin, vec3_origin ) ) {
+			VectorAdd( targ->r.absmin, targ->r.absmax, targPos );
+			VectorScale( targPos, 0.5f, targPos );
+		} else {
+			VectorCopy( targ->r.currentOrigin, targPos );
+			targPos[2] += ( targ->r.maxs[2] > 8.0f ) ? ( targ->r.maxs[2] * 0.5f ) : 12.0f;
+		}
+
+		VectorSubtract( targPos, muzzle, dir );
+		dist = VectorNormalize( dir );
+		if ( dist <= 1.0f || dist > TESLA_RANGE ) {
+			continue;
+		}
+		if ( DotProduct( forward, dir ) < 0.72f ) {
+			continue;
+		}
+
+		trap_Trace( &tr, muzzle, NULL, NULL, targPos, ent->s.number, MASK_SHOT );
+		if ( tr.fraction < 1.0f && tr.entityNum != i ) {
+			continue;
+		}
+
+		candEnts[numCands] = i;
+		candDists[numCands] = dist;
+		VectorCopy( tr.endpos, candHits[numCands] );
+		VectorCopy( dir, candDirs[numCands] );
+		numCands++;
+	}
+
+	// Shock up to 4 closest targets simultaneously
+	for ( j = 0; j < 4 && j < numCands; j++ ) {
+		int		best = -1;
+		float	bestDist = 99999.0f;
+		for ( i = 0; i < numCands; i++ ) {
+			if ( candEnts[i] >= 0 && candDists[i] < bestDist ) {
+				bestDist = candDists[i];
+				best = i;
+			}
+		}
+		if ( best >= 0 ) {
+			gentity_t *victim = &g_entities[candEnts[best]];
+			if ( LogAccuracyHit( victim, ent ) && ent->client ) {
+				ent->client->accuracy_hits++;
+			}
+			G_Damage( victim, ent, ent, candDirs[best], candHits[best], damage, DAMAGE_NO_KNOCKBACK, MOD_TESLA );
+			candEnts[best] = -1;
+		}
+	}
+
+	// Authentic RTCW horizontal Tesla recoil pushback (pitch zeroed so player cannot lightning-jump)
+	if ( ent->client && !( ent->r.svFlags & SVF_BOT ) ) {
+		vec3_t pushForward, vangle;
+		VectorCopy( ent->client->ps.viewangles, vangle );
+		vangle[PITCH] = 0.0f;
+		AngleVectors( vangle, pushForward, NULL, NULL );
+		if ( ent->s.groundEntityNum == ENTITYNUM_NONE ) {
+			VectorMA( ent->client->ps.velocity, -18.0f, pushForward, ent->client->ps.velocity );
+		} else {
+			VectorMA( ent->client->ps.velocity, -48.0f, pushForward, ent->client->ps.velocity );
+		}
+	}
+}
+
 #ifdef MISSIONPACK
 /*
 ======================================================================
@@ -959,7 +1082,7 @@ void FireWeapon( gentity_t *ent ) {
 			return;
 		case WP_TESLA:
 			CalcMuzzlePointOrigin( ent, ent->client->oldOrigin, forward, right, up, muzzle );
-			Weapon_LightningFire( ent );
+			Tesla_Fire( ent );
 			return;
 		default:
 			return;

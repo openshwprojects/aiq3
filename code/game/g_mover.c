@@ -2019,6 +2019,7 @@ static void FuncExplosive_Explode( gentity_t *self, gentity_t *inflictor, gentit
 		( ( self->damage > 0 ) ? RTCW_EXPLODE_DAMAGE : 0 );
 	self->s.otherEntityNum2 = self->noise_index;
 	self->s.frame = submodelIndex;
+	self->s.legsAnim = 0;
 
 	self->r.contents = 0;
 	self->clipmask = 0;
@@ -2101,6 +2102,9 @@ void SP_func_explosive( gentity_t *ent ) {
 
 	if ( ent->health > 0 ) {
 		ent->takedamage = qtrue;
+		if ( !( ent->spawnflags & ( 32 | 64 ) ) ) {
+			ent->s.legsAnim = 1;
+		}
 	}
 	ent->die = FuncExplosive_Explode;
 

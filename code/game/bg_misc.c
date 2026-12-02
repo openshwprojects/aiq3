@@ -61,8 +61,8 @@ const ammotable_t ammoTable[MAX_WEAPONS] = {
 	{  200,  1,  20, 2000, 100,  200,    0,   0, MOD_RAILGUN },    // 29 WP_FG42SCOPE
 	{    5,  1,   1, 1000,  50, 2000,    0,   0, MOD_ROCKET },     // 30 WP_PANZERFAUST
 	{ 1000,  1, 500, 3000, 750,   45, 5000, 200, MOD_MACHINEGUN }, // 31 WP_VENOM
-	{  150,  1, 150, 1000, 100,   50,    0,   0, MOD_LIGHTNING },  // 32 WP_FLAMETHROWER
-	{  300,  1, 300, 1000, 100,   50,    0,   0, MOD_LIGHTNING },  // 33 WP_TESLA
+	{  150,  1, 150, 1000, 100,   50,    0,   0, MOD_FLAMETHROWER }, // 32 WP_FLAMETHROWER
+	{  300,  1, 300, 1000, 100,  150,    0,   0, MOD_TESLA },        // 33 WP_TESLA
 	{   15,  1,  15, 1000, 250, 1600,    0,   0, MOD_GRENADE },    // 34 WP_RTCW_GRENADE
 	{   15,  1,  15, 1000, 250, 1600,    0,   0, MOD_GRENADE },    // 35 WP_RTCW_PINEAPPLE
 	{   10,  1,  10, 1000, 250, 1600,    0,   0, MOD_GRENADE }     // 36 WP_RTCW_DYNAMITE

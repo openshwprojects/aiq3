@@ -777,6 +777,16 @@ static void CG_RegisterSounds( void ) {
 		cgs.media.flameBlowSound = trap_S_RegisterSound( "sound/weapons/flamethrower/fl_blow.wav", qfalse );
 		cgs.media.flameStartSound = trap_S_RegisterSound( "sound/weapons/flamethrower/fl_start.wav", qfalse );
 		cgs.media.flameStreamSound = trap_S_RegisterSound( "sound/weapons/flamethrower/fl_stream.wav", qfalse );
+		cgs.media.teslaZapSounds[0] = trap_S_RegisterSound( "sound/weapons/tesla/zap2.wav", qfalse );
+		cgs.media.teslaZapSounds[1] = trap_S_RegisterSound( "sound/weapons/tesla/zap3.wav", qfalse );
+		cgs.media.teslaZapSounds[2] = trap_S_RegisterSound( "sound/world/electzap1.wav", qfalse );
+		cgs.media.teslaZapSounds[3] = trap_S_RegisterSound( "sound/world/electzap2.wav", qfalse );
+		cgs.media.teslaZapSounds[4] = trap_S_RegisterSound( "sound/world/electzap3.wav", qfalse );
+		if ( trap_FS_FOpenFile( "sound/scenaric/xlabs/tesla_field_loop.wav", NULL, FS_READ ) > 0 ) {
+			cgs.media.teslaLoopSound = trap_S_RegisterSound( "sound/scenaric/xlabs/tesla_field_loop.wav", qfalse );
+		} else {
+			cgs.media.teslaLoopSound = trap_S_RegisterSound( "sound/world/electloop.wav", qfalse );
+		}
 	}
 
 #ifdef MISSIONPACK
@@ -1160,6 +1170,7 @@ static void CG_RegisterGraphics( void ) {
 		cgs.media.smokePuffShaderb5 = trap_R_RegisterShader( "smokePuffblack5" );
 		cgs.media.rocketExplosionShader = trap_R_RegisterShader( "rocketExplosion" );
 		cgs.media.flamethrowerFireStream = trap_R_RegisterShader( "flamethrowerFireStream" );
+		cgs.media.lightningHitWallShader = trap_R_RegisterShader( "lightningHitWall" );
 		CG_InitFlameChunks();
 
 		cgs.media.debBlock[0] = trap_R_RegisterModel( "models/mapobjects/debris/brick1.md3" );

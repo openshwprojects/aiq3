@@ -1693,6 +1693,287 @@ static float CG_VenomSpinAngle( centity_t *cent ) {
 	return angle;
 }
 
+/*
+======================
+CG_TeslaSpinAngle
+
+RTCW Tesla coil continuous copper-coil & plasma-wrap rotation
+======================
+*/
+#define TESLA_SPINSPEED		0.05f
+#define TESLA_IDLESPEED		0.15f
+
+static float CG_TeslaSpinAngle( centity_t *cent ) {
+	int			delta;
+	float		angle;
+	qboolean	firing;
+
+	if ( cent->pe.barrelTime <= 0 || cg.time - cent->pe.barrelTime > 500 ) {
+		cent->pe.barrelTime = cg.time;
+	}
+
+	delta = cg.time - cent->pe.barrelTime;
+	if ( delta < 0 ) {
+		delta = 0;
+	}
+
+	firing = ( cent->currentState.eFlags & EF_FIRING ) ? qtrue : qfalse;
+	if ( cent == &cg.predictedPlayerEntity || ( cg.snap && cent->currentState.number == cg.snap->ps.clientNum ) ) {
+		firing = ( ( cg.predictedPlayerState.eFlags & EF_FIRING ) && cg.predictedPlayerState.weaponstate == WEAPON_FIRING ) ? qtrue : qfalse;
+	}
+
+	angle = cent->pe.barrelAngle + (float)delta * ( firing ? TESLA_SPINSPEED : TESLA_IDLESPEED );
+	cent->pe.barrelAngle = AngleMod( angle );
+	cent->pe.barrelTime = cg.time;
+
+	return cent->pe.barrelAngle;
+}
+
+/*
+======================
+CG_TeslaTargetOrigin
+
+Computes world-space aim center for players, RTCW props, and breakable func_explosive brushes
+======================
+*/
+static qboolean CG_TeslaTargetOrigin( const centity_t *ctrav, int excludeEntNum, vec3_t outPos ) {
+	const entityState_t *es = &ctrav->currentState;
+
+	if ( !ctrav->currentValid || es->number == excludeEntNum ) {
+		return qfalse;
+	}
+	if ( es->eFlags & ( EF_DEAD | EF_NODRAW ) ) {
+		return qfalse;
+	}
+
+	if ( es->eType == ET_PLAYER ) {
+		if ( cgs.gametype >= GT_TEAM && cg.snap &&
+			 cgs.clientinfo[es->number].infoValid &&
+			 cgs.clientinfo[es->number].team == cg.snap->ps.persistant[PERS_TEAM] ) {
+			return qfalse;
+		}
+		VectorCopy( ctrav->lerpOrigin, outPos );
+		outPos[2] += 16.0f;
+		return qtrue;
+	}
+
+	if ( es->eType == ET_PROP ) {
+		VectorCopy( ctrav->lerpOrigin, outPos );
+		outPos[2] += 14.0f;
+		return qtrue;
+	}
+
+	if ( es->eType == ET_MOVER && es->legsAnim == 1 && es->solid == SOLID_BMODEL &&
+		 es->modelindex > 0 && es->modelindex < MAX_MODELS && cgs.inlineDrawModel[es->modelindex] ) {
+		vec3_t bmins, bmaxs;
+		trap_R_ModelBounds( cgs.inlineDrawModel[es->modelindex], bmins, bmaxs );
+		VectorAdd( bmins, bmaxs, outPos );
+		VectorScale( outPos, 0.5f, outPos );
+		VectorAdd( outPos, ctrav->lerpOrigin, outPos );
+		return qtrue;
+	}
+
+	return qfalse;
+}
+
+/*
+======================
+CG_PlayerTeslaCoilFire
+
+RTCW multi-branch Tesla coil lightning discharge, target locking, sparks, and cyan dynamic light
+======================
+*/
+static void CG_PlayerTeslaCoilFire( centity_t *cent, vec3_t flashorigin, const vec3_t fireAngles ) {
+	int		i, j, pointTests = 0;
+	int		entNum;
+	float	maxDist;
+	vec3_t	tagPos, traceOrg, viewAngles, viewDir, testPos, vec;
+	trace_t	tr;
+	int		visEnemies[16];
+	float	visDists[16];
+	int		visEnemiesSorted[MAX_TESLA_BOLTS];
+	int		numEnemies, numSorted = 0;
+
+	entNum = ( cent == &cg.predictedPlayerEntity && cg.snap ) ? cg.snap->ps.clientNum : cent->currentState.number;
+	VectorCopy( fireAngles, viewAngles );
+	AngleVectors( viewAngles, viewDir, NULL, NULL );
+
+	if ( cg.snap && entNum == cg.snap->ps.clientNum && !cg.renderingThirdPerson ) {
+		VectorCopy( cg.refdef.vieworg, traceOrg );
+	} else {
+		VectorCopy( cent->lerpOrigin, traceOrg );
+		traceOrg[2] += DEFAULT_VIEWHEIGHT;
+	}
+
+	maxDist = (float)TESLA_RANGE;
+	VectorCopy( flashorigin, tagPos );
+
+	// Periodically refresh visible lock-on targets in the player's view cone
+	if ( !cent->pe.teslaDamageApplyTime || cent->pe.teslaDamageApplyTime < cg.time - 150 ) {
+		numEnemies = 0;
+		for ( i = 0; i < MAX_GENTITIES && numEnemies < 16; i++ ) {
+			vec3_t targPos;
+			float dist;
+
+			if ( !CG_TeslaTargetOrigin( &cg_entities[i], entNum, targPos ) ) {
+				continue;
+			}
+			dist = Distance( tagPos, targPos );
+			if ( dist <= 1.0f || dist > maxDist ) {
+				continue;
+			}
+			VectorSubtract( targPos, traceOrg, vec );
+			VectorNormalize( vec );
+			if ( DotProduct( viewDir, vec ) < 0.72f ) {
+				continue;
+			}
+			CG_Trace( &tr, traceOrg, NULL, NULL, targPos, entNum, MASK_SHOT );
+			if ( tr.fraction == 1.0f || tr.entityNum == i ) {
+				visDists[numEnemies] = dist;
+				visEnemies[numEnemies++] = i;
+			}
+		}
+
+		for ( j = 0; j < MAX_TESLA_BOLTS; j++ ) {
+			int best = -1;
+			float bestDist = 99999.0f;
+
+			visEnemiesSorted[j] = -1;
+			for ( i = 0; i < numEnemies; i++ ) {
+				if ( visEnemies[i] >= 0 && visDists[i] < bestDist ) {
+					bestDist = visDists[i];
+					visEnemiesSorted[j] = visEnemies[i];
+					best = i;
+				}
+			}
+			if ( best >= 0 ) {
+				visEnemies[best] = -1;
+				numSorted = j + 1;
+			}
+		}
+
+		for ( i = 0; i < MAX_TESLA_BOLTS; i++ ) {
+			if ( i < numSorted ) {
+				cent->pe.teslaEnemy[i] = visEnemiesSorted[i];
+			} else {
+				if ( cent->pe.teslaEnemy[i] >= 0 ) {
+					cent->pe.teslaEndPointTimes[i] = 0;
+				}
+				cent->pe.teslaEnemy[i] = -1;
+			}
+		}
+		cent->pe.teslaDamageApplyTime = cg.time;
+	}
+
+	for ( i = 0; i < MAX_TESLA_BOLTS; i++ ) {
+		qboolean validLocked = qfalse;
+
+		if ( cent->pe.teslaEnemy[i] >= 0 && cent->pe.teslaEnemy[i] < MAX_GENTITIES ) {
+			vec3_t targPos;
+			if ( CG_TeslaTargetOrigin( &cg_entities[cent->pe.teslaEnemy[i]], entNum, targPos ) ) {
+				VectorSet( testPos, 5.0f * crandom(), 5.0f * crandom(), 8.0f * crandom() );
+				VectorAdd( targPos, testPos, cent->pe.teslaEndPoints[i] );
+				cent->pe.teslaEndPointTimes[i] = cg.time;
+				validLocked = qtrue;
+			} else {
+				cent->pe.teslaEnemy[i] = -1;
+				cent->pe.teslaEndPointTimes[i] = 0;
+			}
+		}
+
+		if ( !validLocked ) {
+			VectorSubtract( cent->pe.teslaEndPoints[i], tagPos, vec );
+			VectorNormalize( vec );
+
+			if ( !cent->pe.teslaEndPointTimes[i] ||
+				 cent->pe.teslaEndPointTimes[i] > cg.time ||
+				 cent->pe.teslaEndPointTimes[i] < cg.time - 900 ||
+				 Distance( tagPos, cent->pe.teslaEndPoints[i] ) > maxDist ||
+				 DotProduct( viewDir, vec ) < 0.68f ) {
+				float fovY = cg.refdef.fov_y > 10.0f ? cg.refdef.fov_y : 65.0f;
+				float fovX = cg.refdef.fov_x > 10.0f ? cg.refdef.fov_x : 90.0f;
+
+				for ( j = 0; j < 10; j++ ) {
+					VectorSet( testPos, fovY * crandom() * 0.45f, fovX * crandom() * 0.45f, 0.0f );
+					VectorAdd( viewAngles, testPos, testPos );
+					AngleVectors( testPos, vec, NULL, NULL );
+					VectorMA( tagPos, maxDist * 0.65f, vec, testPos );
+					CG_Trace( &tr, tagPos, NULL, NULL, testPos, entNum, MASK_SHOT & ~CONTENTS_BODY );
+					if ( tr.fraction < 1.0f && !( tr.surfaceFlags & ( SURF_NOIMPACT | SURF_SKY ) ) ) {
+						qhandle_t hitShader = cgs.media.lightningHitWallShader ? cgs.media.lightningHitWallShader : cgs.media.energyMarkShader;
+						cent->pe.teslaEndPointTimes[i] = cg.time - ( rand() % 450 );
+						VectorCopy( tr.endpos, cent->pe.teslaEndPoints[i] );
+
+						if ( hitShader && !cg_paused.integer ) {
+							vec3_t glowOrg;
+							VectorMA( tr.endpos, 1.5f, tr.plane.normal, glowOrg );
+							CG_ParticleMisc( hitShader, glowOrg, 9, 220, 0.85f );
+						}
+						if ( cgs.media.burnMarkShader && !( rand() % 2 ) ) {
+							CG_ImpactMark( cgs.media.burnMarkShader, tr.endpos, tr.plane.normal, random() * 360.0f,
+								1.0f, 1.0f, 1.0f, 1.0f, qfalse, 3.5f, qfalse );
+						}
+						if ( !cg_paused.integer ) {
+							vec3_t sparkVel;
+							VectorScale( tr.plane.normal, 28.0f, sparkVel );
+							CG_ParticleSparks( tr.endpos, sparkVel, 350, 6.0f, 6.0f, 45.0f );
+						}
+						break;
+					}
+					if ( pointTests++ > 20 ) {
+						j = 10;
+						break;
+					}
+				}
+				if ( j == 10 ) {
+					continue;
+				}
+			}
+		}
+
+		if ( Distance( tagPos, cent->pe.teslaEndPoints[i] ) <= maxDist ) {
+			qhandle_t boltSh = cgs.media.lightningBoltShader ? cgs.media.lightningBoltShader : cgs.media.lightningShader;
+			int numBolts = 1 + ( ( ( cg.time / 50 ) + i ) % 2 );
+			float boltWidth = 18.0f + (float)( i % 3 ) * 5.0f + 5.0f * random();
+
+			CG_DynamicLightningBolt( boltSh, tagPos, cent->pe.teslaEndPoints[i],
+				numBolts, boltWidth, ( cent->pe.teslaEnemy[i] < 0 ) ? qtrue : qfalse, 1.0f, 0, i * i * 3 );
+
+			if ( !cg_paused.integer && !( rand() % 7 ) ) {
+				vec3_t sparkVel;
+				VectorSet( sparkVel, crandom() * 18.0f, crandom() * 18.0f, 20.0f + random() * 20.0f );
+				CG_ParticleSparks( cent->pe.teslaEndPoints[i], sparkVel, 280, 5.0f, 5.0f, 38.0f );
+			}
+
+			if ( cent->pe.lightningSoundTime < cg.time ) {
+				sfxHandle_t zapSfx = cgs.media.teslaZapSounds[rand() % 5];
+				if ( zapSfx ) {
+					trap_S_StartSound( cent->pe.teslaEndPoints[i], ENTITYNUM_WORLD, CHAN_AUTO, zapSfx );
+					trap_S_StartSound( NULL, entNum, CHAN_AUTO, zapSfx );
+				}
+				cent->pe.lightningSoundTime = cg.time + 180 + ( rand() % 160 );
+			}
+		}
+	}
+
+	if ( cgs.media.teslaLoopSound && ( cg.time % 3 ) ) {
+		trap_S_AddLoopingSound( entNum, traceOrg, vec3_origin, cgs.media.teslaLoopSound );
+	}
+
+	// Flickering cyan-blue high-voltage coil & forward scene illumination
+	trap_R_AddLightToScene( tagPos, 180 + ( rand() & 31 ), 0.25f, 0.65f, 1.0f );
+
+	VectorMA( tagPos, 300.0f, viewDir, testPos );
+	CG_Trace( &tr, tagPos, NULL, NULL, testPos, entNum, MASK_SOLID );
+	if ( ( cg.time / 50 ) % 5 != 1 ) {
+		trap_R_AddLightToScene( tr.endpos, 260.0f + 520.0f * tr.fraction, 0.2f, 0.6f, 1.0f );
+	}
+
+	if ( cg.snap && entNum == cg.snap->ps.clientNum ) {
+		CG_StartShakeCamera( 0.035f, 180, traceOrg, 140.0f );
+	}
+}
+
 
 /*
 ========================
@@ -1938,6 +2219,7 @@ void CG_AddPlayerWeapon( refEntity_t *parent, playerState_t *ps, centity_t *cent
 
 		{
 			float venomSpin = ( weaponNum == WP_VENOM ) ? CG_VenomSpinAngle( cent ) : 0.0f;
+			float teslaSpin = ( weaponNum == WP_TESLA ) ? CG_TeslaSpinAngle( cent ) : 0.0f;
 
 			for ( p = 0; p < MAX_RTCW_WEAP_PARTS; p++ ) {
 				char *partTagName;
@@ -1981,6 +2263,11 @@ void CG_AddPlayerWeapon( refEntity_t *parent, playerState_t *ps, centity_t *cent
 					if ( spunPart ) {
 						AnglesToAxis( partAngles, barrel.axis );
 					}
+				} else if ( weaponNum == WP_TESLA && ( p == 0 || p == 1 ) ) {
+					VectorClear( partAngles );
+					partAngles[ROLL] = teslaSpin;
+					AnglesToAxis( partAngles, barrel.axis );
+					spunPart = qtrue;
 				}
 
 				if ( parent->hModel ) {
@@ -2065,12 +2352,25 @@ void CG_AddPlayerWeapon( refEntity_t *parent, playerState_t *ps, centity_t *cent
 			if ( flameFiring && ( trap_CM_PointContents( cg.refdef.vieworg, 0 ) & MASK_WATER ) ) {
 				flameFiring = qfalse;
 			}
+			cg_entities[ps->clientNum].pe.lightningFiring = flameFiring;
 			if ( flameFiring ) {
 				CG_FlamethrowerFlame( cent, flash.origin, cg.refdefViewAngles );
 			} else if ( ps->weaponstate == WEAPON_READY ) {
 				vec3_t nozzleAngles;
 				vectoangles( flash.axis[0], nozzleAngles );
 				CG_FireFlameChunks( cent, flash.origin, nozzleAngles, 1.0f, qfalse, 0 );
+			}
+			return;
+		}
+
+		if ( weaponNum == WP_TESLA ) {
+			qboolean teslaFiring = ( ( ps->eFlags & EF_FIRING ) && ps->weaponstate == WEAPON_FIRING && ps->pm_type != PM_NOCLIP ) ? qtrue : qfalse;
+			if ( teslaFiring && ( trap_CM_PointContents( cg.refdef.vieworg, 0 ) & MASK_WATER ) ) {
+				teslaFiring = qfalse;
+			}
+			cg_entities[ps->clientNum].pe.lightningFiring = teslaFiring;
+			if ( teslaFiring ) {
+				CG_PlayerTeslaCoilFire( cent, flash.origin, cg.refdefViewAngles );
 			}
 			return;
 		}
@@ -2157,7 +2457,13 @@ void CG_AddPlayerWeapon( refEntity_t *parent, playerState_t *ps, centity_t *cent
 		barrel.hModel = weapon->barrelModel;
 		angles[YAW] = 0;
 		angles[PITCH] = 0;
-		angles[ROLL] = ( weaponNum == WP_VENOM ) ? CG_VenomSpinAngle( cent ) : CG_MachinegunSpinAngle( cent );
+		if ( weaponNum == WP_VENOM ) {
+			angles[ROLL] = CG_VenomSpinAngle( cent );
+		} else if ( weaponNum == WP_TESLA ) {
+			angles[ROLL] = CG_TeslaSpinAngle( cent );
+		} else {
+			angles[ROLL] = CG_MachinegunSpinAngle( cent );
+		}
 		AnglesToAxis( angles, barrel.axis );
 
 		CG_PositionRotatedEntityOnTag( &barrel, &gun, weapon->weaponModel, "tag_barrel" );
@@ -2208,6 +2514,15 @@ void CG_AddPlayerWeapon( refEntity_t *parent, playerState_t *ps, centity_t *cent
 				vectoangles( flash.axis[0], nozzleAngles );
 				CG_FireFlameChunks( nonPredictedCent, flash.origin, nozzleAngles, 1.0f, qfalse, 0 );
 			}
+		}
+		return;
+	}
+
+	if ( weaponNum == WP_TESLA ) {
+		CG_PositionRotatedEntityOnTag( &flash, &gun, weapon->weaponModel, "tag_flash" );
+		if ( ( cg.renderingThirdPerson || cent->currentState.number != cg.predictedPlayerState.clientNum ) &&
+			 ( nonPredictedCent->currentState.eFlags & EF_FIRING ) ) {
+			CG_PlayerTeslaCoilFire( nonPredictedCent, flash.origin, nonPredictedCent->lerpAngles );
 		}
 		return;
 	}
@@ -2322,11 +2637,17 @@ void CG_AddViewWeapon( playerState_t *ps ) {
 		hand.backlerp = 0;
 	} else if ( weapon->isRtcwViewWeapon ) {
 		if ( cent->pe.weapAnimWeapon != ps->weapon ) {
+			int b;
 			cent->pe.weap.animation = NULL;
 			cent->pe.weapAnimWeapon = ps->weapon;
 			cent->pe.lastWeapFlashTime = 0;
 			cent->pe.barrelSpinning = qfalse;
 			cent->pe.barrelTime = cg.time - VENOM_COAST_TIME;
+			cent->pe.teslaDamageApplyTime = 0;
+			for ( b = 0; b < MAX_TESLA_BOLTS; b++ ) {
+				cent->pe.teslaEnemy[b] = -1;
+				cent->pe.teslaEndPointTimes[b] = 0;
+			}
 		}
 
 		CG_RunRtcwWeapLerpFrame( weapon, &cent->pe.weap, ps->weapAnim );
@@ -2740,8 +3061,8 @@ void CG_FireWeapon( centity_t *cent ) {
 		CG_WeaponFireRecoil( ent->weapon );
 	}
 
-	// lightning gun and flamethrower only do this on initial press
-	if ( ent->weapon == WP_LIGHTNING || ent->weapon == WP_FLAMETHROWER ) {
+	// lightning gun, flamethrower, and tesla coil only play initial trigger-pull sound once per burst
+	if ( ent->weapon == WP_LIGHTNING || ent->weapon == WP_FLAMETHROWER || ent->weapon == WP_TESLA ) {
 		if ( cent->pe.lightningFiring ) {
 			return;
 		}
