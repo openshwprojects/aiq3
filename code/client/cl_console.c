@@ -686,19 +686,39 @@ void Con_DrawSolidConsole( float frac ) {
 		y = 0;
 	}
 	else {
-		SCR_DrawPic( 0, 0, SCREEN_WIDTH, y, cls.consoleShader );
+		if ( cls.consoleShader ) {
+			SCR_DrawPic( 0, 0, SCREEN_WIDTH, y, cls.consoleShader );
+		} else {
+			vec4_t fallbackBg = { 0.06f, 0.07f, 0.09f, 0.94f };
+			SCR_FillRect( 0, 0, SCREEN_WIDTH, y, fallbackBg );
+		}
+
+		if ( cls.consoleShader2 && frac >= 0.5f ) {
+			color[0] = color[1] = color[2] = Com_Clamp( 0.0f, 1.0f, frac * 2.0f );
+			color[3] = 1.0f;
+			re.SetColor( color );
+			SCR_DrawPic( 192, 70, 256, 128, cls.consoleShader2 );
+			re.SetColor( NULL );
+		}
 	}
 
-	color[0] = 1;
-	color[1] = 0;
-	color[2] = 0;
-	color[3] = 1;
+	if ( cls.consoleShader2 ) {
+		color[0] = 0.0f;
+		color[1] = 0.0f;
+		color[2] = 0.0f;
+		color[3] = 0.6f;
+	} else {
+		color[0] = 1.0f;
+		color[1] = 0.0f;
+		color[2] = 0.0f;
+		color[3] = 1.0f;
+	}
 	SCR_FillRect( 0, y, SCREEN_WIDTH, 2, color );
 
 
 	// draw the version number
 
-	re.SetColor( g_color_table[ColorIndex(COLOR_RED)] );
+	re.SetColor( g_color_table[ColorIndex( cls.consoleShader2 ? COLOR_WHITE : COLOR_RED )] );
 
 	i = strlen( Q3_VERSION );
 
@@ -718,7 +738,7 @@ void Con_DrawSolidConsole( float frac ) {
 	if (con.display != con.current)
 	{
 	// draw arrows to show the buffer is backscrolled
-		re.SetColor( g_color_table[ColorIndex(COLOR_RED)] );
+		re.SetColor( g_color_table[ColorIndex( cls.consoleShader2 ? COLOR_WHITE : COLOR_RED )] );
 		for (x=0 ; x<con.linewidth ; x+=4)
 			SCR_DrawSmallChar( con.xadjust + (x+1)*g_smallchar_width, y, '^' );
 		y -= g_smallchar_height;

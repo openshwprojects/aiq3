@@ -3179,6 +3179,29 @@ void CL_InitRenderer( void ) {
 	cls.charSetShader = re.RegisterShader( "gfx/2d/bigchars" );
 	cls.whiteShader = re.RegisterShader( "white" );
 	cls.consoleShader = re.RegisterShader( "console" );
+	if ( !cls.consoleShader ) {
+		static const char *const s_consoleFallbacks[] = {
+			"console-16bit",
+			"ui/assets/SMOKE-16bit",
+			"ui_mp/assets/SMOKE-16bit",
+			"backimage2",
+			"menu2back",
+			"menuback"
+		};
+		size_t i;
+
+		for ( i = 0; i < ARRAY_LEN( s_consoleFallbacks ); i++ ) {
+			cls.consoleShader = re.RegisterShaderNoMip( s_consoleFallbacks[i] );
+			if ( cls.consoleShader ) {
+				Com_DPrintf( "Console shader 'console' unavailable; auto-selected fallback '%s'\n", s_consoleFallbacks[i] );
+				break;
+			}
+		}
+	}
+	cls.consoleShader2 = re.RegisterShader( "console2" );
+	if ( !cls.consoleShader2 ) {
+		cls.consoleShader2 = re.RegisterShaderNoMip( "ui/assets/wolficonback4" );
+	}
 	g_console_field_width = cls.glconfig.vidWidth / g_smallchar_width - 2;
 	g_consoleField.widthInChars = g_console_field_width;
 }

@@ -348,6 +348,7 @@ typedef struct {
 	qhandle_t	charSetShader;
 	qhandle_t	whiteShader;
 	qhandle_t	consoleShader;
+	qhandle_t	consoleShader2;
 } clientStatic_t;
 
 extern	clientStatic_t		cls;
