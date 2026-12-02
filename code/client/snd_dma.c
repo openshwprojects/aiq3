@@ -539,6 +539,15 @@ static void S_Base_StartSoundEx( vec3_t origin, int entityNum, int entchannel, s
 		Com_Error( ERR_DROP, "S_StartSound: bad entitynum %i", entityNum );
 	}
 
+	if ( sfxHandle == 0 && entchannel != CHAN_AUTO && com_basegame && !Q_stricmp( com_basegame->string, "Main" ) ) {
+		for ( i = 0; i < MAX_CHANNELS; i++ ) {
+			if ( s_channels[i].entnum == entityNum && s_channels[i].thesfx && s_channels[i].entchannel == entchannel ) {
+				S_ChannelFree( &s_channels[i] );
+			}
+		}
+		return;
+	}
+
 	if ( sfxHandle < 0 || sfxHandle >= s_numSfx ) {
 		Com_Printf( S_COLOR_YELLOW "S_StartSound: handle %i out of range\n", sfxHandle );
 		return;
@@ -589,7 +598,20 @@ static void S_Base_StartSoundEx( vec3_t origin, int entityNum, int entchannel, s
 
 	sfx->lastTimeUsed = time;
 
-	ch = S_ChannelMalloc();	// entityNum, entchannel);
+	ch = NULL;
+	if ( entchannel != CHAN_AUTO && com_basegame && !Q_stricmp( com_basegame->string, "Main" ) ) {
+		for ( i = 0; i < MAX_CHANNELS; i++ ) {
+			if ( s_channels[i].entnum == entityNum && s_channels[i].entchannel == entchannel && s_channels[i].thesfx == sfx ) {
+				ch = &s_channels[i];
+				ch->allocTime = time;
+				break;
+			}
+		}
+	}
+
+	if ( !ch ) {
+		ch = S_ChannelMalloc();	// entityNum, entchannel);
+	}
 	if (!ch) {
 		ch = s_channels;
 

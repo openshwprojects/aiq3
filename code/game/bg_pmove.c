@@ -1913,12 +1913,18 @@ static void PM_WeaponRtcw( void ) {
 	isFiringState = ( pm->ps->weaponstate == WEAPON_FIRING || pm->ps->weaponstate == WEAPON_FIRINGALT ) ? qtrue : qfalse;
 
 	if ( pm->ps->weaponDelay > 0 ) {
-		pm->ps->weaponDelay -= pml.msec;
-		if ( pm->ps->weaponDelay <= 0 ) {
+		if ( pm->ps->weapon == WP_VENOM && pm->ps->weaponstate == WEAPON_FIRING && !( pm->cmd.buttons & BUTTON_ATTACK ) ) {
 			pm->ps->weaponDelay = 0;
-			delayedFire = qtrue;
-			if ( pm->ps->weapon == WP_VENOM && pm->ps->weaponstate == WEAPON_FIRING && !( pm->cmd.buttons & BUTTON_ATTACK ) ) {
-				delayedFire = qfalse;
+			pm->ps->weaponstate = WEAPON_READY;
+			PM_ContinueWeaponAnim( WEAP_IDLE1 );
+		} else {
+			pm->ps->weaponDelay -= pml.msec;
+			if ( pm->ps->weaponDelay <= 0 ) {
+				pm->ps->weaponDelay = 0;
+				delayedFire = qtrue;
+				if ( pm->ps->weapon == WP_VENOM && pm->ps->weaponstate == WEAPON_FIRING && !( pm->cmd.buttons & BUTTON_ATTACK ) ) {
+					delayedFire = qfalse;
+				}
 			}
 		}
 	}
@@ -2507,10 +2513,20 @@ void PmoveSingle (pmove_t *pmove) {
 		pm->ps->eFlags &= ~EF_TALK;
 	}
 
-	// set the firing flag for continuous beam weapons
+	// set the firing flag for continuous beam and rotary weapons
 	if ( !(pm->ps->pm_flags & PMF_RESPAWNED) && pm->ps->pm_type != PM_INTERMISSION && pm->ps->pm_type != PM_NOCLIP
-		&& ( pm->cmd.buttons & BUTTON_ATTACK ) && pm->ps->ammo[ pm->ps->weapon ] ) {
-		pm->ps->eFlags |= EF_FIRING;
+		&& ( pm->cmd.buttons & BUTTON_ATTACK ) ) {
+		qboolean hasAmmoToFire;
+		if ( BG_IsRtcwWeapon( pm->ps->weapon ) ) {
+			hasAmmoToFire = ( !( pm->ps->eFlags & EF_MELEE_ACTIVE ) && PM_WeaponAmmoAvailable( pm->ps->weapon ) != 0 ) ? qtrue : qfalse;
+		} else {
+			hasAmmoToFire = pm->ps->ammo[ pm->ps->weapon ] ? qtrue : qfalse;
+		}
+		if ( hasAmmoToFire ) {
+			pm->ps->eFlags |= EF_FIRING;
+		} else {
+			pm->ps->eFlags &= ~EF_FIRING;
+		}
 	} else {
 		pm->ps->eFlags &= ~EF_FIRING;
 	}

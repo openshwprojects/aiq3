@@ -398,8 +398,15 @@ void CG_WeaponFireRecoil( int weapon ) {
 		yawRandom = 0.6f;
 		break;
 	case WP_VENOM:
-		pitchAdd = ( (float)( rand() % 5 ) - 2.0f ) * 0.5f;
-		yawRandom = 1.0f;
+		{
+			float r = random();
+			float r2 = r * r;
+			float r4 = r2 * r2;
+			float r8 = r4 * r4;
+			pitchRecoilAdd = r8 * ( 10.0f + VectorLength( cg.predictedPlayerState.velocity ) * 0.2f ) * 0.5f;
+			pitchAdd = ( (float)( rand() % 5 ) - 2.0f ) * 0.5f;
+			yawRandom = 1.0f;
+		}
 		break;
 	default:
 		return;

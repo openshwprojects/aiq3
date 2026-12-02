@@ -43,7 +43,7 @@ static void CG_MachineGunEjectBrass( centity_t *cent ) {
 	le = CG_AllocLocalEntity();
 	re = &le->refEntity;
 
-	velocity[0] = 0;
+	velocity[0] = cent->pe.hasEjectBrassOrigin ? 20.0f : 0.0f;
 	if ( cent->pe.hasEjectBrassOrigin && cent->pe.ejectBrassLeft ) {
 		velocity[1] = 50 + 40 * crandom();
 	} else {
@@ -823,6 +823,8 @@ static void CG_RegisterRtcwWeapon( int weaponNum, weaponInfo_t *weaponInfo ) {
 			COM_StripExtension( fpModel, path, sizeof( path ) );
 			if ( p == 0 ) {
 				Q_strcat( path, sizeof( path ), "_barrel.md3" );
+			} else if ( p == 6 ) {
+				Q_strcat( path, sizeof( path ), "_barrel6b.md3" );
 			} else {
 				Q_strcat( path, sizeof( path ), va( "_barrel%d.md3", p + 1 ) );
 			}
@@ -836,6 +838,11 @@ static void CG_RegisterRtcwWeapon( int weaponNum, weaponInfo_t *weaponInfo ) {
 		weaponInfo->flashModel = trap_R_RegisterModel( path );
 		if ( !weaponInfo->flashModel ) {
 			weaponInfo->flashModel = weaponInfo->viewFlashModel;
+		}
+		if ( weaponNum == WP_VENOM ) {
+			COM_StripExtension( tpModel, path, sizeof( path ) );
+			Q_strcat( path, sizeof( path ), "_barrel.md3" );
+			weaponInfo->barrelModel = trap_R_RegisterModel( path );
 		}
 	}
 
@@ -970,7 +977,7 @@ static void CG_RegisterRtcwWeapon( int weaponNum, weaponInfo_t *weaponInfo ) {
 
 	case WP_TESLA:
 		MAKERGB( weaponInfo->flashDlightColor, 0.2f, 0.6f, 1.0f );
-		weaponInfo->flashSound[0] = trap_S_RegisterSound( "sound/weapons/tesla/teslaf1.wav", qfalse );
+		weaponInfo->flashSound[0] = trap_S_RegisterSound( "sound/weapons/tesla/zap2.wav", qfalse );
 		break;
 
 	case WP_VENOM:
@@ -1617,6 +1624,75 @@ static float	CG_MachinegunSpinAngle( centity_t *cent ) {
 	return angle;
 }
 
+/*
+======================
+CG_VenomSpinAngle
+
+RTCW 8-barrel Venom rotary chaingun wind-up, full-speed spin, and coast-down
+======================
+*/
+#define VENOM_SPINUP_TIME	750
+#define VENOM_SPIN_SPEED	1.0f
+#define VENOM_COAST_TIME	2000
+
+static float CG_VenomSpinAngle( centity_t *cent ) {
+	int			delta;
+	float		angle;
+	qboolean	firing;
+
+	if ( cent->pe.barrelTime == 0 ) {
+		cent->pe.barrelTime = cg.time - VENOM_COAST_TIME;
+		cent->pe.barrelAngle = 0.0f;
+	}
+
+	firing = ( cent->currentState.eFlags & EF_FIRING ) ? qtrue : qfalse;
+	if ( cent == &cg.predictedPlayerEntity || ( cg.snap && cent->currentState.number == cg.snap->ps.clientNum ) ) {
+		if ( !( cg.predictedPlayerState.eFlags & EF_FIRING ) || cg.predictedPlayerState.weaponstate != WEAPON_FIRING ) {
+			firing = qfalse;
+		}
+	}
+	if ( cent->overheatTime > 0 && cg.time - cent->overheatTime < 2000 ) {
+		firing = qfalse;
+	}
+
+	delta = cg.time - cent->pe.barrelTime;
+	if ( delta < 0 ) {
+		delta = 0;
+	}
+
+	if ( cent->pe.barrelSpinning ) {
+		if ( delta < VENOM_SPINUP_TIME ) {
+			angle = cent->pe.barrelAngle + 0.5f * VENOM_SPIN_SPEED * (float)delta * (float)delta / (float)VENOM_SPINUP_TIME;
+		} else {
+			angle = cent->pe.barrelAngle + 0.5f * VENOM_SPIN_SPEED * (float)VENOM_SPINUP_TIME +
+				VENOM_SPIN_SPEED * (float)( delta - VENOM_SPINUP_TIME );
+		}
+	} else {
+		int coastDelta = ( delta > VENOM_COAST_TIME ) ? VENOM_COAST_TIME : delta;
+		angle = cent->pe.barrelAngle + VENOM_SPIN_SPEED * ( (float)coastDelta -
+			0.5f * (float)coastDelta * (float)coastDelta / (float)VENOM_COAST_TIME );
+	}
+
+	if ( cent->pe.barrelSpinning == !firing ) {
+		int entNum = ( cent == &cg.predictedPlayerEntity && cg.snap ) ? cg.snap->ps.clientNum : cent->currentState.number;
+		cent->pe.barrelTime = cg.time;
+		cent->pe.barrelAngle = AngleMod( angle );
+		cent->pe.barrelSpinning = firing ? qtrue : qfalse;
+
+		if ( cent->pe.barrelSpinning ) {
+			if ( cg_weapons[WP_VENOM].spinupSound ) {
+				trap_S_StartSound( NULL, entNum, CHAN_WEAPON, cg_weapons[WP_VENOM].spinupSound );
+			}
+		} else {
+			if ( cg_weapons[WP_VENOM].spindownSound ) {
+				trap_S_StartSound( NULL, entNum, CHAN_WEAPON, cg_weapons[WP_VENOM].spindownSound );
+			}
+		}
+	}
+
+	return angle;
+}
+
 
 /*
 ========================
@@ -1846,35 +1922,83 @@ void CG_AddPlayerWeapon( refEntity_t *parent, playerState_t *ps, centity_t *cent
 			CG_PositionEntityOnTag( &brassTag, &gun, gun.hModel, "tag_brass2" );
 			cent->pe.ejectBrassLeft = qtrue;
 		} else {
-			CG_PositionEntityOnTag( &brassTag, &gun, gun.hModel, "tag_brass" );
+			orientation_t checkBrass;
+			if ( trap_R_LerpTag( &checkBrass, gun.hModel, gun.oldframe, gun.frame, 1.0f - gun.backlerp, "tag_brass" ) ) {
+				CG_PositionEntityOnTag( &brassTag, &gun, gun.hModel, "tag_brass" );
+			} else {
+				VectorCopy( gun.origin, brassTag.origin );
+				VectorMA( brassTag.origin, 10.0f, gun.axis[0], brassTag.origin );
+				VectorMA( brassTag.origin, -5.0f, gun.axis[1], brassTag.origin );
+				VectorMA( brassTag.origin, -3.0f, gun.axis[2], brassTag.origin );
+			}
 			cent->pe.ejectBrassLeft = qfalse;
 		}
 		VectorCopy( brassTag.origin, cent->pe.ejectBrassOrigin );
 		cent->pe.hasEjectBrassOrigin = qtrue;
 
-		for ( p = 0; p < MAX_RTCW_WEAP_PARTS; p++ ) {
-			if ( !weapon->viewPartModels[p] ) {
-				continue;
-			}
-			memset( &barrel, 0, sizeof( barrel ) );
-			VectorCopy( parent->lightingOrigin, barrel.lightingOrigin );
-			barrel.shadowPlane = parent->shadowPlane;
-			barrel.renderfx = parent->renderfx;
-			barrel.hModel = weapon->viewPartModels[p];
+		{
+			float venomSpin = ( weaponNum == WP_VENOM ) ? CG_VenomSpinAngle( cent ) : 0.0f;
 
-			if ( parent->hModel ) {
-				if ( p == 0 ) {
-					CG_PositionEntityOnTag( &barrel, parent, parent->hModel, "tag_barrel" );
-				} else {
-					CG_PositionEntityOnTag( &barrel, parent, parent->hModel, va( "tag_barrel%d", p + 1 ) );
+			for ( p = 0; p < MAX_RTCW_WEAP_PARTS; p++ ) {
+				char *partTagName;
+				qboolean spunPart = qfalse;
+				vec3_t partAngles;
+
+				if ( !weapon->viewPartModels[p] ) {
+					continue;
 				}
-			} else {
-				VectorCopy( gun.origin, barrel.origin );
-				AxisCopy( gun.axis, barrel.axis );
-			}
+				partTagName = ( p == 0 ) ? "tag_barrel" : va( "tag_barrel%d", p + 1 );
+				if ( parent->hModel ) {
+					orientation_t checkTag;
+					if ( !trap_R_LerpTag( &checkTag, parent->hModel, parent->oldframe, parent->frame, 1.0f - parent->backlerp, partTagName ) ) {
+						continue;
+					}
+				}
 
-			if ( CG_GetRtcwPartFrames( cent, &barrel, parent, p, weapon ) ) {
-				CG_AddWeaponWithPowerups( &barrel, cent->currentState.powerups );
+				memset( &barrel, 0, sizeof( barrel ) );
+				VectorCopy( parent->lightingOrigin, barrel.lightingOrigin );
+				barrel.shadowPlane = parent->shadowPlane;
+				barrel.renderfx = parent->renderfx;
+				barrel.hModel = weapon->viewPartModels[p];
+
+				if ( weaponNum == WP_VENOM ) {
+					VectorClear( partAngles );
+					if ( p == 0 ) {
+						partAngles[ROLL] = venomSpin;
+						spunPart = qtrue;
+					} else if ( p == 1 ) {
+						partAngles[ROLL] = -venomSpin;
+						spunPart = qtrue;
+					} else if ( p == 2 ) {
+						int curAnim = cent->pe.weap.animationNumber & ~ANIM_TOGGLEBIT;
+						if ( curAnim == RTCW_WEAP_ATTACK1 || curAnim == RTCW_WEAP_ATTACK3 ) {
+							partAngles[ROLL] = venomSpin / 8.0f;
+						} else {
+							partAngles[ROLL] = 0.0f;
+						}
+						spunPart = qtrue;
+					}
+					if ( spunPart ) {
+						AnglesToAxis( partAngles, barrel.axis );
+					}
+				}
+
+				if ( parent->hModel ) {
+					if ( spunPart ) {
+						CG_PositionRotatedEntityOnTag( &barrel, parent, parent->hModel, partTagName );
+					} else {
+						CG_PositionEntityOnTag( &barrel, parent, parent->hModel, partTagName );
+					}
+				} else {
+					VectorCopy( gun.origin, barrel.origin );
+					if ( !spunPart ) {
+						AxisCopy( gun.axis, barrel.axis );
+					}
+				}
+
+				if ( CG_GetRtcwPartFrames( cent, &barrel, parent, p, weapon ) ) {
+					CG_AddWeaponWithPowerups( &barrel, cent->currentState.powerups );
+				}
 			}
 		}
 
@@ -1912,17 +2036,27 @@ void CG_AddPlayerWeapon( refEntity_t *parent, playerState_t *ps, centity_t *cent
 		if ( !cg_paused.integer && ( weaponNum == WP_STEN || weaponNum == WP_VENOM ) ) {
 			qhandle_t smokeSh = cgs.media.smokeParticleShader ? cgs.media.smokeParticleShader : cgs.media.smokePuffShader;
 			if ( cent->overheatTime > 0 && cg.time - cent->overheatTime < 3000 ) {
-				if ( !( rand() % 3 ) ) {
+				if ( !( rand() % ( weaponNum == WP_VENOM ? 2 : 3 ) ) ) {
 					vec3_t smokeVel;
-					float alpha = 0.28f * ( 1.0f - (float)( cg.time - cent->overheatTime ) / 3000.0f );
-					VectorSet( smokeVel, crandom() * 6.0f, crandom() * 6.0f, 18.0f + random() * 12.0f );
-					CG_SmokePuff( flash.origin, smokeVel, 12.0f, 0.85f, 0.85f, 0.85f, alpha, 900, cg.time, 0, 0, smokeSh );
+					float alpha = ( weaponNum == WP_VENOM ? 0.34f : 0.28f ) * ( 1.0f - (float)( cg.time - cent->overheatTime ) / 3000.0f );
+					if ( weaponNum == WP_VENOM ) {
+						VectorSet( smokeVel, crandom() * 18.0f, crandom() * 18.0f, 32.0f + random() * 28.0f );
+						CG_SmokePuff( flash.origin, smokeVel, 16.0f, 0.85f, 0.85f, 0.85f, alpha, 1000, cg.time, 0, 0, smokeSh );
+					} else {
+						VectorSet( smokeVel, crandom() * 6.0f, crandom() * 6.0f, 18.0f + random() * 12.0f );
+						CG_SmokePuff( flash.origin, smokeVel, 12.0f, 0.85f, 0.85f, 0.85f, alpha, 900, cg.time, 0, 0, smokeSh );
+					}
 				}
+			} else if ( weaponNum == WP_VENOM && ps->curWeapHeat > 160 && !( rand() % 5 ) ) {
+				vec3_t smokeVel;
+				float heatFrac = (float)( ps->curWeapHeat - 160 ) / 95.0f;
+				VectorSet( smokeVel, crandom() * 10.0f, crandom() * 10.0f, 20.0f + random() * 14.0f );
+				CG_SmokePuff( flash.origin, smokeVel, 11.0f, 0.85f, 0.85f, 0.85f, 0.18f * heatFrac, 650, cg.time, 0, 0, smokeSh );
 			}
 			if ( cent->muzzleFlashTime > 0 && cg.time - cent->muzzleFlashTime < 100 ) {
 				vec3_t smokeVel;
-				VectorSet( smokeVel, crandom() * 4.0f, crandom() * 4.0f, 14.0f + random() * 8.0f );
-				CG_SmokePuff( flash.origin, smokeVel, 10.0f, 0.85f, 0.85f, 0.85f, 0.22f, 500, cg.time, 0, 0, smokeSh );
+				VectorSet( smokeVel, crandom() * 6.0f, crandom() * 6.0f, 16.0f + random() * 10.0f );
+				CG_SmokePuff( flash.origin, smokeVel, 11.0f, 0.85f, 0.85f, 0.85f, 0.22f, 500, cg.time, 0, 0, smokeSh );
 			}
 		}
 
@@ -2008,7 +2142,7 @@ void CG_AddPlayerWeapon( refEntity_t *parent, playerState_t *ps, centity_t *cent
 		barrel.hModel = weapon->barrelModel;
 		angles[YAW] = 0;
 		angles[PITCH] = 0;
-		angles[ROLL] = CG_MachinegunSpinAngle( cent );
+		angles[ROLL] = ( weaponNum == WP_VENOM ) ? CG_VenomSpinAngle( cent ) : CG_MachinegunSpinAngle( cent );
 		AnglesToAxis( angles, barrel.axis );
 
 		CG_PositionRotatedEntityOnTag( &barrel, &gun, weapon->weaponModel, "tag_barrel" );
@@ -2161,6 +2295,8 @@ void CG_AddViewWeapon( playerState_t *ps ) {
 			cent->pe.weap.animation = NULL;
 			cent->pe.weapAnimWeapon = ps->weapon;
 			cent->pe.lastWeapFlashTime = 0;
+			cent->pe.barrelSpinning = qfalse;
+			cent->pe.barrelTime = cg.time - VENOM_COAST_TIME;
 		}
 
 		CG_RunRtcwWeapLerpFrame( weapon, &cent->pe.weap, ps->weapAnim );
@@ -2445,10 +2581,10 @@ void CG_WeaponBank_f( void ) {
 		{ WP_MAUSER, WP_SNIPERRIFLE, WP_GARAND, WP_SNOOPERSCOPE },
 		{ WP_FG42, WP_FG42SCOPE, 0, 0 },
 		{ WP_RTCW_GRENADE, WP_RTCW_PINEAPPLE, WP_RTCW_DYNAMITE, 0 },
+		{ WP_PANZERFAUST, 0, 0, 0 },
 		{ WP_VENOM, 0, 0, 0 },
 		{ WP_FLAMETHROWER, 0, 0, 0 },
-		{ WP_TESLA, 0, 0, 0 },
-		{ WP_PANZERFAUST, 0, 0, 0 }
+		{ WP_TESLA, 0, 0, 0 }
 	};
 	int bank, i, startIdx;
 
@@ -2608,7 +2744,16 @@ void CG_FireWeapon( centity_t *cent ) {
 		}
 	}
 	if ( weap->flashEchoSound ) {
-		trap_S_StartSound( NULL, ent->number, CHAN_AUTO, weap->flashEchoSound );
+		vec3_t	gorg, norm;
+		float	gdist;
+
+		VectorCopy( cent->lerpOrigin, gorg );
+		VectorSubtract( gorg, cg.refdef.vieworg, norm );
+		gdist = VectorNormalize( norm );
+		if ( gdist > 512.0f && gdist < 4096.0f ) {
+			VectorMA( cg.refdef.vieworg, 64.0f, norm, gorg );
+			trap_S_StartSound( gorg, ent->number, CHAN_WEAPON, weap->flashEchoSound );
+		}
 	}
 
 	// do brass ejection

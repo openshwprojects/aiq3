@@ -40,6 +40,7 @@ cvar_t *s_sdlSpeed;
 cvar_t *s_sdlChannels;
 cvar_t *s_sdlDevSamps;
 cvar_t *s_sdlMixSamps;
+cvar_t *s_muteOutput;
 
 /* The audio callback. All the magic happens here. */
 static int dmapos = 0;
@@ -95,6 +96,12 @@ static void SNDDMA_AudioCallback(void *userdata, Uint8 *stream, int len)
 
 	if (dmapos >= dmasize)
 		dmapos = 0;
+
+	if (s_muteOutput && s_muteOutput->integer)
+	{
+		memset(stream, '\0', len);
+		return;
+	}
 
 #ifdef USE_SDL_AUDIO_CAPTURE
 	if (sdlMasterGain != 1.0f)
@@ -199,6 +206,7 @@ qboolean SNDDMA_Init(void)
 		s_sdlDevSamps = Cvar_Get("s_sdlDevSamps", "0", CVAR_ARCHIVE);
 		s_sdlMixSamps = Cvar_Get("s_sdlMixSamps", "0", CVAR_ARCHIVE);
 	}
+	s_muteOutput = Cvar_Get("s_muteOutput", "0", CVAR_TEMP);
 
 	Com_Printf( "SDL_Init( SDL_INIT_AUDIO )... " );
 
@@ -243,7 +251,12 @@ qboolean SNDDMA_Init(void)
 	desired.channels = (int) s_sdlChannels->value;
 	desired.callback = SNDDMA_AudioCallback;
 
-	sdlPlaybackDevice = SDL_OpenAudioDevice(NULL, SDL_FALSE, &desired, &obtained, SDL_AUDIO_ALLOW_ANY_CHANGE);
+	sdlPlaybackDevice = SDL_OpenAudioDevice(NULL, SDL_FALSE, &desired, &obtained,
+		SDL_AUDIO_ALLOW_FREQUENCY_CHANGE | SDL_AUDIO_ALLOW_SAMPLES_CHANGE);
+	if (sdlPlaybackDevice == 0)
+	{
+		sdlPlaybackDevice = SDL_OpenAudioDevice(NULL, SDL_FALSE, &desired, &obtained, SDL_AUDIO_ALLOW_ANY_CHANGE);
+	}
 	if (sdlPlaybackDevice == 0)
 	{
 		Com_Printf("SDL_OpenAudioDevice() failed: %s\n", SDL_GetError());
