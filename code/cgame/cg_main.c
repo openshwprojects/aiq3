@@ -768,6 +768,11 @@ static void CG_RegisterSounds( void ) {
 		cgs.media.sfx_bullet_metalhit[0] = trap_S_RegisterSound( "sound/weapons/bullethit_metal1.wav", qfalse );
 		cgs.media.sfx_bullet_metalhit[1] = trap_S_RegisterSound( "sound/weapons/bullethit_metal2.wav", qfalse );
 		cgs.media.sfx_bullet_metalhit[2] = trap_S_RegisterSound( "sound/weapons/bullethit_metal3.wav", qfalse );
+		cgs.media.woodBounceSound = trap_S_RegisterSound( "sound/world/boardbreak.wav", qfalse );
+		cgs.media.debBounce1Sound = trap_S_RegisterSound( "sound/world/brickfall.wav", qfalse );
+		cgs.media.debBounce2Sound = trap_S_RegisterSound( "sound/world/stonefall.wav", qfalse );
+		cgs.media.sfx_dynamiteexp = trap_S_RegisterSound( "sound/weapons/dynamite/dynamite_exp.wav", qfalse );
+		cgs.media.sfx_dynamiteexpDist = trap_S_RegisterSound( "sound/weapons/dynamite/dynamite_exp_dist.wav", qfalse );
 	}
 
 #ifdef MISSIONPACK
@@ -803,6 +808,150 @@ static void CG_RegisterSounds( void ) {
 
 //===================================================================================
 
+
+static int CG_ReadLe32( const byte *p ) {
+	return (int)( (unsigned int)p[0] |
+		( (unsigned int)p[1] << 8 ) |
+		( (unsigned int)p[2] << 16 ) |
+		( (unsigned int)p[3] << 24 ) );
+}
+
+static qboolean CG_SkipFileBytes( fileHandle_t f, int *curPos, int targetPos ) {
+	static byte skipBuf[4096];
+	while ( *curPos < targetPos ) {
+		int chunk = targetPos - *curPos;
+		if ( chunk > (int)sizeof( skipBuf ) ) {
+			chunk = (int)sizeof( skipBuf );
+		}
+		trap_FS_Read( skipBuf, chunk, f );
+		*curPos += chunk;
+	}
+	return ( *curPos == targetPos );
+}
+
+static void CG_CacheInlineModelShaders( void ) {
+	static char bspShaderNames[1024][MAX_QPATH];
+	static int bspModelFirstSurf[MAX_INLINE_MODELS];
+	static int bspModelNumSurfs[MAX_INLINE_MODELS];
+	static short bspSurfShader[16384];
+	byte header[144];
+	int lumpId[3] = { 1, 7, 13 }; // LUMP_SHADERS, LUMP_MODELS, LUMP_SURFACES
+	int lumpOfs[3], lumpLen[3];
+	int numShaders = 0, numModels = 0, numSurfs = 0;
+	fileHandle_t f;
+	int fileLen, curPos, step, i, s;
+
+	memset( cgs.inlineModelShader, 0, sizeof( cgs.inlineModelShader ) );
+	if ( !cgs.isRtcw || !cgs.mapname[0] ) {
+		return;
+	}
+
+	fileLen = trap_FS_FOpenFile( cgs.mapname, &f, FS_READ );
+	if ( fileLen < (int)sizeof( header ) || !f ) {
+		if ( f ) {
+			trap_FS_FCloseFile( f );
+		}
+		return;
+	}
+
+	trap_FS_Read( header, sizeof( header ), f );
+	curPos = (int)sizeof( header );
+
+	for ( i = 0; i < 3; i++ ) {
+		int base = 8 + lumpId[i] * 8;
+		lumpOfs[i] = CG_ReadLe32( header + base );
+		lumpLen[i] = CG_ReadLe32( header + base + 4 );
+	}
+
+	// Sort the 3 lumps by ascending file offset so we stream forward in one pass
+	for ( i = 0; i < 2; i++ ) {
+		int j;
+		for ( j = i + 1; j < 3; j++ ) {
+			if ( lumpOfs[j] < lumpOfs[i] ) {
+				int tId = lumpId[i], tOfs = lumpOfs[i], tLen = lumpLen[i];
+				lumpId[i] = lumpId[j]; lumpOfs[i] = lumpOfs[j]; lumpLen[i] = lumpLen[j];
+				lumpId[j] = tId;       lumpOfs[j] = tOfs;       lumpLen[j] = tLen;
+			}
+		}
+	}
+
+	for ( step = 0; step < 3; step++ ) {
+		int ofs = lumpOfs[step];
+		int len = lumpLen[step];
+		if ( ofs < curPos || ofs + len > fileLen ) {
+			continue;
+		}
+		CG_SkipFileBytes( f, &curPos, ofs );
+
+		if ( lumpId[step] == 1 ) { // LUMP_SHADERS (72 bytes each)
+			byte rec[72];
+			int total = len / 72;
+			numShaders = ( total > 1024 ) ? 1024 : total;
+			for ( i = 0; i < total; i++ ) {
+				trap_FS_Read( rec, 72, f );
+				curPos += 72;
+				if ( i < numShaders ) {
+					memcpy( bspShaderNames[i], rec, MAX_QPATH - 1 );
+					bspShaderNames[i][MAX_QPATH - 1] = '\0';
+				}
+			}
+		} else if ( lumpId[step] == 7 ) { // LUMP_MODELS (40 bytes each)
+			byte rec[40];
+			int total = len / 40;
+			numModels = ( total > MAX_INLINE_MODELS ) ? MAX_INLINE_MODELS : total;
+			for ( i = 0; i < total; i++ ) {
+				trap_FS_Read( rec, 40, f );
+				curPos += 40;
+				if ( i < numModels ) {
+					bspModelFirstSurf[i] = CG_ReadLe32( rec + 24 );
+					bspModelNumSurfs[i] = CG_ReadLe32( rec + 28 );
+				}
+			}
+		} else if ( lumpId[step] == 13 ) { // LUMP_SURFACES (104 bytes each)
+			byte rec[104];
+			int total = len / 104;
+			numSurfs = ( total > 16384 ) ? 16384 : total;
+			for ( i = 0; i < total; i++ ) {
+				trap_FS_Read( rec, 104, f );
+				curPos += 104;
+				if ( i < numSurfs ) {
+					bspSurfShader[i] = (short)CG_ReadLe32( rec );
+				}
+			}
+		}
+	}
+
+	trap_FS_FCloseFile( f );
+
+	for ( i = 1; i < numModels && i < cgs.numInlineModels; i++ ) {
+		int first = bspModelFirstSurf[i];
+		int count = bspModelNumSurfs[i];
+		int chosenShader = -1;
+
+		for ( s = 0; s < count; s++ ) {
+			int surfIdx = first + s;
+			int shIdx;
+			if ( surfIdx < 0 || surfIdx >= numSurfs ) {
+				continue;
+			}
+			shIdx = bspSurfShader[surfIdx];
+			if ( shIdx < 0 || shIdx >= numShaders || !bspShaderNames[shIdx][0] ) {
+				continue;
+			}
+			if ( chosenShader < 0 ) {
+				chosenShader = shIdx;
+			}
+			if ( Q_stricmpn( bspShaderNames[shIdx], "textures/common/", 16 ) != 0 ) {
+				chosenShader = shIdx;
+				break;
+			}
+		}
+
+		if ( chosenShader >= 0 ) {
+			cgs.inlineModelShader[i] = trap_R_RegisterShader( bspShaderNames[chosenShader] );
+		}
+	}
+}
 
 /*
 =================
@@ -995,6 +1144,41 @@ static void CG_RegisterGraphics( void ) {
 	} else {
 		cgs.media.smokeParticleShader = trap_R_RegisterShader( "smokeParticle" );
 		cgs.media.sparkParticleShader = trap_R_RegisterShader( "sparkParticle" );
+		cgs.media.rocketExplosionShader = trap_R_RegisterShader( "rocketExplosion" );
+
+		cgs.media.debBlock[0] = trap_R_RegisterModel( "models/mapobjects/debris/brick1.md3" );
+		cgs.media.debBlock[1] = trap_R_RegisterModel( "models/mapobjects/debris/brick2.md3" );
+		cgs.media.debBlock[2] = trap_R_RegisterModel( "models/mapobjects/debris/brick3.md3" );
+		cgs.media.debBlock[3] = trap_R_RegisterModel( "models/mapobjects/debris/brick4.md3" );
+		cgs.media.debBlock[4] = trap_R_RegisterModel( "models/mapobjects/debris/brick5.md3" );
+		cgs.media.debBlock[5] = trap_R_RegisterModel( "models/mapobjects/debris/brick6.md3" );
+
+		cgs.media.debRock[0] = trap_R_RegisterModel( "models/mapobjects/debris/rubble1.md3" );
+		cgs.media.debRock[1] = trap_R_RegisterModel( "models/mapobjects/debris/rubble2.md3" );
+		cgs.media.debRock[2] = trap_R_RegisterModel( "models/mapobjects/debris/rubble3.md3" );
+
+		cgs.media.debWood[0] = trap_R_RegisterModel( "models/gibs/wood/wood1.md3" );
+		cgs.media.debWood[1] = trap_R_RegisterModel( "models/gibs/wood/wood2.md3" );
+		cgs.media.debWood[2] = trap_R_RegisterModel( "models/gibs/wood/wood3.md3" );
+		cgs.media.debWood[3] = trap_R_RegisterModel( "models/gibs/wood/wood4.md3" );
+		cgs.media.debWood[4] = trap_R_RegisterModel( "models/gibs/wood/wood5.md3" );
+		cgs.media.debWood[5] = trap_R_RegisterModel( "models/gibs/wood/wood6.md3" );
+
+		cgs.media.debFabric[0] = trap_R_RegisterModel( "models/shards/fabric1.md3" );
+		cgs.media.debFabric[1] = trap_R_RegisterModel( "models/shards/fabric2.md3" );
+		cgs.media.debFabric[2] = trap_R_RegisterModel( "models/shards/fabric3.md3" );
+
+		cgs.media.shardGlass1 = trap_R_RegisterModel( "models/shards/glass1.md3" );
+		cgs.media.shardGlass2 = trap_R_RegisterModel( "models/shards/glass2.md3" );
+		cgs.media.shardWood1 = trap_R_RegisterModel( "models/shards/wood1.md3" );
+		cgs.media.shardWood2 = trap_R_RegisterModel( "models/shards/wood2.md3" );
+		cgs.media.shardMetal1 = trap_R_RegisterModel( "models/shards/metal1.md3" );
+		cgs.media.shardMetal2 = trap_R_RegisterModel( "models/shards/metal2.md3" );
+		cgs.media.shardCeramic1 = trap_R_RegisterModel( "models/shards/ceramic1.md3" );
+		cgs.media.shardCeramic2 = trap_R_RegisterModel( "models/shards/ceramic2.md3" );
+		cgs.media.shardRubble1 = cgs.media.debRock[0];
+		cgs.media.shardRubble2 = cgs.media.debRock[1];
+		cgs.media.shardRubble3 = cgs.media.debRock[2];
 	}
 #ifdef MISSIONPACK
 	cgs.media.teleportEffectModel = trap_R_RegisterModel( "models/powerups/pop.md3" );
@@ -1054,6 +1238,9 @@ static void CG_RegisterGraphics( void ) {
 
 	// register the inline models
 	cgs.numInlineModels = trap_CM_NumInlineModels();
+	if ( cgs.numInlineModels > MAX_INLINE_MODELS ) {
+		cgs.numInlineModels = MAX_INLINE_MODELS;
+	}
 	for ( i = 1 ; i < cgs.numInlineModels ; i++ ) {
 		char	name[10];
 		vec3_t			mins, maxs;
@@ -1066,6 +1253,7 @@ static void CG_RegisterGraphics( void ) {
 			cgs.inlineModelMidpoints[i][j] = mins[j] + 0.5 * ( maxs[j] - mins[j] );
 		}
 	}
+	CG_CacheInlineModelShaders();
 
 	// register all the server specified models
 	for (i=1 ; i<MAX_MODELS ; i++) {

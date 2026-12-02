@@ -363,6 +363,10 @@ void R_AddMD3Surfaces( trRefEntity_t *ent ) {
 
 		if ( ent->e.customShader ) {
 			shader = R_GetShaderByHandle( ent->e.customShader );
+			if ( shader->lightmapIndex == LIGHTMAP_2D &&
+			     ( !shader->explicitlyDefined || !Q_stricmpn( shader->name, "textures/", 9 ) ) ) {
+				shader = R_FindShader( shader->name, LIGHTMAP_NONE, qtrue );
+			}
 		} else if ( ent->e.customSkin > 0 && ent->e.customSkin < tr.numSkins ) {
 			skin_t *skin;
 			int		j;

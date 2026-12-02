@@ -40,33 +40,294 @@ static void G_ApplyEntityConstantLight( gentity_t *ent ) {
 /*
 ===============================================================================
 
-CHAIRS (props_chair_hiback, props_chair_side, props_chair, props_chair_chat*)
+SHARDS & CHAIRS (props_chair_hiback, props_chair_side, props_chair, props_chair_chat*)
 
 ===============================================================================
 */
 
-static void Props_Chair_Die( gentity_t *ent, gentity_t *inflictor, gentity_t *attacker, int damage, int mod ) {
-	ent->takedamage = qfalse;
-	if ( ent->noise_index ) {
-		gentity_t *te = G_TempEntity( ent->r.currentOrigin, EV_GENERAL_SOUND );
-		te->s.eventParm = ent->noise_index;
+enum {
+	SHARD_GLASS = 0,
+	SHARD_WOOD = 1,
+	SHARD_METAL = 2,
+	SHARD_CERAMIC = 3,
+	SHARD_RUBBLE = 4
+};
+
+static int snd_boardbreak;
+static int snd_glassbreak;
+static int snd_metalbreak;
+static int snd_ceramicbreak;
+static int snd_chaircreak;
+static int snd_chairmetalbreak;
+
+static void G_SpawnPropShard( gentity_t *ent, gentity_t *inflictor, int quantity, int type ) {
+	gentity_t *sfx;
+	vec3_t dir, start;
+
+	if ( quantity <= 0 ) {
+		return;
 	}
-	G_UseTargets( ent, attacker ? attacker : inflictor );
-	trap_UnlinkEntity( ent );
-	G_FreeEntity( ent );
+
+	VectorCopy( ent->r.currentOrigin, start );
+	if ( inflictor ) {
+		VectorSubtract( ent->r.currentOrigin, inflictor->r.currentOrigin, dir );
+		VectorNormalize( dir );
+	} else {
+		VectorSet( dir, 0.0f, 0.0f, 1.0f );
+	}
+
+	if ( type < SHARD_RUBBLE ) {
+		start[2] += 32.0f;
+	}
+
+	sfx = G_TempEntity( start, EV_SHARD );
+	sfx->s.eventParm = DirToByte( dir );
+	sfx->s.time2 = type;
+	sfx->s.frame = quantity;
 }
 
-static void SP_Props_GenericChair( gentity_t *ent, const char *defaultModel ) {
+static void Prop_Check_Ground( gentity_t *self ) {
+	vec3_t start, end;
+	trace_t tr;
+
+	VectorCopy( self->r.currentOrigin, start );
+	VectorCopy( self->r.currentOrigin, end );
+	end[2] -= 4.0f;
+
+	trap_Trace( &tr, start, self->r.mins, self->r.maxs, end, self->s.number, MASK_SHOT );
+	if ( tr.fraction == 1.0f ) {
+		self->s.groundEntityNum = ENTITYNUM_NONE;
+	} else {
+		self->s.groundEntityNum = tr.entityNum;
+	}
+}
+
+static qboolean Prop_Touch( gentity_t *self, gentity_t *other, vec3_t v ) {
+	vec3_t forward, dest, angle, start, end, mins, maxs;
+	trace_t tr;
+
+	if ( !other || !other->client ) {
+		return qfalse;
+	}
+
+	vectoangles( v, angle );
+	angle[0] = 0.0f;
+	AngleVectors( angle, forward, NULL, NULL );
+	VectorScale( forward, 128.0f, dest );
+	VectorMA( self->r.currentOrigin, 32.0f, forward, end );
+
+	VectorCopy( self->r.currentOrigin, start );
+	end[2] += 8.0f;
+	start[2] += 8.0f;
+
+	VectorCopy( self->r.mins, mins );
+	VectorCopy( self->r.maxs, maxs );
+	mins[2] += 1.0f;
+
+	trap_Trace( &tr, start, mins, maxs, end, self->s.number, MASK_SHOT );
+	if ( tr.fraction != 1.0f ) {
+		return qfalse;
+	}
+
+	VectorCopy( dest, self->s.pos.trDelta );
+	VectorCopy( self->r.currentOrigin, self->s.pos.trBase );
+	self->s.pos.trDuration = level.time + 100;
+	self->s.pos.trTime = level.time;
+	self->s.pos.trType = TR_LINEAR;
+	self->physicsObject = qtrue;
+
+	return qtrue;
+}
+
+static void Props_Chair_Think( gentity_t *self );
+static void Props_Chair_Touch( gentity_t *self, gentity_t *other, trace_t *trace );
+static void Props_Chair_Die( gentity_t *ent, gentity_t *inflictor, gentity_t *attacker, int damage, int mod );
+
+static void Props_Chair_FallThink( gentity_t *self ) {
+	Prop_Check_Ground( self );
+	if ( self->s.groundEntityNum == ENTITYNUM_NONE ) {
+		self->nextthink = level.time + FRAMETIME;
+		return;
+	}
+
+	self->s.pos.trType = TR_STATIONARY;
+	self->s.pos.trTime = level.time;
+	self->s.pos.trDuration = 0;
+	VectorCopy( self->r.currentOrigin, self->s.pos.trBase );
+	VectorClear( self->s.pos.trDelta );
+
+	self->think = Props_Chair_Think;
+	self->touch = Props_Chair_Touch;
+	self->die = Props_Chair_Die;
+	self->nextthink = level.time + FRAMETIME;
+	trap_LinkEntity( self );
+}
+
+static void Props_Chair_Think( gentity_t *self ) {
+	trace_t tr;
+
+	trap_UnlinkEntity( self );
+
+	BG_EvaluateTrajectory( &self->s.pos, level.time, self->s.pos.trBase );
+
+	if ( level.time > self->s.pos.trDuration ) {
+		VectorClear( self->s.pos.trDelta );
+		self->s.pos.trDuration = 0;
+		self->s.pos.trType = TR_STATIONARY;
+	} else {
+		vec3_t mins, maxs;
+
+		VectorCopy( self->r.mins, mins );
+		VectorCopy( self->r.maxs, maxs );
+		mins[2] += 1.0f;
+
+		trap_Trace( &tr, self->r.currentOrigin, mins, maxs, self->s.pos.trBase, self->s.number, MASK_SHOT );
+		if ( tr.fraction == 1.0f ) {
+			VectorCopy( self->s.pos.trBase, self->r.currentOrigin );
+		} else {
+			VectorCopy( self->r.currentOrigin, self->s.pos.trBase );
+			VectorClear( self->s.pos.trDelta );
+			self->s.pos.trDuration = 0;
+			self->s.pos.trType = TR_STATIONARY;
+		}
+	}
+
+	if ( self->s.groundEntityNum == ENTITYNUM_NONE ) {
+		self->physicsObject = qtrue;
+		self->physicsBounce = 0.2f;
+		self->s.pos.trDelta[2] -= 200.0f;
+		self->s.pos.trType = TR_GRAVITY;
+		self->s.pos.trTime = level.time;
+		self->active = qfalse;
+		self->think = Props_Chair_FallThink;
+		self->nextthink = level.time + 50;
+		trap_LinkEntity( self );
+		return;
+	}
+
+	Prop_Check_Ground( self );
+	self->nextthink = level.time + 50;
+	trap_LinkEntity( self );
+}
+
+static void Props_Chair_Touch( gentity_t *self, gentity_t *other, trace_t *trace ) {
+	vec3_t v;
+	qboolean has_moved;
+
+	if ( !other || !other->client ) {
+		return;
+	}
+	if ( other->r.currentOrigin[2] > ( self->r.currentOrigin[2] + 25.0f ) ) {
+		return;
+	}
+	if ( self->active ) {
+		return;
+	}
+
+	VectorSubtract( self->r.currentOrigin, other->r.currentOrigin, v );
+	has_moved = Prop_Touch( self, other, v );
+	Prop_Check_Ground( self );
+
+	if ( has_moved && level.time > self->random && snd_chaircreak ) {
+		G_AddEvent( self, EV_GENERAL_SOUND, snd_chaircreak );
+		self->random = level.time + 1000 + ( rand() % 200 );
+	}
+}
+
+static void Props_Chair_Animate( gentity_t *ent ) {
+	int maxFrame = 20;
+
+	ent->touch = NULL;
+
+	if ( !Q_stricmp( ent->classname, "props_chair" ) ) {
+		maxFrame = 27;
+	}
+
+	if ( ent->s.frame >= maxFrame ) {
+		ent->s.frame = maxFrame;
+		G_UseTargets( ent, ent->activator );
+		ent->think = G_FreeEntity;
+		ent->nextthink = level.time + 2000;
+		ent->s.time = level.time;
+		ent->s.time2 = level.time + 2000;
+		return;
+	}
+
+	ent->s.frame++;
+	ent->nextthink = level.time + ( FRAMETIME / 2 );
+}
+
+static void Props_Chair_Die( gentity_t *ent, gentity_t *inflictor, gentity_t *attacker, int damage, int mod ) {
+	int deathSound = 0;
+
+	ent->takedamage = qfalse;
+	ent->touch = NULL;
+	ent->activator = attacker ? attacker : inflictor;
+
+	ent->think = Props_Chair_Animate;
+	ent->nextthink = level.time + ( FRAMETIME / 2 );
+	ent->health = ent->duration;
+	ent->delay = (float)damage;
+
+	G_SpawnPropShard( ent, inflictor, (int)ent->wait, ent->count );
+
+	switch ( ent->count ) {
+	case SHARD_WOOD:
+		deathSound = snd_boardbreak;
+		break;
+	case SHARD_GLASS:
+		deathSound = snd_glassbreak;
+		break;
+	case SHARD_METAL:
+		deathSound = ( !Q_stricmp( ent->classname, "props_chair" ) && snd_chairmetalbreak )
+			? snd_chairmetalbreak : snd_metalbreak;
+		break;
+	case SHARD_CERAMIC:
+		deathSound = snd_ceramicbreak;
+		break;
+	default:
+		break;
+	}
+
+	if ( deathSound ) {
+		G_AddEvent( ent, EV_GENERAL_SOUND, deathSound );
+	}
+
+	trap_UnlinkEntity( ent );
+	ent->clipmask = 0;
+	ent->r.contents = 0;
+	ent->s.eType = ET_GENERAL;
+	ent->s.pos.trType = TR_STATIONARY;
+	VectorCopy( ent->r.currentOrigin, ent->s.pos.trBase );
+	VectorClear( ent->s.pos.trDelta );
+	trap_LinkEntity( ent );
+}
+
+static void SP_Props_GenericChair( gentity_t *ent, const char *defaultModel, int defaultShardType ) {
 	trace_t tr;
 	vec3_t dest;
+	int mass, shard;
 
 	if ( !ent->model || !ent->model[0] ) {
 		ent->model = (char *)defaultModel;
 	}
 	ent->s.modelindex = G_ModelIndex( ent->model );
 	ent->s.eType = ET_MOVER;
+	ent->isProp = qtrue;
 	ent->clipmask = CONTENTS_SOLID;
 	ent->r.contents = CONTENTS_SOLID;
+
+	if ( G_SpawnInt( "mass", "5", &mass ) ) {
+		ent->wait = (float)mass;
+	} else if ( !ent->wait ) {
+		ent->wait = 5.0f;
+	}
+
+	if ( G_SpawnInt( "shard", "-1", &shard ) && shard >= 0 ) {
+		ent->count = shard;
+	} else {
+		ent->count = defaultShardType;
+	}
 
 	VectorSet( ent->r.mins, -12, -12, 0 );
 	VectorSet( ent->r.maxs, 12, 12, 48 );
@@ -79,37 +340,48 @@ static void SP_Props_GenericChair( gentity_t *ent, const char *defaultModel ) {
 		ent->s.groundEntityNum = tr.entityNum;
 	} else {
 		G_SetOrigin( ent, ent->s.origin );
+		ent->s.groundEntityNum = 0;
 	}
 	G_SetAngle( ent, ent->s.angles );
 
 	if ( !ent->health ) {
 		ent->health = 10;
 	}
+	ent->duration = ent->health;
 	ent->takedamage = qtrue;
+	ent->think = Props_Chair_Think;
+	ent->nextthink = level.time + FRAMETIME;
+	ent->touch = Props_Chair_Touch;
 	ent->die = Props_Chair_Die;
-	ent->noise_index = G_SoundIndexIfExists( "sound/world/boardbreak.wav" );
+
+	snd_boardbreak = G_SoundIndexIfExists( "sound/world/boardbreak.wav" );
+	snd_glassbreak = G_SoundIndexIfExists( "sound/world/glassbreak.wav" );
+	snd_metalbreak = G_SoundIndexIfExists( "sound/world/metalbreak.wav" );
+	snd_ceramicbreak = G_SoundIndexIfExists( "sound/world/ceramicbreak.wav" );
+	snd_chaircreak = G_SoundIndexIfExists( "sound/world/chaircreak.wav" );
+	snd_chairmetalbreak = G_SoundIndexIfExists( "sound/world/metal_chair_break.wav" );
 
 	trap_LinkEntity( ent );
 }
 
 void SP_Props_Chair( gentity_t *ent ) {
-	SP_Props_GenericChair( ent, "models/furniture/chair/chair_office3.md3" );
+	SP_Props_GenericChair( ent, "models/furniture/chair/chair_office3.md3", SHARD_METAL );
 }
 
 void SP_Props_ChairHiback( gentity_t *ent ) {
-	SP_Props_GenericChair( ent, "models/furniture/chair/hiback5.md3" );
+	SP_Props_GenericChair( ent, "models/furniture/chair/hiback5.md3", SHARD_WOOD );
 }
 
 void SP_Props_ChairSide( gentity_t *ent ) {
-	SP_Props_GenericChair( ent, "models/furniture/chair/sidechair3.md3" );
+	SP_Props_GenericChair( ent, "models/furniture/chair/sidechair3.md3", SHARD_WOOD );
 }
 
 void SP_Props_ChairChat( gentity_t *ent ) {
-	SP_Props_GenericChair( ent, "models/furniture/chair/chair_chat.md3" );
+	SP_Props_GenericChair( ent, "models/furniture/chair/chair_chat.md3", SHARD_WOOD );
 }
 
 void SP_Props_ChairChatArm( gentity_t *ent ) {
-	SP_Props_GenericChair( ent, "models/furniture/chair/chair_chatarm.md3" );
+	SP_Props_GenericChair( ent, "models/furniture/chair/chair_chatarm.md3", SHARD_WOOD );
 }
 
 /*
@@ -137,12 +409,17 @@ static void Props_Statue_Die( gentity_t *ent, gentity_t *inflictor, gentity_t *a
 	if ( !( ent->spawnflags & 8 ) ) {
 		ent->clipmask = 0;
 		ent->r.contents = 0;
+		ent->s.eType = ET_GENERAL;
 		trap_LinkEntity( ent );
 	}
 	if ( ent->noise_index ) {
 		G_AddEvent( ent, EV_GENERAL_SOUND, ent->noise_index );
 	}
 	G_UseTargets( ent, attacker ? attacker : inflictor );
+
+	if ( ent->spawnflags & 2 ) {
+		G_SpawnPropShard( ent, inflictor, ent->count ? ent->count : 5, ent->key );
+	}
 
 	if ( ( ent->spawnflags & 4 ) && ent->count2 > 0 ) {
 		ent->think = Props_Statue_Animate;
@@ -162,6 +439,7 @@ static void Props_Statue_Touch( gentity_t *self, gentity_t *other, trace_t *trac
 
 void SP_props_statue( gentity_t *ent ) {
 	char *sound;
+	char *type;
 	char *high;
 	char *wide;
 	char *frames;
@@ -174,6 +452,19 @@ void SP_props_statue( gentity_t *ent ) {
 		ent->noise_index = G_SoundIndexIfExists( sound );
 	}
 	G_ApplyEntityConstantLight( ent );
+
+	G_SpawnString( "type", "wood", &type );
+	if ( !Q_stricmp( type, "glass" ) ) {
+		ent->key = SHARD_GLASS;
+	} else if ( !Q_stricmp( type, "metal" ) ) {
+		ent->key = SHARD_METAL;
+	} else if ( !Q_stricmp( type, "ceramic" ) ) {
+		ent->key = SHARD_CERAMIC;
+	} else if ( !Q_stricmp( type, "rubble" ) ) {
+		ent->key = SHARD_RUBBLE;
+	} else {
+		ent->key = SHARD_WOOD;
+	}
 
 	G_SpawnString( "high", "0", &high );
 	height = (float)atof( high );
@@ -196,6 +487,7 @@ void SP_props_statue( gentity_t *ent ) {
 	if ( !ent->health ) {
 		ent->health = 15;
 	}
+	ent->isProp = qtrue;
 	ent->takedamage = qtrue;
 	ent->die = Props_Statue_Die;
 	ent->touch = Props_Statue_Touch;
@@ -241,6 +533,10 @@ static void Props_Decoration_Die( gentity_t *ent, gentity_t *inflictor, gentity_
 		G_AddEvent( ent, EV_GENERAL_SOUND, ent->noise_index );
 	}
 	G_UseTargets( ent, attacker ? attacker : inflictor );
+
+	if ( ent->spawnflags & 2 ) {
+		G_SpawnPropShard( ent, inflictor, ent->count ? ent->count : 5, ent->key );
+	}
 
 	if ( ( ent->spawnflags & 4 ) && ent->count2 > 0 ) {
 		ent->think = Props_Decoration_Animate;
@@ -291,6 +587,7 @@ void SP_props_decoration( gentity_t *ent ) {
 
 	G_ApplyEntityConstantLight( ent );
 	ent->s.eType = ET_MOVER;
+	ent->isProp = qtrue;
 
 	if ( ent->health > 0 ) {
 		ent->takedamage = qtrue;
@@ -298,10 +595,19 @@ void SP_props_decoration( gentity_t *ent ) {
 
 		G_SpawnString( "type", "wood", &type );
 		if ( !Q_stricmp( type, "glass" ) ) {
+			ent->key = SHARD_GLASS;
 			ent->noise_index = G_SoundIndexIfExists( "sound/world/glassbreak.wav" );
 		} else if ( !Q_stricmp( type, "metal" ) ) {
+			ent->key = SHARD_METAL;
 			ent->noise_index = G_SoundIndexIfExists( "sound/world/metalbreak.wav" );
+		} else if ( !Q_stricmp( type, "ceramic" ) ) {
+			ent->key = SHARD_CERAMIC;
+			ent->noise_index = G_SoundIndexIfExists( "sound/world/ceramicbreak.wav" );
+		} else if ( !Q_stricmp( type, "rubble" ) ) {
+			ent->key = SHARD_RUBBLE;
+			ent->noise_index = G_SoundIndexIfExists( "sound/world/stonefall.wav" );
 		} else {
+			ent->key = SHARD_WOOD;
 			ent->noise_index = G_SoundIndexIfExists( "sound/world/boardbreak.wav" );
 		}
 
@@ -413,6 +719,7 @@ void SP_alarm_box( gentity_t *ent ) {
 	ent->s.frame = ( ent->spawnflags & 1 ) ? 1 : 0;
 	ent->s.loopSound = ( ent->s.frame == 1 ) ? ent->soundLoop : 0;
 	ent->active = qtrue;
+	ent->isProp = qtrue;
 	ent->s.eType = ET_MOVER;
 	ent->takedamage = qtrue;
 	ent->use = AlarmBox_Use;

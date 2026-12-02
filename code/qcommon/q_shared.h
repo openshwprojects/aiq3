@@ -1254,7 +1254,9 @@ typedef enum {
 	TR_LINEAR,
 	TR_LINEAR_STOP,
 	TR_SINE,					// value = base + sin( time / duration ) * delta
-	TR_GRAVITY
+	TR_GRAVITY,
+	TR_GRAVITY_LOW,
+	TR_GRAVITY_FLOAT
 } trType_t;
 
 typedef struct {

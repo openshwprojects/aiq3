@@ -211,7 +211,9 @@ struct gentity_s {
 	int			sound3to2;
 	int			soundKicked;
 	int			soundKickedEnd;
+	int			duration;
 	qboolean	active;
+	qboolean	isProp;
 };
 
 

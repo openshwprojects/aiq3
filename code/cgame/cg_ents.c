@@ -167,7 +167,7 @@ static void CG_General( centity_t *cent ) {
 	s1 = &cent->currentState;
 
 	// if set to invisible, skip
-	if (!s1->modelindex) {
+	if ( !s1->modelindex || ( s1->eFlags & EF_NODRAW ) ) {
 		return;
 	}
 
@@ -178,6 +178,11 @@ static void CG_General( centity_t *cent ) {
 	ent.frame = s1->frame;
 	ent.oldframe = ent.frame;
 	ent.backlerp = 0;
+	if ( cgs.isRtcw && cent->interpolate && cent->nextState.frame > s1->frame ) {
+		ent.frame = cent->nextState.frame;
+		ent.oldframe = s1->frame;
+		ent.backlerp = 1.0f - cg.frameInterpolation;
+	}
 
 	VectorCopy( cent->lerpOrigin, ent.origin);
 	VectorCopy( cent->lerpOrigin, ent.oldorigin);
@@ -646,6 +651,9 @@ static void CG_Mover( centity_t *cent ) {
 	entityState_t		*s1;
 
 	s1 = &cent->currentState;
+	if ( s1->eFlags & EF_NODRAW ) {
+		return;
+	}
 
 	// create the render entity
 	memset (&ent, 0, sizeof(ent));
@@ -656,25 +664,41 @@ static void CG_Mover( centity_t *cent ) {
 	ent.renderfx = RF_NOSHADOW;
 
 	// flicker between two skins (FIXME?)
-	ent.skinNum = ( cg.time >> 6 ) & 1;
+	ent.skinNum = cgs.isRtcw ? 0 : ( ( cg.time >> 6 ) & 1 );
 
 	// get the model, either as a bmodel or a modelindex
 	if ( s1->solid == SOLID_BMODEL ) {
-		ent.hModel = cgs.inlineDrawModel[s1->modelindex];
+		if ( s1->modelindex > 0 && s1->modelindex < MAX_INLINE_MODELS ) {
+			ent.hModel = cgs.inlineDrawModel[s1->modelindex];
+		}
 	} else {
 		ent.frame = s1->frame;
 		ent.oldframe = s1->frame;
+		ent.backlerp = 0;
+		if ( cgs.isRtcw && cent->interpolate && cent->nextState.frame > s1->frame ) {
+			ent.frame = cent->nextState.frame;
+			ent.oldframe = s1->frame;
+			ent.backlerp = 1.0f - cg.frameInterpolation;
+		}
 		ent.hModel = cgs.gameModels[s1->modelindex];
 	}
 
 	// add to refresh list
-	trap_R_AddRefEntityToScene(&ent);
+	if ( !( cgs.isRtcw && s1->solid == SOLID_BMODEL && s1->modelindex2 ) ) {
+		trap_R_AddRefEntityToScene(&ent);
+	}
 
 	// add the secondary model
 	if ( s1->modelindex2 ) {
 		ent.skinNum = 0;
 		ent.frame = s1->frame;
 		ent.oldframe = s1->frame;
+		ent.backlerp = 0;
+		if ( cgs.isRtcw && cent->interpolate && cent->nextState.frame > s1->frame ) {
+			ent.frame = cent->nextState.frame;
+			ent.oldframe = s1->frame;
+			ent.backlerp = 1.0f - cg.frameInterpolation;
+		}
 		ent.hModel = cgs.gameModels[s1->modelindex2];
 		trap_R_AddRefEntityToScene(&ent);
 	}

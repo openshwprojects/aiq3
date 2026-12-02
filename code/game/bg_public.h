@@ -453,9 +453,19 @@ typedef enum {
 	EV_TAUNT_FOLLOWME,
 	EV_TAUNT_GETFLAG,
 	EV_TAUNT_GUARDBASE,
-	EV_TAUNT_PATROL
+	EV_TAUNT_PATROL,
+
+	EV_EXPLODE,				// RTCW func_explosive debris / cloth / glass chunks
+	EV_SHARD,				// RTCW prop wood / glass / metal / ceramic splinters
+	EV_EFFECT				// RTCW target_effect explosion / smoke / rubble
 
 } entity_event_t;
+
+// entityState_t->generic1 bitflags for EV_EXPLODE / EV_EFFECT (fits within 8-bit net field)
+#define RTCW_EXPLODE_TYPE_MASK		0x0F
+#define RTCW_EXPLODE_LOWGRAV		0x10
+#define RTCW_EXPLODE_INHERITSHADER	0x20
+#define RTCW_EXPLODE_DAMAGE			0x40
 
 
 typedef enum {
@@ -679,7 +689,7 @@ qboolean	BG_CanItemBeGrabbed( int gametype, const entityState_t *ent, const play
 #define	MASK_DEADSOLID			(CONTENTS_SOLID|CONTENTS_PLAYERCLIP)
 #define	MASK_WATER				(CONTENTS_WATER|CONTENTS_LAVA|CONTENTS_SLIME)
 #define	MASK_OPAQUE				(CONTENTS_SOLID|CONTENTS_SLIME|CONTENTS_LAVA)
-#define	MASK_SHOT				(CONTENTS_SOLID|CONTENTS_BODY|CONTENTS_CORPSE)
+#define	MASK_SHOT				(CONTENTS_SOLID|CONTENTS_BODY|CONTENTS_CORPSE|CONTENTS_CLIPSHOT)
 
 
 //

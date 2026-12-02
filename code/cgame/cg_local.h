@@ -237,7 +237,8 @@ typedef enum {
 	LEF_PUFF_DONT_SCALE  = 0x0001,			// do not scale size over time
 	LEF_TUMBLE			 = 0x0002,			// tumble over time, used for ejecting shells
 	LEF_SOUND1			 = 0x0004,			// sound 1 for kamikaze
-	LEF_SOUND2			 = 0x0008			// sound 2 for kamikaze
+	LEF_SOUND2			 = 0x0008,			// sound 2 for kamikaze
+	LEF_NOTOUCHPARENT	 = 0x0010			// skip parent bmodel when tracing debris
 } leFlag_t;
 
 typedef enum {
@@ -249,7 +250,9 @@ typedef enum {
 typedef enum {
 	LEBS_NONE,
 	LEBS_BLOOD,
-	LEBS_BRASS
+	LEBS_BRASS,
+	LEBS_WOOD,
+	LEBS_ROCK
 } leBounceSoundType_t;	// fragment local entities can make sounds on impacts
 
 typedef struct localEntity_s {
@@ -267,6 +270,8 @@ typedef struct localEntity_s {
 	trajectory_t	angles;
 
 	float			bounceFactor;		// 0.0 = no bounce, 1.0 = perfect
+	float			sizeScale;
+	int				ownerNum;
 
 	float			color[4];
 
@@ -1025,7 +1030,31 @@ typedef struct {
 	sfxHandle_t	sfx_bullet_woodhit[3];
 	sfxHandle_t	sfx_bullet_metalhit[3];
 
+	// RTCW breakable debris & prop shards
+	qhandle_t	debBlock[6];
+	qhandle_t	debRock[3];
+	qhandle_t	debWood[6];
+	qhandle_t	debFabric[3];
+	qhandle_t	shardGlass1;
+	qhandle_t	shardGlass2;
+	qhandle_t	shardWood1;
+	qhandle_t	shardWood2;
+	qhandle_t	shardMetal1;
+	qhandle_t	shardMetal2;
+	qhandle_t	shardCeramic1;
+	qhandle_t	shardCeramic2;
+	qhandle_t	shardRubble1;
+	qhandle_t	shardRubble2;
+	qhandle_t	shardRubble3;
+	sfxHandle_t	woodBounceSound;
+	sfxHandle_t	debBounce1Sound;
+	sfxHandle_t	debBounce2Sound;
+	sfxHandle_t	sfx_dynamiteexp;
+	sfxHandle_t	sfx_dynamiteexpDist;
+
 } cgMedia_t;
+
+#define MAX_INLINE_MODELS 512
 
 
 // The client game static (cgs) structure hold everything
@@ -1084,8 +1113,9 @@ typedef struct {
 	sfxHandle_t		gameSounds[MAX_SOUNDS];
 
 	int				numInlineModels;
-	qhandle_t		inlineDrawModel[MAX_MODELS];
-	vec3_t			inlineModelMidpoints[MAX_MODELS];
+	qhandle_t		inlineDrawModel[MAX_INLINE_MODELS];
+	vec3_t			inlineModelMidpoints[MAX_INLINE_MODELS];
+	qhandle_t		inlineModelShader[MAX_INLINE_MODELS];
 
 	clientInfo_t	clientinfo[MAX_CLIENTS];
 

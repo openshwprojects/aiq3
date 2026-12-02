@@ -163,6 +163,7 @@ void SP_target_position (gentity_t *ent);
 void SP_target_location (gentity_t *ent);
 void SP_target_push (gentity_t *ent);
 void SP_target_lock (gentity_t *ent);
+void SP_target_effect (gentity_t *ent);
 
 void SP_Props_Chair (gentity_t *ent);
 void SP_Props_ChairHiback (gentity_t *ent);
@@ -259,6 +260,7 @@ spawn_t	spawns[] = {
 	{"target_location", SP_target_location},
 	{"target_push", SP_target_push},
 	{"target_lock", SP_target_lock},
+	{"target_effect", SP_target_effect},
 
 	{"light", SP_light},
 	{"lightJunior", SP_light},

@@ -197,6 +197,17 @@ void CG_FragmentBounceSound( localEntity_t *le, trace_t *trace ) {
 		}
 	} else if ( le->leBounceSoundType == LEBS_BRASS ) {
 
+	} else if ( le->leBounceSoundType == LEBS_ROCK ) {
+		if ( rand() & 1 ) {
+			sfxHandle_t s = ( rand() & 1 ) ? cgs.media.debBounce1Sound : cgs.media.debBounce2Sound;
+			if ( s ) {
+				trap_S_StartSound( trace->endpos, ENTITYNUM_WORLD, CHAN_AUTO, s );
+			}
+		}
+	} else if ( le->leBounceSoundType == LEBS_WOOD ) {
+		if ( ( rand() & 3 ) == 0 && cgs.media.woodBounceSound ) {
+			trap_S_StartSound( trace->endpos, ENTITYNUM_WORLD, CHAN_AUTO, cgs.media.woodBounceSound );
+		}
 	}
 
 	// don't allow a fragment to make multiple bounce sounds,
@@ -273,7 +284,11 @@ void CG_AddFragment( localEntity_t *le ) {
 	BG_EvaluateTrajectory( &le->pos, cg.time, newOrigin );
 
 	// trace a line from previous position to new position
-	CG_Trace( &trace, le->refEntity.origin, NULL, NULL, newOrigin, -1, CONTENTS_SOLID );
+	if ( ( le->leFlags & LEF_NOTOUCHPARENT ) && le->ownerNum > 0 ) {
+		CG_Trace( &trace, le->refEntity.origin, NULL, NULL, newOrigin, le->ownerNum, CONTENTS_SOLID );
+	} else {
+		CG_Trace( &trace, le->refEntity.origin, NULL, NULL, newOrigin, -1, CONTENTS_SOLID );
+	}
 	if ( trace.fraction == 1.0 ) {
 		// still in free fall
 		VectorCopy( newOrigin, le->refEntity.origin );
@@ -283,6 +298,12 @@ void CG_AddFragment( localEntity_t *le ) {
 
 			BG_EvaluateTrajectory( &le->angles, cg.time, angles );
 			AnglesToAxis( angles, le->refEntity.axis );
+			if ( le->sizeScale && le->sizeScale != 1.0f ) {
+				VectorScale( le->refEntity.axis[0], le->sizeScale, le->refEntity.axis[0] );
+				VectorScale( le->refEntity.axis[1], le->sizeScale, le->refEntity.axis[1] );
+				VectorScale( le->refEntity.axis[2], le->sizeScale, le->refEntity.axis[2] );
+				le->refEntity.nonNormalizedAxes = qtrue;
+			}
 		}
 
 		trap_R_AddRefEntityToScene( &le->refEntity );

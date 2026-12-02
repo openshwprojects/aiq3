@@ -1877,21 +1877,91 @@ void SP_func_invisible_user( gentity_t *ent ) {
 	}
 }
 
-static void FuncExplosive_Explode( gentity_t *self, gentity_t *inflictor, gentity_t *attacker, int damage, int mod ) {
-	vec3_t origin;
-
-	self->takedamage = qfalse;
-	VectorAdd( self->r.absmin, self->r.absmax, origin );
-	VectorScale( origin, 0.5f, origin );
-
-	if ( self->noise_index ) {
-		gentity_t *te = G_TempEntity( origin, EV_GENERAL_SOUND );
-		te->s.eventParm = self->noise_index;
+static int G_ParseExplosiveType( const char *type, int defaultType ) {
+	if ( !type || !type[0] ) {
+		return defaultType;
 	}
+	if ( !Q_stricmp( type, "wood" ) ) {
+		return 0;
+	}
+	if ( !Q_stricmp( type, "glass" ) ) {
+		return 1;
+	}
+	if ( !Q_stricmp( type, "metal" ) ) {
+		return 2;
+	}
+	if ( !Q_stricmp( type, "gibs" ) ) {
+		return 3;
+	}
+	if ( !Q_stricmp( type, "brick" ) ) {
+		return 4;
+	}
+	if ( !Q_stricmp( type, "rock" ) || !Q_stricmp( type, "stone" ) ) {
+		return 5;
+	}
+	if ( !Q_stricmp( type, "fabric" ) ) {
+		return 6;
+	}
+	return defaultType;
+}
+
+static void Use_TargetEffect( gentity_t *self, gentity_t *other, gentity_t *activator ) {
+	gentity_t *tent;
+
+	tent = G_TempEntity( self->s.origin, EV_EFFECT );
+	VectorCopy( self->s.origin, tent->s.origin );
+	VectorCopy( self->s.origin, tent->s.origin2 );
+	tent->s.eventParm = self->spawnflags & 0xFF;
+	tent->s.time2 = self->health;
+	tent->s.generic1 = ( self->key & RTCW_EXPLODE_TYPE_MASK ) |
+		( ( self->spawnflags & 32 ) ? RTCW_EXPLODE_LOWGRAV : 0 ) |
+		( ( self->spawnflags & 128 ) ? RTCW_EXPLODE_DAMAGE : 0 );
 
 	if ( self->damage > 0 ) {
-		G_RadiusDamage( origin, attacker ? attacker : self, self->damage, self->damage, self, MOD_GRENADE_SPLASH );
+		G_RadiusDamage( self->s.origin, activator ? activator : self, self->damage, self->damage + 40, self, MOD_GRENADE_SPLASH );
 	}
+
+	G_UseTargets( self, activator ? activator : other );
+}
+
+void SP_target_effect( gentity_t *ent ) {
+	int mass, dam;
+	char *type;
+
+	G_SetOrigin( ent, ent->s.origin );
+	ent->use = Use_TargetEffect;
+
+	G_SpawnInt( "mass", "15", &mass );
+	ent->health = mass;
+	G_SpawnInt( "dmg", "0", &dam );
+	ent->damage = dam;
+
+	if ( G_SpawnString( "type", "", &type ) && type[0] ) {
+		ent->key = G_ParseExplosiveType( type, 0 );
+	} else {
+		ent->key = 5; // default to rock
+	}
+}
+
+static void FuncExplosive_Clear( gentity_t *self ) {
+	trap_UnlinkEntity( self );
+	G_FreeEntity( self );
+}
+
+static void FuncExplosive_Explode( gentity_t *self, gentity_t *inflictor, gentity_t *attacker, int damage, int mod ) {
+	vec3_t origin;
+	vec3_t dir = { 0.0f, 0.0f, 1.0f };
+	gentity_t *tent = NULL;
+	int submodelIndex;
+
+	self->takedamage = qfalse;
+	self->touch = NULL;
+	self->use = NULL;
+	self->die = NULL;
+
+	VectorAdd( self->r.absmin, self->r.absmax, origin );
+	VectorScale( origin, 0.5f, origin );
+	VectorCopy( origin, self->s.origin2 );
 
 	G_UseTargets( self, attacker ? attacker : inflictor );
 
@@ -1899,8 +1969,56 @@ static void FuncExplosive_Explode( gentity_t *self, gentity_t *inflictor, gentit
 		Drop_Item( self, self->item, 0 );
 	}
 
-	trap_UnlinkEntity( self );
-	G_FreeEntity( self );
+	if ( self->damage > 0 ) {
+		G_RadiusDamage( origin, attacker ? attacker : self, self->damage, self->damage + 40, self, MOD_GRENADE_SPLASH );
+	}
+
+	if ( self->target ) {
+		while ( ( tent = G_Find( tent, FOFS( targetname ), self->target ) ) != NULL ) {
+			if ( !Q_stricmp( tent->classname, "info_notnull" ) ) {
+				VectorSubtract( tent->s.pos.trBase, origin, dir );
+				VectorNormalize( dir );
+				break;
+			}
+		}
+	}
+
+	if ( !tent && !self->model2 && self->s.angles[1] ) {
+		if ( self->s.angles[1] == -2 ) {
+			dir[2] = -1.0f;
+		} else if ( self->s.angles[1] != -1 ) {
+			vec3_t xAxis = { 1.0f, 0.0f, 0.0f };
+			vec3_t baseDir = { 0.0f, 0.0f, 1.0f };
+			RotatePointAroundVector( dir, xAxis, baseDir, self->s.angles[1] );
+		}
+	}
+
+	submodelIndex = self->s.modelindex;
+	if ( self->model && self->model[0] == '*' ) {
+		submodelIndex = atoi( self->model + 1 );
+	}
+
+	self->s.time2 = self->count;
+	self->s.generic1 = ( self->key & RTCW_EXPLODE_TYPE_MASK ) |
+		( self->duration ? RTCW_EXPLODE_LOWGRAV : 0 ) |
+		( ( ( self->spawnflags & 4 ) && self->model && self->model[0] ) ? RTCW_EXPLODE_INHERITSHADER : 0 ) |
+		( ( self->damage > 0 ) ? RTCW_EXPLODE_DAMAGE : 0 );
+	self->s.otherEntityNum2 = self->noise_index;
+	self->s.frame = submodelIndex;
+
+	self->r.contents = 0;
+	self->clipmask = 0;
+	self->r.bmodel = qfalse;
+	self->s.solid = 0;
+	if ( !self->model2 ) {
+		self->s.eFlags |= EF_NODRAW;
+	}
+
+	G_AddEvent( self, EV_EXPLODE, DirToByte( dir ) );
+
+	self->think = FuncExplosive_Clear;
+	self->nextthink = level.time + EVENT_VALID_MSEC;
+	trap_LinkEntity( self );
 }
 
 static void FuncExplosive_Use( gentity_t *self, gentity_t *other, gentity_t *activator ) {
@@ -1920,7 +2038,7 @@ static void FuncExplosive_Spawn( gentity_t *self, gentity_t *other, gentity_t *a
 }
 
 void SP_func_explosive( gentity_t *ent ) {
-	int health, dam;
+	int health, mass, dam;
 	char *s;
 	char *type;
 	char *damageStr;
@@ -1931,6 +2049,7 @@ void SP_func_explosive( gentity_t *ent ) {
 		ent->s.modelindex2 = G_ModelIndex( ent->model2 );
 	}
 	ent->s.eType = ET_MOVER;
+	ent->isProp = qtrue;
 	ent->s.pos.trType = TR_STATIONARY;
 	VectorCopy( ent->s.origin, ent->s.pos.trBase );
 	VectorCopy( ent->s.origin, ent->r.currentOrigin );
@@ -1949,6 +2068,10 @@ void SP_func_explosive( gentity_t *ent ) {
 		ent->touch = FuncExplosive_Touch;
 	}
 
+	if ( ent->spawnflags & 8 ) { // LOWGRAV
+		ent->duration = 1;
+	}
+
 	G_SpawnInt( "health", "100", &health );
 	ent->health = health;
 	G_SpawnInt( "dmg", "0", &dam );
@@ -1956,6 +2079,11 @@ void SP_func_explosive( gentity_t *ent ) {
 	if ( G_SpawnString( "damage", "0", &damageStr ) ) {
 		ent->damage = atoi( damageStr );
 	}
+	G_SpawnInt( "mass", "75", &mass );
+	ent->count = mass;
+
+	G_SpawnString( "type", "wood", &type );
+	ent->key = G_ParseExplosiveType( type, 0 );
 
 	if ( ent->health > 0 ) {
 		ent->takedamage = qtrue;
@@ -1978,19 +2106,28 @@ void SP_func_explosive( gentity_t *ent ) {
 			ent->noise_index = G_SoundIndexIfExists( s );
 		}
 	} else {
-		G_SpawnString( "type", "wood", &type );
-		if ( !Q_stricmp( type, "glass" ) ) {
-			ent->noise_index = G_SoundIndexIfExists( "sound/world/glassbreak.wav" );
-		} else if ( !Q_stricmp( type, "metal" ) || !Q_stricmp( type, "fabric" ) ) {
-			ent->noise_index = G_SoundIndexIfExists( "sound/world/metalbreak.wav" );
-		} else if ( !Q_stricmp( type, "gibs" ) ) {
-			ent->noise_index = G_SoundIndexIfExists( "sound/player/gibsplit1.wav" );
-		} else if ( !Q_stricmp( type, "brick" ) ) {
-			ent->noise_index = G_SoundIndexIfExists( "sound/world/brickfall.wav" );
-		} else if ( !Q_stricmp( type, "rock" ) || !Q_stricmp( type, "stone" ) ) {
-			ent->noise_index = G_SoundIndexIfExists( "sound/world/stonefall.wav" );
-		} else {
+		switch ( ent->key ) {
+		case 0: // wood
 			ent->noise_index = G_SoundIndexIfExists( "sound/world/boardbreak.wav" );
+			break;
+		case 1: // glass
+			ent->noise_index = G_SoundIndexIfExists( "sound/world/glassbreak.wav" );
+			break;
+		case 2: // metal
+			ent->noise_index = G_SoundIndexIfExists( "sound/world/metalbreak.wav" );
+			break;
+		case 3: // gibs
+			ent->noise_index = G_SoundIndexIfExists( "sound/player/gibsplt1.wav" );
+			break;
+		case 4: // brick
+			ent->noise_index = G_SoundIndexIfExists( "sound/world/brickfall.wav" );
+			break;
+		case 5: // rock / stone
+			ent->noise_index = G_SoundIndexIfExists( "sound/world/stonefall.wav" );
+			break;
+		default: // fabric (silent tear unless noise specified)
+			ent->noise_index = 0;
+			break;
 		}
 	}
 }

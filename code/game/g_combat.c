@@ -837,11 +837,29 @@ void G_Damage( gentity_t *targ, gentity_t *inflictor, gentity_t *attacker,
 	}
 
 	// shootable doors / buttons don't actually have any health
-	if ( targ->s.eType == ET_MOVER ) {
+	if ( targ->s.eType == ET_MOVER && !targ->isProp ) {
 		if ( targ->use && targ->moverState == MOVER_POS1 ) {
 			targ->use( targ, inflictor, attacker );
 		}
 		return;
+	}
+
+	// RTCW func_explosive EXPLO (32) / DYNOMITE (64) flags only take explosive damage
+	if ( targ->isProp && targ->classname && !Q_stricmp( targ->classname, "func_explosive" ) ) {
+		if ( ( targ->spawnflags & 32 ) || ( targ->spawnflags & 64 ) ) {
+			switch ( mod ) {
+			case MOD_GRENADE:
+			case MOD_GRENADE_SPLASH:
+			case MOD_ROCKET:
+			case MOD_ROCKET_SPLASH:
+				if ( targ->spawnflags & 64 ) {
+					return;
+				}
+				break;
+			default:
+				return;
+			}
+		}
 	}
 #ifdef MISSIONPACK
 	if( g_gametype.integer == GT_OBELISK && CheckObeliskAttack( targ, attacker ) ) {

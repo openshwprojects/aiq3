@@ -248,6 +248,12 @@ void Bullet_Fire (gentity_t *ent, float spread, int damage, int mod ) {
 #endif
 				G_Damage( traceEnt, ent, ent, forward, tr.endpos,
 					damage, 0, mod);
+				if ( G_IsRtcwArchive() && traceEnt->health <= 0 && traceEnt->classname &&
+				     !Q_stricmp( traceEnt->classname, "func_explosive" ) ) {
+					VectorCopy( tr.endpos, muzzle );
+					passent = traceEnt->s.number;
+					continue;
+				}
 #ifdef MISSIONPACK
 			}
 #endif

@@ -469,6 +469,394 @@ int CG_WaterLevel(centity_t *cent) {
 	return waterlevel;
 }
 
+#define RTCW_POSSIBLE_PIECES 6
+
+static void CG_Explodef( vec3_t origin, vec3_t dir, int mass, int type, sfxHandle_t sound, int forceLowGrav, qhandle_t shader, int parent, qboolean damage ) {
+	int i, howmany;
+	int pieces[RTCW_POSSIBLE_PIECES];
+	localEntity_t *le;
+	refEntity_t *re;
+	qhandle_t modelshader = shader;
+
+	if ( mass <= 0 ) {
+		if ( sound ) {
+			trap_S_StartSound( origin, ENTITYNUM_WORLD, CHAN_AUTO, sound );
+		}
+		return;
+	}
+
+	memset( pieces, 0, sizeof( pieces ) );
+	pieces[5] = (int)( mass / 250.0f );
+	pieces[4] = (int)( mass / 76.0f );
+	pieces[3] = (int)( mass / 37.0f );
+	pieces[2] = (int)( mass / 15.0f );
+	pieces[1] = (int)( mass / 10.0f );
+	pieces[0] = (int)( mass / 5.0f );
+
+	if ( pieces[0] > 20 ) pieces[0] = 20;
+	if ( pieces[1] > 15 ) pieces[1] = 15;
+	if ( pieces[2] > 10 ) pieces[2] = 10;
+
+	if ( type == 0 ) {
+		if ( pieces[0] > 10 ) pieces[0] = 10;
+		if ( pieces[1] > 10 ) pieces[1] = 10;
+		if ( pieces[2] > 10 ) pieces[2] = 10;
+	}
+
+	if ( type == 5 && damage ) {
+		pieces[0] = 5;
+		pieces[1] = 5;
+		pieces[2] = 4;
+		pieces[3] = 4;
+		pieces[4] = 4;
+	}
+
+	if ( sound ) {
+		trap_S_StartSound( origin, ENTITYNUM_WORLD, CHAN_AUTO, sound );
+	}
+
+	for ( i = 0; i < RTCW_POSSIBLE_PIECES; i++ ) {
+		leBounceSoundType_t snd = LEBS_NONE;
+		qhandle_t hmodel = 0;
+		float scale;
+		int endtime;
+		float materialmul;
+
+		for ( howmany = 0; howmany < pieces[i]; howmany++ ) {
+			scale = 1.0f;
+			endtime = 0;
+			materialmul = 1.0f;
+
+			switch ( type ) {
+			case 0: // wood
+				snd = LEBS_WOOD;
+				hmodel = cgs.media.debWood[i];
+				if ( i == 0 ) scale = 0.5f;
+				else if ( i == 1 ) scale = 0.6f;
+				else if ( i == 2 ) scale = 0.7f;
+				else if ( i == 3 ) scale = 0.5f;
+				if ( i < 3 ) endtime = -3000;
+				break;
+
+			case 1: // glass
+				snd = LEBS_NONE;
+				if ( i == 5 ) hmodel = cgs.media.shardGlass1;
+				else if ( i == 4 ) hmodel = cgs.media.shardGlass2;
+				else if ( i == 2 ) hmodel = cgs.media.shardGlass2;
+				else if ( i == 1 ) { hmodel = cgs.media.shardGlass2; scale = 0.5f; }
+				else goto pass;
+				break;
+
+			case 2: // metal
+				snd = LEBS_BRASS;
+				if ( i == 5 ) hmodel = cgs.media.shardMetal1;
+				else if ( i == 4 ) hmodel = cgs.media.shardMetal2;
+				else if ( i == 2 ) hmodel = cgs.media.shardMetal2;
+				else if ( i == 1 ) { hmodel = cgs.media.shardMetal2; scale = 0.5f; }
+				else goto pass;
+				break;
+
+			case 3: // gibs
+				snd = LEBS_BLOOD;
+				if ( i == 5 ) hmodel = cgs.media.gibIntestine;
+				else if ( i == 4 ) hmodel = cgs.media.gibLeg;
+				else if ( i == 2 ) hmodel = cgs.media.gibChest;
+				else goto pass;
+				break;
+
+			case 4: // brick
+				snd = LEBS_ROCK;
+				hmodel = cgs.media.debBlock[i];
+				break;
+
+			case 5: // rock / stone
+				snd = LEBS_ROCK;
+				if ( i == 5 || i == 4 ) hmodel = cgs.media.debRock[2];
+				else if ( i == 3 ) hmodel = cgs.media.debRock[1];
+				else if ( i == 2 ) hmodel = cgs.media.debRock[0];
+				else if ( i == 1 ) hmodel = cgs.media.debBlock[1];
+				else hmodel = cgs.media.debBlock[0];
+				if ( i <= 2 ) endtime = -2000;
+				break;
+
+			case 6: // fabric
+				if ( i == 5 ) hmodel = cgs.media.debFabric[0];
+				else if ( i == 4 ) hmodel = cgs.media.debFabric[1];
+				else if ( i == 2 ) hmodel = cgs.media.debFabric[2];
+				else if ( i == 1 ) { hmodel = cgs.media.debFabric[2]; scale = 0.5f; }
+				else goto pass;
+				break;
+
+			default:
+				goto pass;
+			}
+
+			if ( !hmodel ) {
+				continue;
+			}
+
+			le = CG_AllocLocalEntity();
+			re = &le->refEntity;
+
+			le->leType = LE_FRAGMENT;
+			le->startTime = cg.time;
+			le->endTime = (int)( le->startTime + 5000 + random() * 5000 ) + endtime;
+			if ( le->endTime <= le->startTime + 500 ) {
+				le->endTime = le->startTime + 500;
+			}
+
+			if ( parent > 0 ) {
+				le->leFlags |= LEF_NOTOUCHPARENT;
+				le->ownerNum = parent;
+			}
+
+			le->sizeScale = scale;
+			le->lifeRate = 1.0f / ( le->endTime - le->startTime );
+			le->leFlags |= LEF_TUMBLE;
+			le->leMarkType = LEMT_NONE;
+			le->leBounceSoundType = snd;
+
+			VectorCopy( origin, re->origin );
+			AxisCopy( axisDefault, re->axis );
+			if ( scale != 1.0f ) {
+				VectorScale( re->axis[0], scale, re->axis[0] );
+				VectorScale( re->axis[1], scale, re->axis[1] );
+				VectorScale( re->axis[2], scale, re->axis[2] );
+				re->nonNormalizedAxes = qtrue;
+			}
+
+			re->hModel = hmodel;
+			if ( modelshader ) {
+				re->customShader = modelshader;
+			}
+			re->radius = 1000;
+
+			if ( type == 6 ) {
+				le->pos.trType = TR_GRAVITY_FLOAT;
+				le->bounceFactor = 0.0f;
+				materialmul = 0.3f;
+			} else {
+				if ( !forceLowGrav && ( rand() & 1 ) ) {
+					le->pos.trType = TR_GRAVITY;
+				} else {
+					le->pos.trType = TR_GRAVITY_LOW;
+				}
+				le->bounceFactor = 0.2f;
+			}
+
+			le->angles.trType = TR_LINEAR;
+			le->angles.trTime = cg.time;
+			le->angles.trBase[0] = rand() & 31;
+			le->angles.trBase[1] = rand() & 31;
+			le->angles.trBase[2] = rand() & 31;
+			le->angles.trDelta[0] = ( ( 100 + ( rand() & 500 ) ) - 300 ) * materialmul;
+			le->angles.trDelta[1] = ( ( 100 + ( rand() & 500 ) ) - 300 ) * materialmul;
+			le->angles.trDelta[2] = ( ( 100 + ( rand() & 500 ) ) - 300 ) * materialmul;
+
+			VectorCopy( origin, le->pos.trBase );
+			VectorNormalize( dir );
+			le->pos.trTime = cg.time;
+
+			if ( ( le->angles.trBase[0] == 1 || le->angles.trBase[1] == 1 || le->angles.trBase[2] == 1 ) && type != 6 ) {
+				le->pos.trType = TR_GRAVITY;
+				VectorScale( dir, 80.0f, le->pos.trDelta );
+				le->pos.trDelta[0] += ( random() * 100.0f ) - 50.0f;
+				le->pos.trDelta[1] += ( random() * 100.0f ) - 50.0f;
+				le->pos.trDelta[2] = ( random() * 200.0f ) + 200.0f;
+			} else {
+				VectorScale( dir, (float)( 200 + mass ), le->pos.trDelta );
+				le->pos.trDelta[0] += ( random() * 100.0f ) - 50.0f;
+				le->pos.trDelta[1] += ( random() * 100.0f ) - 50.0f;
+				if ( dir[2] ) {
+					le->pos.trDelta[2] = random() * 200.0f * materialmul;
+				} else {
+					le->pos.trDelta[2] = random() * 20.0f;
+				}
+			}
+		}
+pass:
+		continue;
+	}
+}
+
+static void CG_Explode( centity_t *cent, vec3_t origin, vec3_t dir, qhandle_t shader ) {
+	entityState_t *es = &cent->currentState;
+	vec3_t pos;
+	int type = es->generic1 & RTCW_EXPLODE_TYPE_MASK;
+	int forceLowGrav = ( es->generic1 & RTCW_EXPLODE_LOWGRAV ) ? 1 : 0;
+	qboolean hasDamage = ( es->generic1 & RTCW_EXPLODE_DAMAGE ) ? qtrue : qfalse;
+	sfxHandle_t snd = 0;
+
+	VectorCopy( es->origin2, pos );
+	if ( VectorCompare( pos, vec3_origin ) ) {
+		VectorCopy( origin, pos );
+	}
+
+	if ( ( es->generic1 & RTCW_EXPLODE_INHERITSHADER ) && !shader ) {
+		int submodel = es->frame ? es->frame : es->modelindex;
+		if ( submodel > 0 && submodel < MAX_INLINE_MODELS ) {
+			shader = cgs.inlineModelShader[submodel];
+		}
+	}
+
+	if ( es->otherEntityNum2 > 0 && es->otherEntityNum2 < MAX_SOUNDS ) {
+		snd = cgs.gameSounds[es->otherEntityNum2];
+	}
+
+	CG_Explodef( pos, dir, es->time2, type, snd, forceLowGrav, shader, es->number, hasDamage );
+}
+
+static void CG_Shard( centity_t *cent, vec3_t origin, vec3_t dir ) {
+	localEntity_t *le;
+	refEntity_t *re;
+	int type = cent->currentState.time2;
+	int howmany = cent->currentState.frame;
+	int i, rval;
+	qboolean isflyingdebris = qfalse;
+
+	if ( howmany > 32 ) {
+		howmany = 32;
+	}
+
+	for ( i = 0; i < howmany; i++ ) {
+		le = CG_AllocLocalEntity();
+		re = &le->refEntity;
+
+		le->leType = LE_FRAGMENT;
+		le->startTime = cg.time;
+		le->endTime = (int)( le->startTime + 5000 + random() * 5000 );
+
+		if ( type == 999 ) {
+			le->endTime = le->startTime + 100;
+			type = 1;
+			isflyingdebris = qtrue;
+		}
+
+		le->lifeRate = 1.0f / ( le->endTime - le->startTime );
+		le->leFlags |= LEF_TUMBLE;
+		le->bounceFactor = 0.4f;
+		le->sizeScale = 1.0f;
+		le->leMarkType = LEMT_NONE;
+		le->leBounceSoundType = LEBS_NONE;
+
+		VectorCopy( origin, re->origin );
+		AxisCopy( axisDefault, re->axis );
+
+		rval = rand() & 1;
+		if ( type == 0 ) {
+			re->hModel = rval ? cgs.media.shardGlass1 : cgs.media.shardGlass2;
+		} else if ( type == 1 ) {
+			re->hModel = rval ? cgs.media.shardWood1 : cgs.media.shardWood2;
+		} else if ( type == 2 ) {
+			re->hModel = rval ? cgs.media.shardMetal1 : cgs.media.shardMetal2;
+		} else if ( type == 3 ) {
+			re->hModel = rval ? cgs.media.shardCeramic1 : cgs.media.shardCeramic2;
+		} else if ( type == 4 ) {
+			rval = rand() % 3;
+			re->hModel = ( rval == 1 ) ? cgs.media.shardRubble1 : ( ( rval == 2 ) ? cgs.media.shardRubble2 : cgs.media.shardRubble3 );
+		} else {
+			re->hModel = cgs.media.shardWood1;
+		}
+
+		le->pos.trType = isflyingdebris ? TR_GRAVITY_LOW : TR_GRAVITY;
+		VectorCopy( origin, le->pos.trBase );
+		VectorNormalize( dir );
+		VectorScale( dir, (float)( 10 * howmany ), le->pos.trDelta );
+		le->pos.trTime = cg.time;
+		le->pos.trDelta[0] += ( random() * 100.0f ) - 50.0f;
+		le->pos.trDelta[1] += ( random() * 100.0f ) - 50.0f;
+		if ( type ) {
+			le->pos.trDelta[2] = ( random() * 200.0f ) + 100.0f;
+		} else {
+			le->pos.trDelta[2] = ( random() * 100.0f ) + 50.0f;
+		}
+
+		le->angles.trType = TR_LINEAR;
+		le->angles.trTime = cg.time;
+		le->angles.trBase[0] = rand() & 31;
+		le->angles.trBase[1] = rand() & 31;
+		le->angles.trBase[2] = rand() & 31;
+		le->angles.trDelta[0] = (float)( ( 100 + ( rand() & 500 ) ) - 300 );
+		le->angles.trDelta[1] = (float)( ( 100 + ( rand() & 500 ) ) - 300 );
+		le->angles.trDelta[2] = (float)( ( 100 + ( rand() & 500 ) ) - 300 );
+	}
+}
+
+static void CG_Effect( centity_t *cent, vec3_t origin, vec3_t dir ) {
+	entityState_t *es = &cent->currentState;
+	int flags = es->eventParm;
+	int i;
+
+	VectorSet( dir, 0.0f, 0.0f, 1.0f );
+
+	if ( flags & 1 ) { // TNT
+		if ( cgs.media.sfx_dynamiteexp ) {
+			trap_S_StartSound( origin, ENTITYNUM_WORLD, CHAN_AUTO, cgs.media.sfx_dynamiteexp );
+		}
+		if ( cgs.media.sfx_dynamiteexpDist ) {
+			trap_S_StartLocalSound( cgs.media.sfx_dynamiteexpDist, CHAN_AUTO );
+		}
+		if ( cgs.media.rocketExplosionShader ) {
+			localEntity_t *ex = CG_MakeExplosion( origin, dir, 0, cgs.media.rocketExplosionShader, 800, qtrue );
+			ex->light = 300;
+			VectorSet( ex->lightColor, 1.0f, 0.75f, 0.3f );
+		}
+		CG_ImpactMark( cgs.media.burnMarkShader, origin, dir, random() * 360.0f, 1, 1, 1, 1, qfalse, 64, qfalse );
+	}
+
+	if ( flags & 6 ) { // explode | smoke
+		qhandle_t smokeSh = cgs.media.smokeParticleShader ? cgs.media.smokeParticleShader : cgs.media.smokePuffShader;
+		for ( i = 0; i < 5; i++ ) {
+			vec3_t sprOrg, sprVel;
+			sprOrg[0] = origin[0] + 24.0f * crandom();
+			sprOrg[1] = origin[1] + 24.0f * crandom();
+			sprOrg[2] = origin[2] + 16.0f + 16.0f * random();
+			VectorSet( sprVel, 8.0f * crandom(), 8.0f * crandom(), 24.0f + (float)( rand() % 40 ) );
+			CG_SmokePuff( sprOrg, sprVel, 48.0f + (float)( rand() % 24 ), 0.25f, 0.25f, 0.25f, 0.8f, 2500.0f, cg.time, 0, 0, smokeSh );
+		}
+	}
+
+	if ( flags & 2 ) { // explode
+		trap_S_StartSound( origin, ENTITYNUM_WORLD, CHAN_AUTO, cgs.media.sfx_rockexp );
+		if ( cgs.media.rocketExplosionShader ) {
+			localEntity_t *ex = CG_MakeExplosion( origin, dir, 0, cgs.media.rocketExplosionShader, 600, qtrue );
+			ex->light = 250;
+			VectorSet( ex->lightColor, 1.0f, 0.75f, 0.3f );
+		}
+		CG_ImpactMark( cgs.media.burnMarkShader, origin, dir, random() * 360.0f, 1, 1, 1, 1, qfalse, 64, qfalse );
+	}
+
+	if ( flags & 8 ) { // rubble
+		vec3_t newdir = { 0.0f, 0.0f, 1.0f };
+		if ( es->angles2[0] || es->angles2[1] || es->angles2[2] ) {
+			VectorCopy( es->angles2, newdir );
+		}
+		es->generic1 &= ~RTCW_EXPLODE_INHERITSHADER;
+		es->otherEntityNum2 = 0;
+		CG_Explode( cent, origin, newdir, 0 );
+	}
+
+	if ( flags & 16 ) { // gore
+		localEntity_t *le = CG_AllocLocalEntity();
+		refEntity_t *re = &le->refEntity;
+
+		le->leType = LE_FRAGMENT;
+		le->startTime = cg.time;
+		le->endTime = (int)( le->startTime + 5000 + random() * 3000 );
+		le->sizeScale = 1.0f;
+		VectorCopy( origin, re->origin );
+		AxisCopy( axisDefault, re->axis );
+		re->hModel = cgs.media.gibIntestine;
+		le->pos.trType = TR_GRAVITY;
+		VectorCopy( origin, le->pos.trBase );
+		VectorScale( dir, 200.0f, le->pos.trDelta );
+		le->pos.trTime = cg.time;
+		le->bounceFactor = 0.3f;
+		le->leBounceSoundType = LEBS_BLOOD;
+		le->leMarkType = LEMT_BLOOD;
+	}
+}
+
 /*
 ================
 CG_PainEvent
@@ -1237,6 +1625,24 @@ void CG_EntityEvent( centity_t *cent, vec3_t position ) {
 	case EV_DEBUG_LINE:
 		DEBUGNAME("EV_DEBUG_LINE");
 		CG_Beam( cent );
+		break;
+
+	case EV_EXPLODE:
+		DEBUGNAME("EV_EXPLODE");
+		ByteToDir( es->eventParm, dir );
+		CG_Explode( cent, position, dir, 0 );
+		break;
+
+	case EV_SHARD:
+		DEBUGNAME("EV_SHARD");
+		ByteToDir( es->eventParm, dir );
+		CG_Shard( cent, position, dir );
+		break;
+
+	case EV_EFFECT:
+		DEBUGNAME("EV_EFFECT");
+		ByteToDir( es->eventParm, dir );
+		CG_Effect( cent, position, dir );
 		break;
 
 	default:

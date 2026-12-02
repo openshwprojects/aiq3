@@ -1424,6 +1424,17 @@ static qboolean ParseStage( shaderStage_t *stage, char **text )
 		}
 	}
 
+	if ( shader.lightmapIndex == LIGHTMAP_NONE && !Q_stricmpn( shader.name, "textures/", 9 ) ) {
+		if ( stage->bundle[0].isLightmap && stage->rgbGen == CGEN_IDENTITY ) {
+			stage->rgbGen = CGEN_LIGHTING_DIFFUSE;
+		} else if ( stage->rgbGen == CGEN_VERTEX || stage->rgbGen == CGEN_EXACT_VERTEX ) {
+			stage->rgbGen = CGEN_LIGHTING_DIFFUSE;
+			if ( stage->alphaGen == AGEN_VERTEX ) {
+				stage->alphaGen = AGEN_IDENTITY;
+			}
+		}
+	}
+
 
 	//
 	// implicitly assume that a GL_ONE GL_ZERO blend mask disables blending
