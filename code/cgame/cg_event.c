@@ -409,10 +409,14 @@ static void CG_ItemPickup( int itemNum ) {
 	cg.itemPickupBlendTime = cg.time;
 	// see if it should be the grabbed weapon
 	if ( bg_itemlist[itemNum].giType == IT_WEAPON ) {
+		int weap = bg_itemlist[itemNum].giTag;
+		if ( weap == WP_COLT && BG_PlayerHasWeapon( &cg.predictedPlayerState, WP_AKIMBO ) ) {
+			weap = WP_AKIMBO;
+		}
 		// select it immediately
-		if ( cg_autoswitch.integer && bg_itemlist[itemNum].giTag != WP_MACHINEGUN ) {
+		if ( cg_autoswitch.integer && weap != WP_MACHINEGUN && weap != WP_RTCW_KNIFE ) {
 			cg.weaponSelectTime = cg.time;
-			cg.weaponSelect = bg_itemlist[itemNum].giTag;
+			cg.weaponSelect = weap;
 		}
 	}
 
@@ -1192,18 +1196,73 @@ void CG_EntityEvent( centity_t *cent, vec3_t position ) {
 	//
 	case EV_NOAMMO:
 		DEBUGNAME("EV_NOAMMO");
-//		trap_S_StartSound (NULL, es->number, CHAN_AUTO, cgs.media.noAmmoSound );
+		if ( es->weapon != WP_RTCW_GRENADE && es->weapon != WP_RTCW_PINEAPPLE && es->weapon != WP_RTCW_DYNAMITE ) {
+			trap_S_StartSound( NULL, es->number, CHAN_AUTO, cgs.media.noAmmoSound );
+		}
 		if ( es->number == cg.snap->ps.clientNum ) {
 			CG_OutOfAmmoChange();
 		}
 		break;
+	case EV_EMPTYCLIP:
+		DEBUGNAME("EV_EMPTYCLIP");
+		break;
+	case EV_FILL_CLIP:
+		DEBUGNAME("EV_FILL_CLIP");
+		CG_RegisterWeapon( es->weapon );
+		if ( cg_weapons[es->weapon].reloadSound ) {
+			trap_S_StartSound( NULL, es->number, CHAN_WEAPON, cg_weapons[es->weapon].reloadSound );
+		}
+		break;
+	case EV_WEAP_OVERHEAT:
+		DEBUGNAME("EV_WEAP_OVERHEAT");
+		CG_RegisterWeapon( es->weapon );
+		if ( es->number == cg.snap->ps.clientNum ) {
+			if ( ( cg.predictedPlayerState.weapAnim & ~ANIM_TOGGLEBIT ) == WEAP_ATTACK1 ) {
+				cg.predictedPlayerState.weapAnim = ( ( cg.predictedPlayerState.weapAnim & ANIM_TOGGLEBIT ) ^ ANIM_TOGGLEBIT ) | WEAP_IDLE1;
+			}
+			cg.predictedPlayerEntity.overheatTime = cg.time;
+		}
+		cent->overheatTime = cg.time;
+		if ( cg_weapons[es->weapon].overheatSound ) {
+			trap_S_StartSound( NULL, es->number, CHAN_AUTO, cg_weapons[es->weapon].overheatSound );
+		}
+		break;
 	case EV_CHANGE_WEAPON:
 		DEBUGNAME("EV_CHANGE_WEAPON");
+		if ( es->number == cg.snap->ps.clientNum ) {
+			// If reloading forced an automatic exit from a scoped alt-mode, sync weaponSelect
+			if ( es->weapon == WP_SNOOPERSCOPE || es->weapon == WP_SNIPERRIFLE || es->weapon == WP_FG42SCOPE ) {
+				if ( cg.weaponSelect == es->weapon && weapAlts[es->weapon] ) {
+					cg.weaponSelect = weapAlts[es->weapon];
+				}
+			}
+		}
+		if ( ( es->weapon == WP_LUGER && cg.weaponSelect == WP_SILENCER ) ||
+			 ( es->weapon == WP_SILENCER && cg.weaponSelect == WP_LUGER ) ) {
+			CG_RegisterWeapon( cg.weaponSelect );
+			if ( cg_weapons[cg.weaponSelect].switchSound ) {
+				trap_S_StartSound( NULL, es->number, CHAN_WEAPON, cg_weapons[cg.weaponSelect].switchSound );
+				break;
+			}
+		}
 		trap_S_StartSound (NULL, es->number, CHAN_AUTO, cgs.media.selectSound );
 		break;
 	case EV_FIRE_WEAPON:
+	case EV_FIRE_WEAPONB:
 		DEBUGNAME("EV_FIRE_WEAPON");
+		cent->akimboFire = ( event == EV_FIRE_WEAPONB ) ? qtrue : qfalse;
 		CG_FireWeapon( cent );
+		break;
+	case EV_FIRE_WEAPON_LASTSHOT:
+		DEBUGNAME("EV_FIRE_WEAPON_LASTSHOT");
+		cent->akimboFire = qfalse;
+		CG_FireWeapon( cent );
+		break;
+	case EV_NOFIRE_UNDERWATER:
+		DEBUGNAME("EV_NOFIRE_UNDERWATER");
+		if ( es->number == cg.snap->ps.clientNum ) {
+			cg.predictedPlayerState.weapAnim = ( ( cg.predictedPlayerState.weapAnim & ANIM_TOGGLEBIT ) ^ ANIM_TOGGLEBIT ) | WEAP_IDLE1;
+		}
 		break;
 
 	case EV_USE_ITEM0:

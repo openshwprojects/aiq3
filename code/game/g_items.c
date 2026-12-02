@@ -206,8 +206,53 @@ int Pickup_Holdable( gentity_t *ent, gentity_t *other ) {
 
 //======================================================================
 
+static void Fill_Clip( playerState_t *ps, int weapon ) {
+	int inclip, maxclip, ammomove;
+	int ammoweap, clipweap;
+
+	if ( !BG_IsRtcwWeapon( weapon ) || weapon == WP_RTCW_KNIFE ) {
+		return;
+	}
+
+	ammoweap = BG_FindAmmoForWeapon( weapon );
+	clipweap = BG_FindClipForWeapon( weapon );
+	inclip = ps->ammoclip[clipweap];
+	maxclip = ammoTable[weapon].maxclip;
+
+	ammomove = maxclip - inclip;
+	if ( ammomove > ps->ammo[ammoweap] ) {
+		ammomove = ps->ammo[ammoweap];
+	}
+	if ( ammomove > 0 ) {
+		if ( ps->ammo[ammoweap] < 999 ) {
+			ps->ammo[ammoweap] -= ammomove;
+		}
+		ps->ammoclip[clipweap] += ammomove;
+	}
+}
+
 void Add_Ammo (gentity_t *ent, int weapon, int count)
 {
+	if ( BG_IsRtcwWeapon( weapon ) ) {
+		int ammoweap = BG_FindAmmoForWeapon( weapon );
+		qboolean clipOnly = BG_IsClipOnlyWeapon( ammoweap );
+
+		ent->client->ps.ammo[ammoweap] += count;
+		if ( ammoweap == WP_RTCW_GRENADE || ammoweap == WP_RTCW_PINEAPPLE || ammoweap == WP_RTCW_DYNAMITE ) {
+			BG_GivePlayerWeapon( &ent->client->ps, ammoweap );
+		}
+		if ( clipOnly ) {
+			Fill_Clip( &ent->client->ps, ammoweap );
+			ent->client->ps.ammo[ammoweap] = 0;
+		} else if ( count < 999 && ent->client->ps.ammo[ammoweap] > ammoTable[ammoweap].maxammo ) {
+			ent->client->ps.ammo[ammoweap] = ammoTable[ammoweap].maxammo;
+		}
+		if ( ent->client->ps.ammoclip[ammoweap] > ammoTable[ammoweap].maxclip ) {
+			ent->client->ps.ammoclip[ammoweap] = ammoTable[ammoweap].maxclip;
+		}
+		return;
+	}
+
 	ent->client->ps.ammo[weapon] += count;
 	if ( ent->client->ps.ammo[weapon] > 200 ) {
 		ent->client->ps.ammo[weapon] = 200;
@@ -224,15 +269,12 @@ int Pickup_Ammo (gentity_t *ent, gentity_t *other)
 		quantity = ent->item->quantity;
 	}
 
-	Add_Ammo (other, ent->item->giTag, quantity);
-	if ( G_IsRtcwArchive() && ent->item->classname ) {
-		if ( !Q_stricmpn( ent->item->classname, "ammo_9mm", 8 ) ) {
-			Add_Ammo( other, WP_MACHINEGUN, quantity );
-			Add_Ammo( other, WP_GRAPPLING_HOOK, quantity );
-		} else if ( !Q_stricmpn( ent->item->classname, "ammo_45cal", 10 ) ) {
-			Add_Ammo( other, WP_MACHINEGUN, quantity );
-		}
+	if ( G_IsRtcwArchive() && ent->item->classname && !Q_stricmp( ent->item->classname, "ammo_grenades" ) ) {
+		Add_Ammo( other, WP_RTCW_GRENADE, quantity );
+		return RESPAWN_AMMO;
 	}
+
+	Add_Ammo (other, ent->item->giTag, quantity);
 
 	return RESPAWN_AMMO;
 }
@@ -242,6 +284,55 @@ int Pickup_Ammo (gentity_t *ent, gentity_t *other)
 
 int Pickup_Weapon (gentity_t *ent, gentity_t *other) {
 	int		quantity;
+
+	if ( BG_IsRtcwWeapon( ent->item->giTag ) ) {
+		int weapon = ent->item->giTag;
+		qboolean alreadyHave;
+
+		if ( ent->count < 0 ) {
+			quantity = 0;
+		} else if ( ent->count ) {
+			quantity = ent->count;
+		} else {
+			quantity = ent->item->quantity;
+		}
+
+		if ( weapon == WP_COLT && BG_PlayerHasWeapon( &other->client->ps, WP_COLT ) ) {
+			weapon = WP_AKIMBO;
+		}
+
+		alreadyHave = BG_PlayerHasWeapon( &other->client->ps, weapon );
+		BG_GivePlayerWeapon( &other->client->ps, weapon );
+
+		if ( weapon == WP_AKIMBO ) {
+			BG_GivePlayerWeapon( &other->client->ps, WP_COLT );
+		} else if ( weapon == WP_SILENCER ) {
+			BG_GivePlayerWeapon( &other->client->ps, WP_LUGER );
+		} else if ( weapon == WP_SNOOPERSCOPE ) {
+			BG_GivePlayerWeapon( &other->client->ps, WP_GARAND );
+		} else if ( weapon == WP_GARAND ) {
+			BG_GivePlayerWeapon( &other->client->ps, WP_SNOOPERSCOPE );
+		} else if ( weapon == WP_FG42 ) {
+			BG_GivePlayerWeapon( &other->client->ps, WP_FG42SCOPE );
+		} else if ( weapon == WP_FG42SCOPE ) {
+			BG_GivePlayerWeapon( &other->client->ps, WP_FG42 );
+		} else if ( weapon == WP_SNIPERRIFLE ) {
+			BG_GivePlayerWeapon( &other->client->ps, WP_MAUSER );
+		}
+
+		Add_Ammo( other, weapon, quantity );
+		if ( !alreadyHave ) {
+			Fill_Clip( &other->client->ps, weapon );
+			if ( weapon == WP_AKIMBO ) {
+				Fill_Clip( &other->client->ps, WP_COLT );
+			}
+		}
+
+		if ( g_gametype.integer == GT_TEAM ) {
+			return g_weaponTeamRespawn.integer;
+		}
+		return g_weaponRespawn.integer;
+	}
 
 	if ( ent->count < 0 ) {
 		quantity = 0; // None for you, sir!
@@ -265,18 +356,9 @@ int Pickup_Weapon (gentity_t *ent, gentity_t *other) {
 	}
 
 	// add the weapon
-	other->client->ps.stats[STAT_WEAPONS] |= ( 1 << ent->item->giTag );
+	BG_GivePlayerWeapon( &other->client->ps, ent->item->giTag );
 
 	Add_Ammo( other, ent->item->giTag, quantity );
-	if ( G_IsRtcwArchive() && ent->item->classname ) {
-		if ( !Q_stricmp( ent->item->classname, "weapon_mp40" ) ||
-			 !Q_stricmp( ent->item->classname, "weapon_sten" ) ) {
-			Add_Ammo( other, WP_MACHINEGUN, quantity );
-		} else if ( !Q_stricmp( ent->item->classname, "weapon_luger" ) ||
-					!Q_stricmp( ent->item->classname, "weapon_silencer" ) ) {
-			Add_Ammo( other, WP_SHOTGUN, quantity );
-		}
-	}
 
 	if ( ent->item->giTag == WP_GRAPPLING_HOOK && !G_IsRtcwArchive() )
 		other->client->ps.ammo[ent->item->giTag] = -1; // unlimited ammo
@@ -998,6 +1080,14 @@ be on an entity that hasn't spawned yet.
 ============
 */
 void G_SpawnItem (gentity_t *ent, gitem_t *item) {
+	if ( G_IsRtcwArchive() && item && !Q_stricmp( item->classname, "weapon_grenadelauncher" ) ) {
+		gitem_t *rtcwGren = BG_FindItemForWeapon( WP_RTCW_GRENADE );
+		if ( rtcwGren ) {
+			item = rtcwGren;
+			ent->classname = item->classname;
+		}
+	}
+
 	G_SpawnFloat( "random", "0", &ent->random );
 	G_SpawnFloat( "wait", "0", &ent->wait );
 

@@ -571,6 +571,8 @@ void ClientEvents( gentity_t *ent, int oldEventSequence ) {
 			break;
 
 		case EV_FIRE_WEAPON:
+		case EV_FIRE_WEAPONB:
+		case EV_FIRE_WEAPON_LASTSHOT:
 			FireWeapon( ent );
 			break;
 

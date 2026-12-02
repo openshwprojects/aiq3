@@ -1119,7 +1119,11 @@ typedef struct {
 #define	MAX_STATS				16
 #define	MAX_PERSISTANT			16
 #define	MAX_POWERUPS			16
-#define	MAX_WEAPONS				16		
+#define	MAX_WEAPONS				64		
+
+#define COM_BitCheck( array, bitNum )	( ( (array)[(bitNum) >> 5] & ( 1 << ( (bitNum) & 31 ) ) ) != 0 )
+#define COM_BitSet( array, bitNum )		( (array)[(bitNum) >> 5] |= ( 1 << ( (bitNum) & 31 ) ) )
+#define COM_BitClear( array, bitNum )	( (array)[(bitNum) >> 5] &= ~( 1 << ( (bitNum) & 31 ) ) )
 
 #define	MAX_PS_EVENTS			2
 
@@ -1192,6 +1196,16 @@ typedef struct playerState_s {
 	int			persistant[MAX_PERSISTANT];	// stats that aren't cleared on death
 	int			powerups[MAX_POWERUPS];	// level.time that the powerup runs out
 	int			ammo[MAX_WEAPONS];
+	int			ammoclip[MAX_WEAPONS];
+	int			weapHeat[MAX_WEAPONS];
+	int			weapons[MAX_WEAPONS / ( sizeof( int ) * 8 )];
+
+	int			curWeapHeat;
+	int			weaponDelay;
+	int			venomTime;
+	int			weapAnim;
+	int			aimSpreadScale;
+	float		aimSpreadScaleFloat;
 
 	int			generic1;
 	int			loopSound;
@@ -1230,6 +1244,8 @@ typedef struct playerState_s {
 #define BUTTON_FOLLOWME		1024
 
 #define	BUTTON_ANY			2048			// any key whatsoever
+#define	BUTTON_RELOAD		4096			// manual magazine reload (+reload / button12)
+#define	BUTTON_WEAPALT		8192			// alternate weapon fire (+button13)
 
 #define	MOVE_RUN			120			// if forwardmove or rightmove are >= MOVE_RUN,
 										// then BUTTON_WALKING should be set

@@ -38,30 +38,46 @@ void CG_CheckAmmo( void ) {
 	int		i;
 	int		total;
 	int		previous;
-	int		weapons;
+	int		weapAmmo;
 
 	// see about how many seconds of ammo we have remaining
-	weapons = cg.snap->ps.stats[ STAT_WEAPONS ];
 	total = 0;
 	for ( i = WP_MACHINEGUN ; i < WP_NUM_WEAPONS ; i++ ) {
-		if ( ! ( weapons & ( 1 << i ) ) ) {
+		if ( i == WP_RTCW_KNIFE ) {
 			continue;
 		}
-		if ( cg.snap->ps.ammo[i] < 0 ) {
+		if ( !BG_PlayerHasWeapon( &cg.snap->ps, i ) ) {
 			continue;
+		}
+		if ( BG_IsRtcwWeapon( i ) ) {
+			int ammoIdx = BG_FindAmmoForWeapon( i );
+			int clipIdx = BG_FindClipForWeapon( i );
+			if ( cg.snap->ps.ammo[ammoIdx] < 0 ) {
+				continue;
+			}
+			weapAmmo = cg.snap->ps.ammo[ammoIdx] + cg.snap->ps.ammoclip[clipIdx];
+		} else {
+			if ( cg.snap->ps.ammo[i] < 0 ) {
+				continue;
+			}
+			weapAmmo = cg.snap->ps.ammo[i];
 		}
 		switch ( i ) {
 		case WP_ROCKET_LAUNCHER:
 		case WP_GRENADE_LAUNCHER:
 		case WP_RAILGUN:
 		case WP_SHOTGUN:
+		case WP_PANZERFAUST:
+		case WP_RTCW_GRENADE:
+		case WP_RTCW_PINEAPPLE:
+		case WP_RTCW_DYNAMITE:
 #ifdef MISSIONPACK
 		case WP_PROX_LAUNCHER:
 #endif
-			total += cg.snap->ps.ammo[i] * 1000;
+			total += weapAmmo * 1000;
 			break;
 		default:
-			total += cg.snap->ps.ammo[i] * 200;
+			total += weapAmmo * 200;
 			break;
 		}
 		if ( total >= 5000 ) {

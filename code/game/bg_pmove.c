@@ -1460,6 +1460,20 @@ static void PM_WaterEvents( void ) {		// FIXME?
 }
 
 
+static void PM_StartWeaponAnim( int anim ) {
+	if ( pm->ps->pm_type >= PM_DEAD ) {
+		return;
+	}
+	pm->ps->weapAnim = ( ( pm->ps->weapAnim & ANIM_TOGGLEBIT ) ^ ANIM_TOGGLEBIT ) | anim;
+}
+
+static void PM_ContinueWeaponAnim( int anim ) {
+	if ( ( pm->ps->weapAnim & ~ANIM_TOGGLEBIT ) == anim ) {
+		return;
+	}
+	PM_StartWeaponAnim( anim );
+}
+
 /*
 ===============
 PM_BeginWeaponChange
@@ -1470,7 +1484,7 @@ static void PM_BeginWeaponChange( int weapon ) {
 		return;
 	}
 
-	if ( !( pm->ps->stats[STAT_WEAPONS] & ( 1 << weapon ) ) ) {
+	if ( !BG_PlayerHasWeapon( pm->ps, weapon ) ) {
 		return;
 	}
 	
@@ -1498,7 +1512,7 @@ static void PM_FinishWeaponChange( void ) {
 		weapon = WP_NONE;
 	}
 
-	if ( !( pm->ps->stats[STAT_WEAPONS] & ( 1 << weapon ) ) ) {
+	if ( !BG_PlayerHasWeapon( pm->ps, weapon ) ) {
 		weapon = WP_NONE;
 	}
 
@@ -1506,6 +1520,614 @@ static void PM_FinishWeaponChange( void ) {
 	pm->ps->weaponstate = WEAPON_RAISING;
 	pm->ps->weaponTime += 250;
 	PM_StartTorsoAnim( TORSO_RAISE );
+	if ( BG_IsRtcwWeapon( weapon ) ) {
+		PM_StartWeaponAnim( WEAP_RAISE );
+	}
+}
+
+/*
+==============
+RTCW Magazine Reload, Alt-Mode Switch, Barrel Heat & Accuracy Spread
+==============
+*/
+static void PM_BeginWeaponReload( int weapon ) {
+	if ( pm->ps->weaponstate != WEAPON_READY && pm->ps->weaponstate != WEAPON_FIRING ) {
+		return;
+	}
+	if ( !BG_IsRtcwWeapon( weapon ) ) {
+		return;
+	}
+	if ( pm->ps->eFlags & EF_MELEE_ACTIVE ) {
+		return;
+	}
+	if ( weapon == WP_RTCW_KNIFE || weapon == WP_TESLA || weapon == WP_FLAMETHROWER ) {
+		return;
+	}
+
+	PM_ContinueWeaponAnim( WEAP_RELOAD1 );
+	PM_StartTorsoAnim( TORSO_DROP );
+
+	if ( pm->ps->weaponstate == WEAPON_READY ) {
+		pm->ps->weaponTime += ammoTable[weapon].reloadTime;
+	} else if ( pm->ps->weaponTime < ammoTable[weapon].reloadTime ) {
+		pm->ps->weaponTime += ( ammoTable[weapon].reloadTime - pm->ps->weaponTime );
+	}
+
+	pm->ps->weaponstate = WEAPON_RELOADING;
+	PM_AddEvent( EV_FILL_CLIP );
+}
+
+static void PM_BeginWeaponChangeRtcw( int oldweapon, int newweapon, qboolean reload ) {
+	int switchtime;
+	qboolean altswitch, showdrop;
+
+	if ( newweapon <= WP_NONE || newweapon >= WP_NUM_WEAPONS ) {
+		return;
+	}
+	if ( !BG_PlayerHasWeapon( pm->ps, newweapon ) ) {
+		return;
+	}
+	if ( pm->ps->weaponstate == WEAPON_DROPPING || pm->ps->weaponstate == WEAPON_DROPPING_TORELOAD ) {
+		return;
+	}
+
+	if ( !oldweapon ) {
+		pm->ps->weaponDelay = 0;
+		pm->ps->weaponTime = 0;
+		pm->ps->weaponstate = WEAPON_RAISING;
+		pm->ps->weapon = newweapon;
+		PM_StartWeaponAnim( WEAP_RAISE );
+		return;
+	}
+
+	altswitch = ( newweapon == weapAlts[oldweapon] ) ? qtrue : qfalse;
+	showdrop = qtrue;
+	if ( ( oldweapon == WP_RTCW_GRENADE || oldweapon == WP_RTCW_PINEAPPLE ||
+		   oldweapon == WP_RTCW_DYNAMITE || oldweapon == WP_PANZERFAUST ) &&
+		 !pm->ps->ammoclip[oldweapon] ) {
+		showdrop = qfalse;
+	}
+
+	PM_AddEvent( EV_CHANGE_WEAPON );
+	if ( altswitch ) {
+		PM_StartWeaponAnim( WEAP_ALTSWITCHFROM );
+	} else if ( showdrop ) {
+		PM_StartWeaponAnim( WEAP_DROP );
+	}
+	PM_StartTorsoAnim( TORSO_DROP );
+
+	pm->ps->weaponstate = reload ? WEAPON_DROPPING_TORELOAD : WEAPON_DROPPING;
+
+	switchtime = 250;
+	if ( altswitch ) {
+		if ( oldweapon == WP_LUGER || oldweapon == WP_FG42 || oldweapon == WP_FG42SCOPE ) {
+			switchtime = 50;
+		} else if ( oldweapon == WP_SILENCER ) {
+			switchtime = 1200;
+		}
+	}
+	pm->ps->weaponTime += switchtime;
+}
+
+static void PM_FinishWeaponChangeRtcw( void ) {
+	int oldweapon, newweapon, switchtime;
+
+	newweapon = pm->cmd.weapon;
+	if ( newweapon <= WP_NONE || newweapon >= WP_NUM_WEAPONS || !BG_PlayerHasWeapon( pm->ps, newweapon ) ) {
+		newweapon = WP_NONE;
+	}
+
+	oldweapon = pm->ps->weapon;
+	pm->ps->weapon = newweapon;
+
+	if ( pm->ps->weaponstate == WEAPON_DROPPING_TORELOAD ) {
+		pm->ps->weaponstate = WEAPON_RAISING_TORELOAD;
+	} else {
+		pm->ps->weaponstate = WEAPON_RAISING;
+	}
+
+	if ( newweapon == WP_SNOOPERSCOPE || newweapon == WP_SNIPERRIFLE || newweapon == WP_FG42SCOPE ) {
+		pm->ps->aimSpreadScale = 255;
+		pm->ps->aimSpreadScaleFloat = 255.0f;
+	}
+
+	if ( oldweapon == newweapon ) {
+		return;
+	}
+
+	switchtime = 250;
+	if ( newweapon == weapAlts[oldweapon] ) {
+		if ( newweapon == WP_LUGER || newweapon == WP_FG42 || newweapon == WP_FG42SCOPE ) {
+			switchtime = 50;
+		} else if ( newweapon == WP_SILENCER ) {
+			switchtime = 1190;
+		}
+	}
+	pm->ps->weaponTime += switchtime;
+	PM_StartTorsoAnim( TORSO_RAISE );
+
+	if ( weapAlts[oldweapon] == newweapon ) {
+		PM_StartWeaponAnim( WEAP_ALTSWITCHTO );
+	} else {
+		PM_StartWeaponAnim( WEAP_RAISE );
+	}
+}
+
+static void PM_ReloadClip( int weapon ) {
+	int ammoreserve, ammoclip, ammomove;
+	int ammoWeap = BG_FindAmmoForWeapon( weapon );
+	int clipWeap = BG_FindClipForWeapon( weapon );
+
+	ammoreserve = pm->ps->ammo[ammoWeap];
+	ammoclip = pm->ps->ammoclip[clipWeap];
+	ammomove = ammoTable[weapon].maxclip - ammoclip;
+	if ( ammoreserve < ammomove ) {
+		ammomove = ammoreserve;
+	}
+	if ( ammomove > 0 ) {
+		pm->ps->ammo[ammoWeap] -= ammomove;
+		pm->ps->ammoclip[clipWeap] += ammomove;
+	}
+	if ( weapon == WP_AKIMBO ) {
+		PM_ReloadClip( WP_COLT );
+	}
+}
+
+static void PM_FinishWeaponReload( void ) {
+	PM_ReloadClip( pm->ps->weapon );
+	pm->ps->weaponstate = WEAPON_READY;
+	PM_StartWeaponAnim( WEAP_IDLE1 );
+}
+
+static void PM_CheckForReload( int weapon ) {
+	qboolean reloadRequested;
+	qboolean doReload = qfalse;
+	int clipWeap, ammoWeap;
+
+	if ( !BG_IsRtcwWeapon( weapon ) || BG_IsClipOnlyWeapon( weapon ) || weapon == WP_RTCW_KNIFE ) {
+		return;
+	}
+
+	reloadRequested = ( pm->cmd.buttons & BUTTON_RELOAD ) ? qtrue : qfalse;
+
+	switch ( pm->ps->weaponstate ) {
+	case WEAPON_RAISING:
+	case WEAPON_RAISING_TORELOAD:
+	case WEAPON_DROPPING:
+	case WEAPON_DROPPING_TORELOAD:
+	case WEAPON_RELOADING:
+		return;
+	default:
+		break;
+	}
+
+	clipWeap = BG_FindClipForWeapon( weapon );
+	ammoWeap = BG_FindAmmoForWeapon( weapon );
+
+	if ( weapon == WP_SNOOPERSCOPE || weapon == WP_SNIPERRIFLE || weapon == WP_FG42SCOPE ) {
+		if ( reloadRequested ) {
+			doReload = pm->ps->ammo[ammoWeap] > 0 ? qtrue : qfalse;
+			PM_BeginWeaponChangeRtcw( weapon, weapAlts[weapon], doReload );
+		}
+		return;
+	}
+
+	if ( reloadRequested ) {
+		if ( pm->ps->ammo[ammoWeap] > 0 ) {
+			if ( pm->ps->ammoclip[clipWeap] < ammoTable[weapon].maxclip ) {
+				doReload = qtrue;
+			}
+			if ( weapon == WP_AKIMBO && pm->ps->ammoclip[WP_COLT] < ammoTable[WP_COLT].maxclip ) {
+				doReload = qtrue;
+			}
+		}
+	} else if ( !pm->ps->ammoclip[clipWeap] && pm->ps->ammo[ammoWeap] > 0 ) {
+		if ( weapon == WP_AKIMBO ) {
+			if ( !pm->ps->ammoclip[WP_COLT] ) {
+				doReload = qtrue;
+			}
+		} else {
+			doReload = qtrue;
+		}
+	}
+
+	if ( doReload ) {
+		PM_BeginWeaponReload( weapon );
+	}
+}
+
+static void PM_WeaponUseAmmo( int wp, int amount ) {
+	int takeweapon = BG_FindClipForWeapon( wp );
+	if ( wp == WP_AKIMBO ) {
+		if ( !BG_AkimboFireSequence( wp, pm->ps->ammoclip[WP_AKIMBO], pm->ps->ammoclip[WP_COLT] ) ) {
+			takeweapon = WP_COLT;
+		}
+	}
+	pm->ps->ammoclip[takeweapon] -= amount;
+}
+
+static int PM_WeaponAmmoAvailable( int wp ) {
+	int takeweapon = BG_FindClipForWeapon( wp );
+	if ( wp == WP_AKIMBO ) {
+		if ( !BG_AkimboFireSequence( wp, pm->ps->ammoclip[WP_AKIMBO], pm->ps->ammoclip[WP_COLT] ) ) {
+			takeweapon = WP_COLT;
+		}
+	}
+	return pm->ps->ammoclip[takeweapon];
+}
+
+static int PM_WeaponClipEmpty( int wp ) {
+	if ( wp == WP_AKIMBO ) {
+		return ( !pm->ps->ammoclip[WP_AKIMBO] && !pm->ps->ammoclip[WP_COLT] ) ? 1 : 0;
+	}
+	return ( !pm->ps->ammoclip[BG_FindClipForWeapon( wp )] ) ? 1 : 0;
+}
+
+static void PM_CoolWeapons( void ) {
+	int wp;
+	for ( wp = WP_RTCW_KNIFE; wp < WP_NUM_WEAPONS; wp++ ) {
+		if ( BG_PlayerHasWeapon( pm->ps, wp ) && pm->ps->weapHeat[wp] > 0 ) {
+			pm->ps->weapHeat[wp] -= (int)( (float)ammoTable[wp].coolRate * pml.frametime );
+			if ( pm->ps->weapHeat[wp] < 0 ) {
+				pm->ps->weapHeat[wp] = 0;
+			}
+		}
+	}
+	if ( pm->ps->weapon > 0 && pm->ps->weapon < MAX_WEAPONS && ammoTable[pm->ps->weapon].maxHeat > 0 ) {
+		int cur = (int)( ( (float)pm->ps->weapHeat[pm->ps->weapon] / (float)ammoTable[pm->ps->weapon].maxHeat ) * 255.0f );
+		if ( cur < 0 ) {
+			cur = 0;
+		} else if ( cur > 255 ) {
+			cur = 255;
+		}
+		pm->ps->curWeapHeat = cur;
+	} else {
+		pm->ps->curWeapHeat = 0;
+	}
+}
+
+static void PM_AdjustAimSpreadScale( void ) {
+	float increase, decrease, wpnScale;
+
+	if ( pml.frametime <= 0.0f ) {
+		return;
+	}
+
+	wpnScale = 0.0f;
+	switch ( pm->ps->weapon ) {
+	case WP_LUGER:
+	case WP_SILENCER:
+	case WP_AKIMBO:
+	case WP_MAUSER:
+	case WP_GARAND:
+	case WP_MP40:
+		wpnScale = 0.5f;
+		break;
+	case WP_COLT:
+	case WP_THOMPSON:
+		wpnScale = 0.4f;
+		break;
+	case WP_STEN:
+	case WP_PANZERFAUST:
+		wpnScale = 0.6f;
+		break;
+	case WP_FG42SCOPE:
+		wpnScale = 0.7f;
+		break;
+	case WP_FG42:
+	case WP_VENOM:
+		wpnScale = 0.9f;
+		break;
+	case WP_SNIPERRIFLE:
+		wpnScale = 10.0f;
+		break;
+	case WP_SNOOPERSCOPE:
+		wpnScale = 8.0f;
+		break;
+	default:
+		break;
+	}
+
+	if ( wpnScale > 0.0f ) {
+		if ( ( pm->ps->pm_flags & PMF_DUCKED ) && pm->ps->groundEntityNum != ENTITYNUM_NONE ) {
+			wpnScale *= 0.5f;
+		}
+		decrease = ( pml.frametime * 200.0f ) / wpnScale;
+		increase = 0.0f;
+		if ( pm->ps->weapon == WP_SNIPERRIFLE || pm->ps->weapon == WP_SNOOPERSCOPE || pm->ps->weapon == WP_FG42SCOPE ) {
+			float moveSpeed = fabs( pm->ps->velocity[0] ) + fabs( pm->ps->velocity[1] );
+			if ( moveSpeed > 10.0f ) {
+				increase = pml.frametime * moveSpeed * 2.5f;
+			}
+		}
+	} else {
+		increase = 0.0f;
+		decrease = 200.0f * pml.frametime;
+	}
+
+	pm->ps->aimSpreadScaleFloat += ( increase - decrease );
+	if ( pm->ps->aimSpreadScaleFloat < 0.0f ) {
+		pm->ps->aimSpreadScaleFloat = 0.0f;
+	} else if ( pm->ps->aimSpreadScaleFloat > 255.0f ) {
+		pm->ps->aimSpreadScaleFloat = 255.0f;
+	}
+	pm->ps->aimSpreadScale = (int)pm->ps->aimSpreadScaleFloat;
+}
+
+static void PM_WeaponRtcw( void ) {
+	int addTime;
+	int ammoNeeded;
+	qboolean delayedFire = qfalse;
+	int aimSpreadScaleAdd = 0;
+	int weapattackanim;
+	qboolean akimboFire;
+	qboolean isFiringState;
+
+	if ( pm->ps->pm_flags & PMF_RESPAWNED ) {
+		return;
+	}
+	if ( pm->ps->persistant[PERS_TEAM] == TEAM_SPECTATOR ) {
+		return;
+	}
+	if ( pm->ps->stats[STAT_HEALTH] <= 0 ) {
+		pm->ps->weapon = WP_NONE;
+		return;
+	}
+
+	if ( pm->ps->venomTime > 0 ) {
+		pm->ps->venomTime -= pml.msec;
+		if ( pm->ps->venomTime < 0 ) {
+			pm->ps->venomTime = 0;
+		}
+	}
+
+	PM_CoolWeapons();
+	PM_AdjustAimSpreadScale();
+
+	// check for item using
+	if ( pm->cmd.buttons & BUTTON_USE_HOLDABLE ) {
+		if ( !( pm->ps->pm_flags & PMF_USE_ITEM_HELD ) ) {
+			if ( pm->ps->stats[STAT_HOLDABLE_ITEM] ) {
+				pm->ps->pm_flags |= PMF_USE_ITEM_HELD;
+				PM_AddEvent( EV_USE_ITEM0 + bg_itemlist[pm->ps->stats[STAT_HOLDABLE_ITEM]].giTag );
+				pm->ps->stats[STAT_HOLDABLE_ITEM] = 0;
+			}
+			return;
+		}
+	} else {
+		pm->ps->pm_flags &= ~PMF_USE_ITEM_HELD;
+	}
+
+	// cannot fire or switch weapons while carrying an RTCW prop in both hands
+	if ( pm->ps->eFlags & EF_MELEE_ACTIVE ) {
+		if ( pm->ps->weaponTime > 0 ) {
+			pm->ps->weaponTime -= pml.msec;
+			if ( pm->ps->weaponTime < 0 ) {
+				pm->ps->weaponTime = 0;
+			}
+		}
+		return;
+	}
+
+	akimboFire = BG_AkimboFireSequence( pm->ps->weapon, pm->ps->ammoclip[WP_AKIMBO], pm->ps->ammoclip[WP_COLT] );
+	isFiringState = ( pm->ps->weaponstate == WEAPON_FIRING || pm->ps->weaponstate == WEAPON_FIRINGALT ) ? qtrue : qfalse;
+
+	if ( pm->ps->weaponDelay > 0 ) {
+		pm->ps->weaponDelay -= pml.msec;
+		if ( pm->ps->weaponDelay <= 0 ) {
+			pm->ps->weaponDelay = 0;
+			delayedFire = qtrue;
+			if ( pm->ps->weapon == WP_VENOM && pm->ps->weaponstate == WEAPON_FIRING && !( pm->cmd.buttons & BUTTON_ATTACK ) ) {
+				delayedFire = qfalse;
+			}
+		}
+	}
+
+	if ( pm->ps->weaponTime > 0 ) {
+		pm->ps->weaponTime -= pml.msec;
+		if ( pm->ps->weaponTime < 0 ) {
+			pm->ps->weaponTime = 0;
+		}
+	}
+
+	if ( pm->ps->weaponTime <= 0 || ( !isFiringState && pm->ps->weaponDelay <= 0 ) ) {
+		if ( pm->ps->weapon != pm->cmd.weapon ) {
+			PM_BeginWeaponChangeRtcw( pm->ps->weapon, pm->cmd.weapon, qfalse );
+		}
+	}
+
+	PM_CheckForReload( pm->ps->weapon );
+
+	if ( pm->ps->weaponTime > 0 || pm->ps->weaponDelay > 0 ) {
+		return;
+	}
+
+	if ( pm->ps->weaponstate == WEAPON_RELOADING ) {
+		PM_FinishWeaponReload();
+		return;
+	}
+
+	if ( pm->ps->weaponstate == WEAPON_DROPPING || pm->ps->weaponstate == WEAPON_DROPPING_TORELOAD ) {
+		PM_FinishWeaponChangeRtcw();
+		return;
+	}
+
+	if ( pm->ps->weaponstate == WEAPON_RAISING ) {
+		pm->ps->weaponstate = WEAPON_READY;
+		PM_StartWeaponAnim( WEAP_IDLE1 );
+		return;
+	}
+	if ( pm->ps->weaponstate == WEAPON_RAISING_TORELOAD ) {
+		pm->ps->weaponstate = WEAPON_READY;
+		PM_BeginWeaponReload( pm->ps->weapon );
+		return;
+	}
+
+	if ( pm->ps->weapon == WP_NONE ) {
+		return;
+	}
+
+	if ( !( pm->cmd.buttons & BUTTON_ATTACK ) && !delayedFire ) {
+		pm->ps->weaponTime = 0;
+		pm->ps->weaponDelay = 0;
+		if ( isFiringState ) {
+			PM_ContinueWeaponAnim( WEAP_IDLE1 );
+		}
+		pm->ps->weaponstate = WEAPON_READY;
+		return;
+	}
+
+	if ( pm->waterlevel == 3 &&
+		 pm->ps->weapon != WP_RTCW_KNIFE &&
+		 pm->ps->weapon != WP_RTCW_GRENADE &&
+		 pm->ps->weapon != WP_RTCW_PINEAPPLE ) {
+		PM_AddEvent( EV_NOFIRE_UNDERWATER );
+		PM_ContinueWeaponAnim( WEAP_IDLE1 );
+		pm->ps->weaponTime = 500;
+		return;
+	}
+
+	if ( !isFiringState && !delayedFire ) {
+		pm->ps->weaponDelay = ammoTable[pm->ps->weapon].fireDelayTime;
+	}
+
+	pm->ps->weaponstate = WEAPON_FIRING;
+	ammoNeeded = ammoTable[pm->ps->weapon].uses;
+
+	if ( ammoNeeded > 0 ) {
+		int ammoAvailable = PM_WeaponAmmoAvailable( pm->ps->weapon );
+		if ( ammoNeeded > ammoAvailable ) {
+			int reserve = pm->ps->ammo[BG_FindAmmoForWeapon( pm->ps->weapon )];
+			qboolean reloadingW = ( ammoNeeded <= reserve ) ? qtrue : qfalse;
+			if ( pm->ps->weapon == WP_SNOOPERSCOPE || pm->ps->weapon == WP_SNIPERRIFLE || pm->ps->weapon == WP_FG42SCOPE ) {
+				reloadingW = qfalse;
+			}
+			if ( reloadingW ) {
+				PM_AddEvent( EV_EMPTYCLIP );
+				PM_BeginWeaponReload( pm->ps->weapon );
+			} else {
+				PM_AddEvent( EV_NOAMMO );
+				PM_ContinueWeaponAnim( WEAP_IDLE1 );
+				pm->ps->weaponTime += 500;
+			}
+			pm->ps->weaponDelay = 0;
+			return;
+		}
+	}
+
+	if ( pm->ps->weaponDelay > 0 ) {
+		return;
+	}
+
+	if ( ammoNeeded > 0 && PM_WeaponAmmoAvailable( pm->ps->weapon ) != -1 ) {
+		PM_WeaponUseAmmo( pm->ps->weapon, ammoNeeded );
+	}
+
+	if ( ammoTable[pm->ps->weapon].maxHeat > 0 ) {
+		pm->ps->weapHeat[pm->ps->weapon] += ammoTable[pm->ps->weapon].nextShotTime;
+		if ( pm->ps->weapHeat[pm->ps->weapon] > ammoTable[pm->ps->weapon].maxHeat ) {
+			pm->ps->weapHeat[pm->ps->weapon] = ammoTable[pm->ps->weapon].maxHeat;
+		}
+		pm->ps->curWeapHeat = (int)( ( (float)pm->ps->weapHeat[pm->ps->weapon] / (float)ammoTable[pm->ps->weapon].maxHeat ) * 255.0f );
+	}
+
+	if ( pm->ps->weapon == WP_AKIMBO ) {
+		weapattackanim = akimboFire ? WEAP_ATTACK1 : WEAP_ATTACK2;
+	} else if ( ammoNeeded > 0 && PM_WeaponClipEmpty( pm->ps->weapon ) ) {
+		weapattackanim = WEAP_ATTACK_LASTSHOT;
+	} else {
+		weapattackanim = WEAP_ATTACK1;
+	}
+
+	switch ( pm->ps->weapon ) {
+	case WP_VENOM:
+	case WP_MP40:
+	case WP_THOMPSON:
+	case WP_STEN:
+	case WP_FLAMETHROWER:
+	case WP_TESLA:
+		PM_ContinueWeaponAnim( weapattackanim );
+		break;
+	default:
+		PM_StartWeaponAnim( weapattackanim );
+		break;
+	}
+
+	if ( pm->ps->weapon == WP_RTCW_KNIFE ) {
+		PM_StartTorsoAnim( TORSO_ATTACK2 );
+	} else {
+		PM_StartTorsoAnim( TORSO_ATTACK );
+	}
+
+	if ( pm->ps->weapon == WP_AKIMBO ) {
+		PM_AddEvent( akimboFire ? EV_FIRE_WEAPON : EV_FIRE_WEAPONB );
+	} else if ( ammoNeeded > 0 && PM_WeaponClipEmpty( pm->ps->weapon ) ) {
+		PM_AddEvent( EV_FIRE_WEAPON_LASTSHOT );
+	} else {
+		PM_AddEvent( EV_FIRE_WEAPON );
+	}
+
+	addTime = ammoTable[pm->ps->weapon].nextShotTime;
+
+	switch ( pm->ps->weapon ) {
+	case WP_PANZERFAUST:
+		aimSpreadScaleAdd = 30;
+		break;
+	case WP_LUGER:
+	case WP_SILENCER:
+		aimSpreadScaleAdd = 35;
+		break;
+	case WP_COLT:
+		aimSpreadScaleAdd = 20;
+		break;
+	case WP_AKIMBO:
+		if ( !pm->ps->ammoclip[WP_AKIMBO] || !pm->ps->ammoclip[WP_COLT] ) {
+			if ( ( !pm->ps->ammoclip[WP_AKIMBO] && !akimboFire ) || ( !pm->ps->ammoclip[WP_COLT] && akimboFire ) ) {
+				addTime = 2 * ammoTable[pm->ps->weapon].nextShotTime;
+			}
+		}
+		aimSpreadScaleAdd = 20;
+		break;
+	case WP_MAUSER:
+	case WP_GARAND:
+		aimSpreadScaleAdd = 50;
+		break;
+	case WP_SNIPERRIFLE:
+		aimSpreadScaleAdd = 20;
+		break;
+	case WP_SNOOPERSCOPE:
+	case WP_FG42SCOPE:
+	case WP_VENOM:
+		aimSpreadScaleAdd = 10;
+		break;
+	case WP_FG42:
+	case WP_MP40:
+	case WP_THOMPSON:
+	case WP_STEN:
+		aimSpreadScaleAdd = 15 + ( ( pm->cmd.serverTime >> 4 ) & 7 );
+		break;
+	default:
+		break;
+	}
+
+	if ( ammoTable[pm->ps->weapon].maxHeat > 0 &&
+		 pm->ps->weapHeat[pm->ps->weapon] >= ammoTable[pm->ps->weapon].maxHeat ) {
+		pm->ps->weapHeat[pm->ps->weapon] = ammoTable[pm->ps->weapon].maxHeat;
+		pm->ps->curWeapHeat = 255;
+		PM_AddEvent( EV_WEAP_OVERHEAT );
+		addTime = 2000;
+	}
+
+	if ( pm->ps->powerups[PW_HASTE] ) {
+		addTime = (int)( (float)addTime / 1.3f );
+	}
+
+	pm->ps->aimSpreadScaleFloat += 3.0f * (float)aimSpreadScaleAdd;
+	if ( pm->ps->aimSpreadScaleFloat > 255.0f ) {
+		pm->ps->aimSpreadScaleFloat = 255.0f;
+	}
+	pm->ps->aimSpreadScale = (int)pm->ps->aimSpreadScaleFloat;
+	pm->ps->weaponTime += addTime;
 }
 
 
@@ -1517,7 +2139,7 @@ PM_TorsoAnimation
 */
 static void PM_TorsoAnimation( void ) {
 	if ( pm->ps->weaponstate == WEAPON_READY ) {
-		if ( pm->ps->weapon == WP_GAUNTLET ) {
+		if ( pm->ps->weapon == WP_GAUNTLET || pm->ps->weapon == WP_RTCW_KNIFE ) {
 			PM_ContinueTorsoAnim( TORSO_STAND2 );
 		} else {
 			PM_ContinueTorsoAnim( TORSO_STAND );
@@ -1536,6 +2158,11 @@ Generates weapon events and modifes the weapon counter
 */
 static void PM_Weapon( void ) {
 	int		addTime;
+
+	if ( BG_IsRtcwWeapon( pm->ps->weapon ) || BG_IsRtcwWeapon( pm->cmd.weapon ) ) {
+		PM_WeaponRtcw();
+		return;
+	}
 
 	// don't allow attack until all buttons are up
 	if ( pm->ps->pm_flags & PMF_RESPAWNED ) {

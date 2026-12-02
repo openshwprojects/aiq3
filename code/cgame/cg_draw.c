@@ -576,31 +576,122 @@ static void CG_DrawStatusBar( void ) {
 	// ammo
 	//
 	if ( cent->currentState.weapon ) {
-		value = ps->ammo[cent->currentState.weapon];
-		if ( value > -1 ) {
-			if ( cg.predictedPlayerState.weaponstate == WEAPON_FIRING
-				&& cg.predictedPlayerState.weaponTime > 100 ) {
-				// draw as dark grey when reloading
-				color = 2;	// dark grey
-			} else {
-				if ( value >= 0 ) {
-					color = 0;	// green
+		if ( BG_IsRtcwWeapon( cent->currentState.weapon ) ) {
+			int weap = cg.predictedPlayerState.weapon;
+			int ammoIdx = BG_FindAmmoForWeapon( weap );
+			int clipIdx = BG_FindClipForWeapon( weap );
+			int inClip = cg.predictedPlayerState.ammoclip[clipIdx];
+			int reserve = cg.predictedPlayerState.ammo[ammoIdx];
+			qhandle_t wIcon;
+
+			CG_RegisterWeapon( weap );
+
+			if ( weap != WP_RTCW_KNIFE ) {
+				int fieldVal = ( weap == WP_AKIMBO )
+					? ( cg.predictedPlayerState.ammoclip[WP_AKIMBO] + cg.predictedPlayerState.ammoclip[WP_COLT] )
+					: ( BG_IsClipOnlyWeapon( weap ) ? reserve : inClip );
+
+				if ( cg.predictedPlayerState.weaponstate == WEAPON_RELOADING ) {
+					color = 2; // dark grey while reloading
+				} else if ( fieldVal > 0 ) {
+					color = 0; // amber
 				} else {
-					color = 1;	// red
+					color = 1; // red when clip empty
+				}
+				trap_R_SetColor( colors[color] );
+				CG_DrawField( 0, 432, 3, fieldVal );
+				trap_R_SetColor( NULL );
+			}
+
+			// Lower-right RTCW weapon card: selected weapon icon, clip | reserve counter, and barrel heat bar
+			wIcon = cg_weapons[weap].weaponIconSelect ? cg_weapons[weap].weaponIconSelect : cg_weapons[weap].weaponIcon;
+			if ( wIcon ) {
+				vec4_t iconTint = { 1.0f, 1.0f, 1.0f, 0.92f };
+				trap_R_SetColor( iconTint );
+				CG_DrawPic( 546, 422, 64, 32, wIcon );
+				trap_R_SetColor( NULL );
+			}
+
+			if ( weap != WP_RTCW_KNIFE ) {
+				char ammoBuf[32];
+				vec4_t txtColor = { 1.0f, 0.82f, 0.35f, 0.95f };
+				int strW;
+
+				if ( cg.predictedPlayerState.weaponstate == WEAPON_RELOADING ) {
+					Com_sprintf( ammoBuf, sizeof( ammoBuf ), "RELOAD" );
+					txtColor[0] = 1.0f; txtColor[1] = 0.55f; txtColor[2] = 0.15f;
+				} else if ( weap == WP_AKIMBO ) {
+					Com_sprintf( ammoBuf, sizeof( ammoBuf ), "%d+%d/%d",
+						cg.predictedPlayerState.ammoclip[WP_AKIMBO],
+						cg.predictedPlayerState.ammoclip[WP_COLT],
+						reserve );
+				} else if ( BG_IsClipOnlyWeapon( weap ) ) {
+					Com_sprintf( ammoBuf, sizeof( ammoBuf ), "%d", reserve );
+				} else {
+					Com_sprintf( ammoBuf, sizeof( ammoBuf ), "%d/%d", inClip, reserve );
+					if ( inClip == 0 ) {
+						txtColor[0] = 1.0f; txtColor[1] = 0.25f; txtColor[2] = 0.25f;
+					}
+				}
+				strW = CG_DrawStrlen( ammoBuf ) * SMALLCHAR_WIDTH;
+				CG_DrawStringExt( 610 - strW, 458, ammoBuf, txtColor, qtrue, qtrue, SMALLCHAR_WIDTH, SMALLCHAR_HEIGHT, 0 );
+			}
+
+			if ( ammoTable[weap].maxHeat > 0 ) {
+				float heatFrac = (float)cg.predictedPlayerState.curWeapHeat / 255.0f;
+				float barX = 620.0f, barY = 420.0f, barW = 10.0f, barH = 52.0f;
+				vec4_t bgCol = { 0.08f, 0.08f, 0.08f, 0.65f };
+				vec4_t borderCol = { 0.75f, 0.75f, 0.75f, 0.8f };
+				vec4_t fillCol;
+
+				if ( heatFrac < 0.0f ) heatFrac = 0.0f;
+				if ( heatFrac > 1.0f ) heatFrac = 1.0f;
+
+				CG_FillRect( barX, barY, barW, barH, bgCol );
+				if ( heatFrac > 0.0f ) {
+					float fillH = ( barH - 2.0f ) * heatFrac;
+					fillCol[0] = 1.0f;
+					fillCol[1] = 0.75f * ( 1.0f - heatFrac );
+					fillCol[2] = 0.1f * ( 1.0f - heatFrac );
+					fillCol[3] = 0.92f;
+					CG_FillRect( barX + 1.0f, barY + barH - 1.0f - fillH, barW - 2.0f, fillH, fillCol );
+				}
+				CG_DrawRect( barX, barY, barW, barH, 1.0f, borderCol );
+
+				if ( cg.predictedPlayerEntity.overheatTime > 0 && cg.time - cg.predictedPlayerEntity.overheatTime < 2000 ) {
+					vec4_t hotCol = { 1.0f, 0.2f, 0.15f, 1.0f };
+					if ( ( ( cg.time >> 7 ) & 1 ) == 0 ) {
+						CG_DrawStringExt( 530, 406, "OVERHEAT!", hotCol, qtrue, qtrue, SMALLCHAR_WIDTH, SMALLCHAR_HEIGHT, 0 );
+					}
 				}
 			}
-			trap_R_SetColor( colors[color] );
-			
-			CG_DrawField (0, 432, 3, value);
-			trap_R_SetColor( NULL );
+		} else {
+			value = ps->ammo[cent->currentState.weapon];
+			if ( value > -1 ) {
+				if ( cg.predictedPlayerState.weaponstate == WEAPON_FIRING
+					&& cg.predictedPlayerState.weaponTime > 100 ) {
+					// draw as dark grey when reloading
+					color = 2;	// dark grey
+				} else {
+					if ( value >= 0 ) {
+						color = 0;	// green
+					} else {
+						color = 1;	// red
+					}
+				}
+				trap_R_SetColor( colors[color] );
+				
+				CG_DrawField (0, 432, 3, value);
+				trap_R_SetColor( NULL );
 
-			// if we didn't draw a 3D icon, draw a 2D icon for ammo
-			if ( !cg_draw3dIcons.integer && cg_drawIcons.integer ) {
-				qhandle_t	icon;
+				// if we didn't draw a 3D icon, draw a 2D icon for ammo
+				if ( !cg_draw3dIcons.integer && cg_drawIcons.integer ) {
+					qhandle_t	icon;
 
-				icon = cg_weapons[ cg.predictedPlayerState.weapon ].ammoIcon;
-				if ( icon ) {
-					CG_DrawPic( CHAR_WIDTH*3 + TEXT_ICON_SPACE, 432, ICON_SIZE, ICON_SIZE, icon );
+					icon = cg_weapons[ cg.predictedPlayerState.weapon ].ammoIcon;
+					if ( icon ) {
+						CG_DrawPic( CHAR_WIDTH*3 + TEXT_ICON_SPACE, 432, ICON_SIZE, ICON_SIZE, icon );
+					}
 				}
 			}
 		}
@@ -1284,7 +1375,9 @@ static void CG_DrawLowerRight( void ) {
 		y = CG_DrawTeamOverlay( y, qtrue, qfalse );
 	} 
 
-	y = CG_DrawScores( y );
+	if ( !BG_IsRtcwWeapon( cg.predictedPlayerState.weapon ) ) {
+		y = CG_DrawScores( y );
+	}
 	CG_DrawPowerups( y );
 }
 #endif // MISSIONPACK

@@ -147,6 +147,7 @@ typedef struct {
 	int				lastWeapFlashTime;
 	vec3_t			ejectBrassOrigin;
 	qboolean		hasEjectBrassOrigin;
+	qboolean		ejectBrassLeft;
 	int				painTime;
 	int				painDirection;	// flip from 0 to 1
 	int				lightningFiring;
@@ -184,6 +185,8 @@ typedef struct centity_s {
 	qboolean		currentValid;	// true if cg.frame holds this entity
 
 	int				muzzleFlashTime;	// move to playerEntity?
+	qboolean		akimboFire;
+	int				overheatTime;
 	int				previousEvent;
 	int				teleportFlag;
 
@@ -407,7 +410,7 @@ typedef struct {
 } clientInfo_t;
 
 
-#define MAX_RTCW_WEAP_PARTS		5
+#define MAX_RTCW_WEAP_PARTS		7
 #define MAX_RTCW_WP_ANIMS		12
 
 enum {
@@ -452,9 +455,11 @@ typedef struct weaponInfo_s {
 	sfxHandle_t		flashSound[4];		// fast firing weapons randomly choose
 
 	qhandle_t		weaponIcon;
+	qhandle_t		weaponIconSelect;
 	qhandle_t		ammoIcon;
 
 	qhandle_t		ammoModel;
+	qhandle_t		modModel;
 
 	qhandle_t		missileModel;
 	sfxHandle_t		missileSound;
@@ -470,6 +475,11 @@ typedef struct weaponInfo_s {
 
 	sfxHandle_t		readySound;
 	sfxHandle_t		firingSound;
+	sfxHandle_t		reloadSound;
+	sfxHandle_t		overheatSound;
+	sfxHandle_t		spinupSound;
+	sfxHandle_t		spindownSound;
+	sfxHandle_t		switchSound;
 } weaponInfo_t;
 
 
@@ -1460,6 +1470,8 @@ void CG_PositionRotatedEntityOnTag( refEntity_t *entity, const refEntity_t *pare
 void CG_NextWeapon_f( void );
 void CG_PrevWeapon_f( void );
 void CG_Weapon_f( void );
+void CG_WeaponBank_f( void );
+void CG_AltWeapon_f( void );
 
 void CG_RegisterWeapon( int weaponNum );
 void CG_RegisterItemVisuals( int itemNum );

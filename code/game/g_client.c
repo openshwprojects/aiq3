@@ -1166,18 +1166,20 @@ void ClientSpawn(gentity_t *ent) {
 
 	if ( G_IsRtcwArchive() ) {
 		client->ps.stats[STAT_RTCW_MODE] = 1;
-		client->ps.stats[STAT_WEAPONS] = ( 1 << WP_GAUNTLET ) | ( 1 << WP_MACHINEGUN );
-		client->ps.ammo[WP_GAUNTLET] = -1;
-		client->ps.ammo[WP_MACHINEGUN] = 32;
+		BG_GivePlayerWeapon( &client->ps, WP_RTCW_KNIFE );
+		BG_GivePlayerWeapon( &client->ps, WP_LUGER );
+		client->ps.ammoclip[WP_RTCW_KNIFE] = 1;
+		client->ps.ammoclip[WP_LUGER] = 8;
+		client->ps.ammo[WP_LUGER] = 24;
 	} else {
-		client->ps.stats[STAT_WEAPONS] = ( 1 << WP_MACHINEGUN );
+		BG_GivePlayerWeapon( &client->ps, WP_MACHINEGUN );
 		if ( g_gametype.integer == GT_TEAM ) {
 			client->ps.ammo[WP_MACHINEGUN] = 50;
 		} else {
 			client->ps.ammo[WP_MACHINEGUN] = 100;
 		}
 
-		client->ps.stats[STAT_WEAPONS] |= ( 1 << WP_GAUNTLET );
+		BG_GivePlayerWeapon( &client->ps, WP_GAUNTLET );
 		client->ps.ammo[WP_GAUNTLET] = -1;
 		client->ps.ammo[WP_GRAPPLING_HOOK] = -1;
 	}
@@ -1209,15 +1211,15 @@ void ClientSpawn(gentity_t *ent) {
 		if (ent->client->sess.sessionTeam != TEAM_SPECTATOR) {
 			G_KillBox(ent);
 			// force the base weapon up
-			client->ps.weapon = WP_MACHINEGUN;
+			client->ps.weapon = G_IsRtcwArchive() ? WP_LUGER : WP_MACHINEGUN;
 			client->ps.weaponstate = WEAPON_READY;
 			// fire the targets of the spawn point
 			G_UseTargets(spawnPoint, ent);
 			// select the highest weapon number available, after any spawn given items have fired
-			client->ps.weapon = 1;
+			client->ps.weapon = G_IsRtcwArchive() ? WP_RTCW_KNIFE : WP_GAUNTLET;
 
 			for (i = WP_NUM_WEAPONS - 1 ; i > 0 ; i--) {
-				if (client->ps.stats[STAT_WEAPONS] & (1 << i)) {
+				if ( BG_PlayerHasWeapon( &client->ps, i ) ) {
 					client->ps.weapon = i;
 					break;
 				}

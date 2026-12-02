@@ -445,6 +445,9 @@ static void CG_Camera_f( void ) {
 */
 
 
+static void CG_AltWeaponUp_f( void ) {
+}
+
 typedef struct {
 	char	*cmd;
 	void	(*function)(void);
@@ -467,6 +470,10 @@ static consoleCommand_t	commands[] = {
 	{ "weapnext", CG_NextWeapon_f },
 	{ "weapprev", CG_PrevWeapon_f },
 	{ "weapon", CG_Weapon_f },
+	{ "weaponbank", CG_WeaponBank_f },
+	{ "weapalt", CG_AltWeapon_f },
+	{ "+weapalt", CG_AltWeapon_f },
+	{ "-weapalt", CG_AltWeaponUp_f },
 	{ "tcmd", CG_TargetCommand_f },
 	{ "tell_target", CG_TellTarget_f },
 	{ "tell_attacker", CG_TellAttacker_f },
@@ -576,6 +583,9 @@ void CG_InitConsoleCommands( void ) {
 	trap_AddCommand ("activate");
 	trap_AddCommand ("+activate");
 	trap_AddCommand ("-activate");
+	trap_AddCommand ("reload");
+	trap_AddCommand ("+reload");
+	trap_AddCommand ("-reload");
 	trap_AddCommand ("callvote");
 	trap_AddCommand ("vote");
 	trap_AddCommand ("callteamvote");

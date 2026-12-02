@@ -141,7 +141,12 @@ typedef enum {
 	WEAPON_READY, 
 	WEAPON_RAISING,
 	WEAPON_DROPPING,
-	WEAPON_FIRING
+	WEAPON_FIRING,
+	WEAPON_RAISING_TORELOAD,
+	WEAPON_DROPPING_TORELOAD,
+	WEAPON_RELOADING,
+	WEAPON_FIRINGALT,
+	WEAPON_VENOM_REST
 } weaponstate_t;
 
 // pmove->pm_flags
@@ -327,8 +332,62 @@ typedef enum {
 	WP_CHAINGUN,
 #endif
 
+	// Return to Castle Wolfenstein weapons (distinct non-colliding IDs >= 16)
+	WP_RTCW_KNIFE = 16,
+	WP_LUGER,
+	WP_SILENCER,
+	WP_COLT,
+	WP_AKIMBO,
+	WP_MP40,
+	WP_THOMPSON,
+	WP_STEN,
+	WP_MAUSER,
+	WP_SNIPERRIFLE,
+	WP_GARAND,
+	WP_SNOOPERSCOPE,
+	WP_FG42,
+	WP_FG42SCOPE,
+	WP_PANZERFAUST,
+	WP_VENOM,
+	WP_FLAMETHROWER,
+	WP_TESLA,
+	WP_RTCW_GRENADE,
+	WP_RTCW_PINEAPPLE,
+	WP_RTCW_DYNAMITE,
+
 	WP_NUM_WEAPONS
 } weapon_t;
+
+typedef struct ammotable_s {
+	int		maxammo;
+	int		uses;
+	int		maxclip;
+	int		reloadTime;
+	int		fireDelayTime;
+	int		nextShotTime;
+	int		maxHeat;
+	int		coolRate;
+	int		mod;
+} ammotable_t;
+
+extern const ammotable_t ammoTable[MAX_WEAPONS];
+extern const int weapAlts[MAX_WEAPONS];
+
+typedef enum {
+	WEAP_IDLE1 = 0,
+	WEAP_IDLE2,
+	WEAP_ATTACK1,
+	WEAP_ATTACK2,
+	WEAP_ATTACK_LASTSHOT,
+	WEAP_DROP,
+	WEAP_RAISE,
+	WEAP_RELOAD1,
+	WEAP_RELOAD2,
+	WEAP_RELOAD3,
+	WEAP_ALTSWITCHFROM,
+	WEAP_ALTSWITCHTO,
+	MAX_WP_ANIMATIONS
+} weapAnimNumber_t;
 
 
 // reward sounds (stored in ps->persistant[PERS_PLAYEREVENTS])
@@ -463,7 +522,14 @@ typedef enum {
 	EV_SPARKS,				// RTCW props_sparks normal sparks
 	EV_SPARKS_ELECTRIC,		// RTCW props_sparks electric tracer sparks
 	EV_GUNSPARKS,			// RTCW props_gunsparks
-	EV_DUST					// RTCW props_dust
+	EV_DUST,				// RTCW props_dust
+	EV_EMPTYCLIP,			// RTCW magazine empty
+	EV_FILL_CLIP,			// RTCW magazine reload sound
+	EV_WEAP_OVERHEAT,		// RTCW barrel overheated (Sten / Venom)
+	EV_FIRE_WEAPONB,		// RTCW Akimbo left-hand Colt shot
+	EV_FIRE_WEAPON_LASTSHOT,// RTCW final round in magazine
+	EV_NOFIRE_UNDERWATER,	// RTCW dry click underwater
+	EV_VENOM				// RTCW Venom burst
 
 } entity_event_t;
 
@@ -682,6 +748,15 @@ gitem_t	*BG_FindItemForWeapon( weapon_t weapon );
 gitem_t	*BG_FindItemForPowerup( powerup_t pw );
 gitem_t	*BG_FindItemForHoldable( holdable_t pw );
 qboolean	BG_IsRtcwItem( int itemIndex );
+qboolean	BG_IsRtcwWeapon( int weapon );
+qboolean	BG_IsOneHandedRtcwWeapon( int weapon );
+qboolean	BG_IsClipOnlyWeapon( int weapon );
+qboolean	BG_PlayerHasWeapon( const playerState_t *ps, int weapon );
+void		BG_GivePlayerWeapon( playerState_t *ps, int weapon );
+void		BG_RemovePlayerWeapon( playerState_t *ps, int weapon );
+int			BG_FindAmmoForWeapon( int weapon );
+int			BG_FindClipForWeapon( int weapon );
+qboolean	BG_AkimboFireSequence( int weapon, int akimboClip, int coltClip );
 #define	ITEM_INDEX(x) ((x)-bg_itemlist)
 
 qboolean	BG_CanItemBeGrabbed( int gametype, const entityState_t *ent, const playerState_t *ps );

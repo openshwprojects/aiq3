@@ -25,6 +25,75 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../qcommon/q_shared.h"
 #include "bg_public.h"
 
+const ammotable_t ammoTable[MAX_WEAPONS] = {
+	// maxammo, uses, maxclip, reloadTime, fireDelayTime, nextShotTime, maxHeat, coolRate, mod
+	{   0,   0,   0,    0,   0,    0,    0,   0, 0 },              // 0  WP_NONE
+	{ 999,   0,   0,    0,   0,  400,    0,   0, MOD_GAUNTLET },   // 1  WP_GAUNTLET
+	{ 200,   1,   0,    0,   0,  100,    0,   0, MOD_MACHINEGUN }, // 2  WP_MACHINEGUN
+	{ 200,   1,   0,    0,   0, 1000,    0,   0, MOD_SHOTGUN },    // 3  WP_SHOTGUN
+	{ 200,   1,   0,    0,   0,  800,    0,   0, MOD_GRENADE },    // 4  WP_GRENADE_LAUNCHER
+	{ 200,   1,   0,    0,   0,  800,    0,   0, MOD_ROCKET },     // 5  WP_ROCKET_LAUNCHER
+	{ 200,   1,   0,    0,   0,   50,    0,   0, MOD_LIGHTNING },  // 6  WP_LIGHTNING
+	{ 200,   1,   0,    0,   0, 1500,    0,   0, MOD_RAILGUN },    // 7  WP_RAILGUN
+	{ 200,   1,   0,    0,   0,  100,    0,   0, MOD_PLASMA },     // 8  WP_PLASMAGUN
+	{ 200,   1,   0,    0,   0,  200,    0,   0, MOD_BFG },        // 9  WP_BFG
+	{ 999,   0,   0,    0,   0,  400,    0,   0, MOD_GRAPPLE },    // 10 WP_GRAPPLING_HOOK
+	{ 200,   1,   0,    0,   0, 1000,    0,   0, 0 },              // 11 (MISSIONPACK WP_NAILGUN)
+	{ 200,   1,   0,    0,   0,  800,    0,   0, 0 },              // 12 (MISSIONPACK WP_PROX_LAUNCHER)
+	{ 200,   1,   0,    0,   0,   30,    0,   0, 0 },              // 13 (MISSIONPACK WP_CHAINGUN)
+	{   0,   0,   0,    0,   0,    0,    0,   0, 0 },              // 14 reserved
+	{   0,   0,   0,    0,   0,    0,    0,   0, 0 },              // 15 reserved
+
+	// Return to Castle Wolfenstein weapons (16..36)
+	{  999,  0, 999,    0,  50,  200,    0,   0, MOD_GAUNTLET },   // 16 WP_RTCW_KNIFE
+	{  300,  1,   8, 1500, 100,  400,    0,   0, MOD_MACHINEGUN }, // 17 WP_LUGER
+	{  300,  1,   8, 1500, 100,  400,    0,   0, MOD_MACHINEGUN }, // 18 WP_SILENCER
+	{  300,  1,   8, 1500, 100,  400,    0,   0, MOD_MACHINEGUN }, // 19 WP_COLT
+	{  300,  1,   8, 2700, 100,  200,    0,   0, MOD_MACHINEGUN }, // 20 WP_AKIMBO
+	{  300,  1,  32, 2600, 100,  100,    0,   0, MOD_MACHINEGUN }, // 21 WP_MP40
+	{  300,  1,  30, 2400, 100,  120,    0,   0, MOD_MACHINEGUN }, // 22 WP_THOMPSON
+	{  300,  1,  32, 3100, 100,  110,  700, 300, MOD_MACHINEGUN }, // 23 WP_STEN
+	{  200,  1,  10, 2500, 100, 1200,    0,   0, MOD_RAILGUN },    // 24 WP_MAUSER
+	{  200,  1,  10, 3000,   0, 1700,    0,   0, MOD_RAILGUN },    // 25 WP_SNIPERRIFLE
+	{   10,  1,   5, 2500, 100, 1200,    0,   0, MOD_RAILGUN },    // 26 WP_GARAND
+	{   10,  1,   5, 3000,   0, 1200,    0,   0, MOD_RAILGUN },    // 27 WP_SNOOPERSCOPE
+	{  200,  1,  20, 2000, 100,  200,    0,   0, MOD_RAILGUN },    // 28 WP_FG42
+	{  200,  1,  20, 2000, 100,  200,    0,   0, MOD_RAILGUN },    // 29 WP_FG42SCOPE
+	{    5,  1,   1, 1000,  50, 2000,    0,   0, MOD_ROCKET },     // 30 WP_PANZERFAUST
+	{ 1000,  1, 500, 3000, 750,   45, 5000, 200, MOD_MACHINEGUN }, // 31 WP_VENOM
+	{  150,  1, 150, 1000, 100,   50,    0,   0, MOD_LIGHTNING },  // 32 WP_FLAMETHROWER
+	{  300,  1, 300, 1000, 100,   50,    0,   0, MOD_LIGHTNING },  // 33 WP_TESLA
+	{   15,  1,  15, 1000, 250, 1600,    0,   0, MOD_GRENADE },    // 34 WP_RTCW_GRENADE
+	{   15,  1,  15, 1000, 250, 1600,    0,   0, MOD_GRENADE },    // 35 WP_RTCW_PINEAPPLE
+	{   10,  1,  10, 1000, 250, 1600,    0,   0, MOD_GRENADE }     // 36 WP_RTCW_DYNAMITE
+};
+
+const int weapAlts[MAX_WEAPONS] = {
+	WP_NONE, WP_NONE, WP_NONE, WP_NONE, WP_NONE, WP_NONE, WP_NONE, WP_NONE,
+	WP_NONE, WP_NONE, WP_NONE, WP_NONE, WP_NONE, WP_NONE, WP_NONE, WP_NONE,
+	WP_NONE,         // 16 WP_RTCW_KNIFE
+	WP_SILENCER,     // 17 WP_LUGER
+	WP_LUGER,        // 18 WP_SILENCER
+	WP_AKIMBO,       // 19 WP_COLT
+	WP_COLT,         // 20 WP_AKIMBO
+	WP_NONE,         // 21 WP_MP40
+	WP_NONE,         // 22 WP_THOMPSON
+	WP_NONE,         // 23 WP_STEN
+	WP_SNIPERRIFLE,  // 24 WP_MAUSER
+	WP_MAUSER,       // 25 WP_SNIPERRIFLE
+	WP_SNOOPERSCOPE, // 26 WP_GARAND
+	WP_GARAND,       // 27 WP_SNOOPERSCOPE
+	WP_FG42SCOPE,    // 28 WP_FG42
+	WP_FG42,         // 29 WP_FG42SCOPE
+	WP_NONE,         // 30 WP_PANZERFAUST
+	WP_NONE,         // 31 WP_VENOM
+	WP_NONE,         // 32 WP_FLAMETHROWER
+	WP_NONE,         // 33 WP_TESLA
+	WP_NONE,         // 34 WP_RTCW_GRENADE
+	WP_NONE,         // 35 WP_RTCW_PINEAPPLE
+	WP_NONE          // 36 WP_RTCW_DYNAMITE
+};
+
 /*QUAKED item_***** ( 0 0 0 ) (-16 -16 -16) (16 16 16) suspended
 DO NOT USE THIS CLASS, IT JUST HOLDS GENERAL INFORMATION.
 The suspended flag will allow items to hang in the air, otherwise they are dropped to the next surface.
@@ -932,7 +1001,7 @@ Only in One Flag CTF games
 		"MP40",
 		32,
 		IT_WEAPON,
-		WP_SHOTGUN,
+		WP_MP40,
 		"",
 		"sound/weapons/mp40/mp40f1.wav"
 	},
@@ -944,7 +1013,7 @@ Only in One Flag CTF games
 		"9mm Rounds",
 		16,
 		IT_AMMO,
-		WP_SHOTGUN,
+		WP_LUGER,
 		"",
 		""
 	},
@@ -956,7 +1025,7 @@ Only in One Flag CTF games
 		"9mm",
 		32,
 		IT_AMMO,
-		WP_SHOTGUN,
+		WP_LUGER,
 		"",
 		""
 	},
@@ -968,7 +1037,7 @@ Only in One Flag CTF games
 		"9mm Box",
 		64,
 		IT_AMMO,
-		WP_SHOTGUN,
+		WP_LUGER,
 		"",
 		""
 	},
@@ -983,7 +1052,7 @@ Only in One Flag CTF games
 		"Knife",
 		1,
 		IT_WEAPON,
-		WP_GAUNTLET,
+		WP_RTCW_KNIFE,
 		"",
 		""
 	},
@@ -996,9 +1065,9 @@ Only in One Flag CTF games
 		  NULL },
 		"icons/iconw_luger_1",
 		"Luger",
-		16,
+		8,
 		IT_WEAPON,
-		WP_MACHINEGUN,
+		WP_LUGER,
 		"",
 		"sound/weapons/luger/lugerf1.wav"
 	},
@@ -1011,11 +1080,11 @@ Only in One Flag CTF games
 		  NULL },
 		"icons/iconw_silencer_1",
 		"SP5 Pistol",
-		10,
+		8,
 		IT_WEAPON,
-		WP_MACHINEGUN,
+		WP_SILENCER,
 		"",
-		""
+		"sound/weapons/luger/silencerf1.wav"
 	},
 	{
 		"weapon_colt",
@@ -1026,9 +1095,9 @@ Only in One Flag CTF games
 		  NULL },
 		"icons/iconw_colt_1",
 		"Colt",
-		16,
+		8,
 		IT_WEAPON,
-		WP_MACHINEGUN,
+		WP_COLT,
 		"",
 		"sound/weapons/colt/coltf1.wav"
 	},
@@ -1041,9 +1110,9 @@ Only in One Flag CTF games
 		  NULL },
 		"icons/iconw_colt_1",
 		"Dual Colts",
-		32,
+		16,
 		IT_WEAPON,
-		WP_MACHINEGUN,
+		WP_AKIMBO,
 		"",
 		"sound/weapons/colt/coltf1.wav"
 	},
@@ -1058,9 +1127,9 @@ Only in One Flag CTF games
 		"Thompson",
 		30,
 		IT_WEAPON,
-		WP_PLASMAGUN,
+		WP_THOMPSON,
 		"",
-		"sound/weapons/thompson/thompsonf1.wav"
+		"sound/weapons/thompson/thompson.wav"
 	},
 	{
 		"weapon_sten",
@@ -1073,7 +1142,7 @@ Only in One Flag CTF games
 		"Sten",
 		32,
 		IT_WEAPON,
-		WP_GRAPPLING_HOOK,
+		WP_STEN,
 		"",
 		"sound/weapons/sten/stenf1.wav"
 	},
@@ -1088,7 +1157,7 @@ Only in One Flag CTF games
 		"Mauser Rifle",
 		10,
 		IT_WEAPON,
-		WP_RAILGUN,
+		WP_MAUSER,
 		"",
 		"sound/weapons/mauser/mauserf1.wav"
 	},
@@ -1103,7 +1172,22 @@ Only in One Flag CTF games
 		"Sniper Scope",
 		10,
 		IT_WEAPON,
-		WP_RAILGUN,
+		WP_SNIPERRIFLE,
+		"",
+		""
+	},
+	{
+		"NOT_weapon_garandRifle",
+		"sound/misc/w_pkup.wav",
+		{ "models/weapons2/garand/garand.md3",
+		  "models/weapons2/garand/v_garand.md3",
+		  "models/weapons2/garand/pu_garand.md3",
+		  NULL },
+		"icons/iconw_garand_1",
+		"Snooper Base",
+		5,
+		IT_WEAPON,
+		WP_GARAND,
 		"",
 		""
 	},
@@ -1116,9 +1200,9 @@ Only in One Flag CTF games
 		  NULL },
 		"icons/iconw_garand_1",
 		"Snooper Rifle",
-		10,
+		5,
 		IT_WEAPON,
-		WP_RAILGUN,
+		WP_SNOOPERSCOPE,
 		"",
 		""
 	},
@@ -1133,7 +1217,7 @@ Only in One Flag CTF games
 		"FG42 Paratroop Rifle",
 		20,
 		IT_WEAPON,
-		WP_RAILGUN,
+		WP_FG42,
 		"",
 		""
 	},
@@ -1148,7 +1232,7 @@ Only in One Flag CTF games
 		"FG42 Scope",
 		10,
 		IT_WEAPON,
-		WP_RAILGUN,
+		WP_FG42SCOPE,
 		"",
 		""
 	},
@@ -1163,7 +1247,22 @@ Only in One Flag CTF games
 		"Panzerfaust",
 		4,
 		IT_WEAPON,
-		WP_ROCKET_LAUNCHER,
+		WP_PANZERFAUST,
+		"",
+		""
+	},
+	{
+		"weapon_rtcw_grenade",
+		"sound/misc/w_pkup.wav",
+		{ "models/weapons2/grenade/grenade.md3",
+		  "models/weapons2/grenade/v_grenade.md3",
+		  "models/weapons2/grenade/pu_grenade.md3",
+		  NULL },
+		"icons/iconw_grenade_1",
+		"Grenade",
+		4,
+		IT_WEAPON,
+		WP_RTCW_GRENADE,
 		"",
 		""
 	},
@@ -1178,7 +1277,7 @@ Only in One Flag CTF games
 		"Pineapple",
 		4,
 		IT_WEAPON,
-		WP_GRENADE_LAUNCHER,
+		WP_RTCW_PINEAPPLE,
 		"",
 		""
 	},
@@ -1193,7 +1292,7 @@ Only in One Flag CTF games
 		"Dynamite Weapon",
 		2,
 		IT_WEAPON,
-		WP_GRENADE_LAUNCHER,
+		WP_RTCW_DYNAMITE,
 		"",
 		""
 	},
@@ -1208,7 +1307,7 @@ Only in One Flag CTF games
 		"Venom",
 		100,
 		IT_WEAPON,
-		WP_BFG,
+		WP_VENOM,
 		"",
 		"sound/weapons/venom/venomf1.wav"
 	},
@@ -1223,7 +1322,7 @@ Only in One Flag CTF games
 		"Flamethrower",
 		100,
 		IT_WEAPON,
-		WP_LIGHTNING,
+		WP_FLAMETHROWER,
 		"",
 		""
 	},
@@ -1238,7 +1337,7 @@ Only in One Flag CTF games
 		"Tesla Gun",
 		100,
 		IT_WEAPON,
-		WP_LIGHTNING,
+		WP_TESLA,
 		"",
 		""
 	},
@@ -1250,7 +1349,7 @@ Only in One Flag CTF games
 		".45cal Rounds",
 		15,
 		IT_AMMO,
-		WP_PLASMAGUN,
+		WP_COLT,
 		"",
 		""
 	},
@@ -1262,7 +1361,7 @@ Only in One Flag CTF games
 		".45cal",
 		30,
 		IT_AMMO,
-		WP_PLASMAGUN,
+		WP_COLT,
 		"",
 		""
 	},
@@ -1274,7 +1373,7 @@ Only in One Flag CTF games
 		".45cal Box",
 		60,
 		IT_AMMO,
-		WP_PLASMAGUN,
+		WP_COLT,
 		"",
 		""
 	},
@@ -1286,7 +1385,7 @@ Only in One Flag CTF games
 		"7.92mm Rounds",
 		8,
 		IT_AMMO,
-		WP_RAILGUN,
+		WP_MAUSER,
 		"",
 		""
 	},
@@ -1298,7 +1397,7 @@ Only in One Flag CTF games
 		"7.92mm",
 		16,
 		IT_AMMO,
-		WP_RAILGUN,
+		WP_MAUSER,
 		"",
 		""
 	},
@@ -1310,7 +1409,7 @@ Only in One Flag CTF games
 		"7.92mm Box",
 		32,
 		IT_AMMO,
-		WP_RAILGUN,
+		WP_MAUSER,
 		"",
 		""
 	},
@@ -1322,7 +1421,7 @@ Only in One Flag CTF games
 		".30cal Rounds",
 		5,
 		IT_AMMO,
-		WP_RAILGUN,
+		WP_GARAND,
 		"",
 		""
 	},
@@ -1334,7 +1433,7 @@ Only in One Flag CTF games
 		".30cal",
 		10,
 		IT_AMMO,
-		WP_RAILGUN,
+		WP_GARAND,
 		"",
 		""
 	},
@@ -1346,7 +1445,7 @@ Only in One Flag CTF games
 		".30cal Box",
 		20,
 		IT_AMMO,
-		WP_RAILGUN,
+		WP_GARAND,
 		"",
 		""
 	},
@@ -1358,7 +1457,7 @@ Only in One Flag CTF games
 		"12.7mm",
 		50,
 		IT_AMMO,
-		WP_BFG,
+		WP_VENOM,
 		"",
 		""
 	},
@@ -1370,7 +1469,7 @@ Only in One Flag CTF games
 		"Pineapples",
 		4,
 		IT_AMMO,
-		WP_GRENADE_LAUNCHER,
+		WP_RTCW_PINEAPPLE,
 		"",
 		""
 	},
@@ -1382,7 +1481,7 @@ Only in One Flag CTF games
 		"Dynamite",
 		1,
 		IT_AMMO,
-		WP_GRENADE_LAUNCHER,
+		WP_RTCW_DYNAMITE,
 		"",
 		""
 	},
@@ -1394,7 +1493,7 @@ Only in One Flag CTF games
 		"Cell",
 		50,
 		IT_AMMO,
-		WP_LIGHTNING,
+		WP_TESLA,
 		"",
 		""
 	},
@@ -1406,7 +1505,7 @@ Only in One Flag CTF games
 		"Fuel",
 		50,
 		IT_AMMO,
-		WP_LIGHTNING,
+		WP_FLAMETHROWER,
 		"",
 		""
 	},
@@ -1418,7 +1517,7 @@ Only in One Flag CTF games
 		"Panzerfaust Rockets",
 		3,
 		IT_AMMO,
-		WP_ROCKET_LAUNCHER,
+		WP_PANZERFAUST,
 		"",
 		""
 	},
@@ -1651,6 +1750,128 @@ qboolean BG_IsRtcwItem( int itemIndex ) {
 	return qfalse;
 }
 
+qboolean BG_IsRtcwWeapon( int weapon ) {
+	return ( weapon >= WP_RTCW_KNIFE && weapon < WP_NUM_WEAPONS ) ? qtrue : qfalse;
+}
+
+qboolean BG_IsOneHandedRtcwWeapon( int weapon ) {
+	switch ( weapon ) {
+	case WP_RTCW_KNIFE:
+	case WP_LUGER:
+	case WP_SILENCER:
+	case WP_COLT:
+	case WP_RTCW_GRENADE:
+	case WP_RTCW_PINEAPPLE:
+		return qtrue;
+	default:
+		return qfalse;
+	}
+}
+
+qboolean BG_IsClipOnlyWeapon( int weapon ) {
+	switch ( weapon ) {
+	case WP_RTCW_GRENADE:
+	case WP_RTCW_PINEAPPLE:
+	case WP_RTCW_DYNAMITE:
+	case WP_TESLA:
+	case WP_FLAMETHROWER:
+		return qtrue;
+	default:
+		return qfalse;
+	}
+}
+
+qboolean BG_PlayerHasWeapon( const playerState_t *ps, int weapon ) {
+	if ( !ps || weapon <= WP_NONE || weapon >= MAX_WEAPONS ) {
+		return qfalse;
+	}
+	if ( weapon < 16 && ( ps->stats[STAT_WEAPONS] & ( 1 << weapon ) ) ) {
+		return qtrue;
+	}
+	return COM_BitCheck( ps->weapons, weapon );
+}
+
+void BG_GivePlayerWeapon( playerState_t *ps, int weapon ) {
+	if ( !ps || weapon <= WP_NONE || weapon >= MAX_WEAPONS ) {
+		return;
+	}
+	COM_BitSet( ps->weapons, weapon );
+	if ( weapon < 16 ) {
+		ps->stats[STAT_WEAPONS] |= ( 1 << weapon );
+	}
+}
+
+void BG_RemovePlayerWeapon( playerState_t *ps, int weapon ) {
+	if ( !ps || weapon <= WP_NONE || weapon >= MAX_WEAPONS ) {
+		return;
+	}
+	COM_BitClear( ps->weapons, weapon );
+	if ( weapon < 16 ) {
+		ps->stats[STAT_WEAPONS] &= ~( 1 << weapon );
+	}
+}
+
+int BG_FindAmmoForWeapon( int weapon ) {
+	switch ( weapon ) {
+	case WP_LUGER:
+	case WP_SILENCER:
+	case WP_MP40:
+	case WP_STEN:
+		return WP_LUGER;
+	case WP_COLT:
+	case WP_AKIMBO:
+	case WP_THOMPSON:
+		return WP_COLT;
+	case WP_MAUSER:
+	case WP_SNIPERRIFLE:
+	case WP_FG42:
+	case WP_FG42SCOPE:
+		return WP_MAUSER;
+	case WP_GARAND:
+	case WP_SNOOPERSCOPE:
+		return WP_GARAND;
+	default:
+		if ( weapon < 0 || weapon >= MAX_WEAPONS ) {
+			return WP_NONE;
+		}
+		return weapon;
+	}
+}
+
+int BG_FindClipForWeapon( int weapon ) {
+	switch ( weapon ) {
+	case WP_SILENCER:
+		return WP_LUGER;
+	case WP_SNIPERRIFLE:
+		return WP_MAUSER;
+	case WP_SNOOPERSCOPE:
+		return WP_GARAND;
+	case WP_FG42SCOPE:
+		return WP_FG42;
+	default:
+		if ( weapon < 0 || weapon >= MAX_WEAPONS ) {
+			return WP_NONE;
+		}
+		return weapon;
+	}
+}
+
+qboolean BG_AkimboFireSequence( int weapon, int akimboClip, int coltClip ) {
+	if ( weapon != WP_AKIMBO ) {
+		return qfalse;
+	}
+	if ( !akimboClip ) {
+		return qfalse;
+	}
+	if ( !coltClip ) {
+		return qtrue;
+	}
+	if ( ( akimboClip + coltClip ) & 1 ) {
+		return qfalse;
+	}
+	return qtrue;
+}
+
 
 /*
 ==============
@@ -1779,9 +2000,42 @@ qboolean BG_CanItemBeGrabbed( int gametype, const entityState_t *ent, const play
 
 	switch( item->giType ) {
 	case IT_WEAPON:
+		if ( BG_IsRtcwWeapon( item->giTag ) ) {
+			int checkWeap = item->giTag;
+			int ammoWeap = BG_FindAmmoForWeapon( checkWeap );
+			if ( checkWeap == WP_COLT && BG_PlayerHasWeapon( ps, WP_COLT ) ) {
+				checkWeap = WP_AKIMBO;
+			}
+			if ( BG_PlayerHasWeapon( ps, checkWeap ) ) {
+				if ( BG_IsClipOnlyWeapon( checkWeap ) ) {
+					if ( ps->ammoclip[ammoWeap] >= ammoTable[ammoWeap].maxclip ) {
+						return qfalse;
+					}
+				} else if ( ps->ammo[ammoWeap] >= ammoTable[ammoWeap].maxammo ) {
+					return qfalse;
+				}
+			}
+		}
 		return qtrue;	// weapons are always picked up
 
 	case IT_AMMO:
+		if ( ps->stats[STAT_RTCW_MODE] && item->classname && !Q_stricmp( item->classname, "ammo_grenades" ) ) {
+			if ( ps->ammoclip[WP_RTCW_GRENADE] >= ammoTable[WP_RTCW_GRENADE].maxclip ) {
+				return qfalse;
+			}
+			return qtrue;
+		}
+		if ( BG_IsRtcwWeapon( item->giTag ) ) {
+			int ammoWeap = BG_FindAmmoForWeapon( item->giTag );
+			if ( BG_IsClipOnlyWeapon( ammoWeap ) ) {
+				if ( ps->ammoclip[ammoWeap] >= ammoTable[ammoWeap].maxclip ) {
+					return qfalse;
+				}
+			} else if ( ps->ammo[ammoWeap] >= ammoTable[ammoWeap].maxammo ) {
+				return qfalse;
+			}
+			return qtrue;
+		}
 		if ( ps->ammo[ item->giTag ] >= 200 ) {
 			return qfalse;		// can't hold any more
 		}
@@ -2191,7 +2445,14 @@ char *eventnames[] = {
 	"EV_SPARKS",
 	"EV_SPARKS_ELECTRIC",
 	"EV_GUNSPARKS",
-	"EV_DUST"
+	"EV_DUST",
+	"EV_EMPTYCLIP",
+	"EV_FILL_CLIP",
+	"EV_WEAP_OVERHEAT",
+	"EV_FIRE_WEAPONB",
+	"EV_FIRE_WEAPON_LASTSHOT",
+	"EV_NOFIRE_UNDERWATER",
+	"EV_VENOM"
 
 };
 

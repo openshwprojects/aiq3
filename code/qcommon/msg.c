@@ -1081,7 +1081,7 @@ netField_t	playerStateFields[] =
 { PSF(events[1]), 8 },
 { PSF(pm_flags), 16 },
 { PSF(groundEntityNum), GENTITYNUM_BITS },
-{ PSF(weaponstate), 4 },
+{ PSF(weaponstate), 6 },
 { PSF(eFlags), 24 },
 { PSF(externalEvent), 10 },
 { PSF(gravity), 16 },
@@ -1101,13 +1101,20 @@ netField_t	playerStateFields[] =
 { PSF(eventParms[0]), 8 },
 { PSF(eventParms[1]), 8 },
 { PSF(clientNum), 8 },
-{ PSF(weapon), 5 },
+{ PSF(weapon), 8 },
 { PSF(viewangles[2]), 0 },
 { PSF(grapplePoint[0]), 0 },
 { PSF(grapplePoint[1]), 0 },
 { PSF(grapplePoint[2]), 0 },
 { PSF(jumppad_ent), GENTITYNUM_BITS },
-{ PSF(loopSound), 16 }
+{ PSF(loopSound), 16 },
+{ PSF(weapons[0]), 32 },
+{ PSF(weapons[1]), 32 },
+{ PSF(curWeapHeat), 8 },
+{ PSF(weaponDelay), -16 },
+{ PSF(venomTime), -16 },
+{ PSF(weapAnim), 10 },
+{ PSF(aimSpreadScale), 8 }
 };
 
 /*
@@ -1117,11 +1124,13 @@ MSG_WriteDeltaPlayerstate
 =============
 */
 void MSG_WriteDeltaPlayerstate( msg_t *msg, struct playerState_s *from, struct playerState_s *to ) {
-	int				i;
+	int				i, j;
 	playerState_t	dummy;
 	int				statsbits;
 	int				persistantbits;
-	int				ammobits;
+	int				ammobits[4];
+	int				clipbits[4];
+	int				hasAmmoChange, hasClipChange;
 	int				powerupbits;
 	int				numFields;
 	netField_t		*field;
@@ -1198,10 +1207,20 @@ void MSG_WriteDeltaPlayerstate( msg_t *msg, struct playerState_s *from, struct p
 			persistantbits |= 1<<i;
 		}
 	}
-	ammobits = 0;
-	for (i=0 ; i<MAX_WEAPONS ; i++) {
-		if (to->ammo[i] != from->ammo[i]) {
-			ammobits |= 1<<i;
+	hasAmmoChange = 0;
+	hasClipChange = 0;
+	for ( j = 0 ; j < 4 ; j++ ) {
+		ammobits[j] = 0;
+		clipbits[j] = 0;
+		for ( i = 0 ; i < 16 ; i++ ) {
+			if ( to->ammo[i + j * 16] != from->ammo[i + j * 16] ) {
+				ammobits[j] |= 1 << i;
+				hasAmmoChange = 1;
+			}
+			if ( to->ammoclip[i + j * 16] != from->ammoclip[i + j * 16] ) {
+				clipbits[j] |= 1 << i;
+				hasClipChange = 1;
+			}
 		}
 	}
 	powerupbits = 0;
@@ -1211,7 +1230,7 @@ void MSG_WriteDeltaPlayerstate( msg_t *msg, struct playerState_s *from, struct p
 		}
 	}
 
-	if (!statsbits && !persistantbits && !ammobits && !powerupbits) {
+	if (!statsbits && !persistantbits && !hasAmmoChange && !hasClipChange && !powerupbits) {
 		MSG_WriteBits( msg, 0, 1 );	// no change
 		oldsize += 4;
 		return;
@@ -1240,12 +1259,40 @@ void MSG_WriteDeltaPlayerstate( msg_t *msg, struct playerState_s *from, struct p
 	}
 
 
-	if ( ammobits ) {
+	if ( hasAmmoChange ) {
 		MSG_WriteBits( msg, 1, 1 );	// changed
-		MSG_WriteBits( msg, ammobits, MAX_WEAPONS );
-		for (i=0 ; i<MAX_WEAPONS ; i++)
-			if (ammobits & (1<<i) )
-				MSG_WriteShort (msg, to->ammo[i]);
+		for ( j = 0 ; j < 4 ; j++ ) {
+			if ( ammobits[j] ) {
+				MSG_WriteBits( msg, 1, 1 );
+				MSG_WriteShort( msg, ammobits[j] );
+				for ( i = 0 ; i < 16 ; i++ ) {
+					if ( ammobits[j] & ( 1 << i ) ) {
+						MSG_WriteShort( msg, to->ammo[i + j * 16] );
+					}
+				}
+			} else {
+				MSG_WriteBits( msg, 0, 1 );
+			}
+		}
+	} else {
+		MSG_WriteBits( msg, 0, 1 );	// no change
+	}
+
+	if ( hasClipChange ) {
+		MSG_WriteBits( msg, 1, 1 );	// changed
+		for ( j = 0 ; j < 4 ; j++ ) {
+			if ( clipbits[j] ) {
+				MSG_WriteBits( msg, 1, 1 );
+				MSG_WriteShort( msg, clipbits[j] );
+				for ( i = 0 ; i < 16 ; i++ ) {
+					if ( clipbits[j] & ( 1 << i ) ) {
+						MSG_WriteShort( msg, to->ammoclip[i + j * 16] );
+					}
+				}
+			} else {
+				MSG_WriteBits( msg, 0, 1 );
+			}
+		}
 	} else {
 		MSG_WriteBits( msg, 0, 1 );	// no change
 	}
@@ -1376,11 +1423,32 @@ void MSG_ReadDeltaPlayerstate (msg_t *msg, playerState_t *from, playerState_t *t
 
 		// parse ammo
 		if ( MSG_ReadBits( msg, 1 ) ) {
+			int j;
 			LOG("PS_AMMO");
-			bits = MSG_ReadBits (msg, MAX_WEAPONS);
-			for (i=0 ; i<MAX_WEAPONS ; i++) {
-				if (bits & (1<<i) ) {
-					to->ammo[i] = MSG_ReadShort(msg);
+			for ( j = 0 ; j < 4 ; j++ ) {
+				if ( MSG_ReadBits( msg, 1 ) ) {
+					bits = MSG_ReadShort( msg );
+					for ( i = 0 ; i < 16 ; i++ ) {
+						if ( bits & ( 1 << i ) ) {
+							to->ammo[i + j * 16] = MSG_ReadShort( msg );
+						}
+					}
+				}
+			}
+		}
+
+		// parse ammoclip
+		if ( MSG_ReadBits( msg, 1 ) ) {
+			int j;
+			LOG("PS_AMMOCLIP");
+			for ( j = 0 ; j < 4 ; j++ ) {
+				if ( MSG_ReadBits( msg, 1 ) ) {
+					bits = MSG_ReadShort( msg );
+					for ( i = 0 ; i < 16 ; i++ ) {
+						if ( bits & ( 1 << i ) ) {
+							to->ammoclip[i + j * 16] = MSG_ReadShort( msg );
+						}
+					}
 				}
 			}
 		}

@@ -277,8 +277,25 @@ void Cmd_Give_f (gentity_t *ent)
 
 	if (give_all || Q_stricmp(name, "weapons") == 0)
 	{
-		ent->client->ps.stats[STAT_WEAPONS] = (1 << WP_NUM_WEAPONS) - 1 - 
-			( 1 << WP_GRAPPLING_HOOK ) - ( 1 << WP_NONE );
+		if ( G_IsRtcwArchive() ) {
+			for ( i = WP_RTCW_KNIFE ; i < WP_NUM_WEAPONS ; i++ ) {
+				BG_GivePlayerWeapon( &ent->client->ps, i );
+				if ( ammoTable[i].maxclip > 0 ) {
+					ent->client->ps.ammoclip[BG_FindClipForWeapon( i )] = ammoTable[i].maxclip;
+				}
+			}
+		} else {
+#ifdef MISSIONPACK
+			int maxQ3Weap = WP_CHAINGUN;
+#else
+			int maxQ3Weap = WP_BFG;
+#endif
+			for ( i = WP_GAUNTLET ; i <= maxQ3Weap ; i++ ) {
+				if ( i != WP_GRAPPLING_HOOK ) {
+					BG_GivePlayerWeapon( &ent->client->ps, i );
+				}
+			}
+		}
 		if (!give_all)
 			return;
 	}
@@ -287,6 +304,9 @@ void Cmd_Give_f (gentity_t *ent)
 	{
 		for ( i = 0 ; i < MAX_WEAPONS ; i++ ) {
 			ent->client->ps.ammo[i] = 999;
+			if ( BG_IsRtcwWeapon( i ) && ammoTable[i].maxclip > 0 ) {
+				ent->client->ps.ammoclip[BG_FindClipForWeapon( i )] = ammoTable[i].maxclip;
+			}
 		}
 		if (!give_all)
 			return;

@@ -58,27 +58,36 @@ GAUNTLET
 */
 
 void Weapon_Gauntlet( gentity_t *ent ) {
-	if ( G_IsRtcwArchive() ) {
-		trace_t		tr;
-		vec3_t		end;
-		gentity_t	*traceEnt;
-		gentity_t	*tent;
+	(void)ent;
+}
 
-		AngleVectors( ent->client->ps.viewangles, forward, right, up );
-		CalcMuzzlePoint( ent, forward, right, up, muzzle );
-		VectorMA( muzzle, 48, forward, end );
-		trap_Trace( &tr, muzzle, NULL, NULL, end, ent->s.number, MASK_SHOT );
-		if ( tr.fraction < 1.0f && !( tr.surfaceFlags & SURF_NOIMPACT ) ) {
-			traceEnt = &g_entities[tr.entityNum];
-			if ( traceEnt->takedamage ) {
-				G_Damage( traceEnt, ent, ent, forward, tr.endpos, 20 * s_quadFactor, 0, MOD_GAUNTLET );
-			} else {
-				SnapVectorTowards( tr.endpos, muzzle );
-				tent = G_TempEntity( tr.endpos, EV_MISSILE_MISS );
+static void Weapon_RtcwKnife( gentity_t *ent ) {
+	trace_t		tr;
+	vec3_t		end;
+	gentity_t	*traceEnt;
+	gentity_t	*tent;
+
+	AngleVectors( ent->client->ps.viewangles, forward, right, up );
+	VectorCopy( ent->s.pos.trBase, muzzle );
+	muzzle[2] += ent->client->ps.viewheight;
+	VectorMA( muzzle, 48, forward, end );
+	trap_Trace( &tr, muzzle, NULL, NULL, end, ent->s.number, MASK_SHOT );
+	if ( tr.fraction < 1.0f && !( tr.surfaceFlags & SURF_NOIMPACT ) ) {
+		traceEnt = &g_entities[tr.entityNum];
+		if ( traceEnt->takedamage ) {
+			G_Damage( traceEnt, ent, ent, forward, tr.endpos, (int)( 20 * s_quadFactor ), 0, MOD_GAUNTLET );
+			if ( traceEnt->client ) {
+				tent = G_TempEntity( tr.endpos, EV_MISSILE_HIT );
+				tent->s.otherEntityNum = traceEnt->s.number;
 				tent->s.eventParm = DirToByte( tr.plane.normal );
-				tent->s.weapon = WP_GAUNTLET;
+				tent->s.weapon = WP_RTCW_KNIFE;
+				return;
 			}
 		}
+		SnapVectorTowards( tr.endpos, muzzle );
+		tent = G_TempEntity( tr.endpos, EV_MISSILE_MISS );
+		tent->s.eventParm = DirToByte( tr.plane.normal );
+		tent->s.weapon = WP_RTCW_KNIFE;
 	}
 }
 
@@ -857,31 +866,91 @@ void FireWeapon( gentity_t *ent ) {
 	CalcMuzzlePointOrigin ( ent, ent->client->oldOrigin, forward, right, up, muzzle );
 
 	// fire the specific weapon
-	if ( G_IsRtcwArchive() ) {
+	if ( BG_IsRtcwWeapon( ent->s.weapon ) ) {
+		float spreadScale = (float)ent->client->ps.aimSpreadScale / 255.0f;
+
+		VectorCopy( ent->s.pos.trBase, muzzle );
+		muzzle[2] += ent->client->ps.viewheight;
+
 		switch ( ent->s.weapon ) {
-		case WP_GAUNTLET:
-			Weapon_Gauntlet( ent );
+		case WP_LUGER:
+		case WP_SILENCER:
+		case WP_COLT:
+		case WP_AKIMBO:
+			spreadScale += 0.4f;
+			break;
+		case WP_PANZERFAUST:
+			spreadScale += 0.3f;
+			break;
+		default:
+			spreadScale += 0.15f;
+			break;
+		}
+		if ( spreadScale > 1.0f ) {
+			spreadScale = 1.0f;
+		}
+
+		switch ( ent->s.weapon ) {
+		case WP_RTCW_KNIFE:
+			Weapon_RtcwKnife( ent );
 			return;
-		case WP_MACHINEGUN: // Luger / Colt
-			Bullet_Fire( ent, 150, 18, MOD_MACHINEGUN );
+		case WP_LUGER:
+			Bullet_Fire( ent, 600.0f * spreadScale, 18, MOD_MACHINEGUN );
 			return;
-		case WP_SHOTGUN: // MP40
-			Bullet_Fire( ent, 250, 14, MOD_MACHINEGUN );
+		case WP_SILENCER:
+			Bullet_Fire( ent, 900.0f * spreadScale, 18, MOD_MACHINEGUN );
 			return;
-		case WP_PLASMAGUN: // Thompson
-			Bullet_Fire( ent, 250, 18, MOD_MACHINEGUN );
+		case WP_COLT:
+		case WP_AKIMBO:
+			Bullet_Fire( ent, 700.0f * spreadScale, 22, MOD_MACHINEGUN );
 			return;
-		case WP_GRAPPLING_HOOK: // Sten
-			Bullet_Fire( ent, 200, 14, MOD_MACHINEGUN );
+		case WP_MP40:
+			Bullet_Fire( ent, 500.0f * spreadScale, 14, MOD_MACHINEGUN );
 			return;
-		case WP_RAILGUN: // Mauser Rifle
-			Bullet_Fire( ent, 50, 80, MOD_RAILGUN );
+		case WP_THOMPSON:
+			Bullet_Fire( ent, 600.0f * spreadScale, 18, MOD_MACHINEGUN );
 			return;
-		case WP_BFG: // Venom
-			Bullet_Fire( ent, 400, 20, MOD_MACHINEGUN );
+		case WP_STEN:
+			Bullet_Fire( ent, 350.0f * spreadScale, 16, MOD_MACHINEGUN );
+			return;
+		case WP_MAUSER:
+			Bullet_Fire( ent, 400.0f * spreadScale, 40, MOD_RAILGUN );
+			return;
+		case WP_SNIPERRIFLE:
+			Bullet_Fire( ent, 150.0f * spreadScale, 80, MOD_RAILGUN );
+			return;
+		case WP_GARAND:
+			Bullet_Fire( ent, 400.0f * spreadScale, 35, MOD_RAILGUN );
+			return;
+		case WP_SNOOPERSCOPE:
+			Bullet_Fire( ent, 120.0f * spreadScale, 75, MOD_RAILGUN );
+			return;
+		case WP_FG42:
+			Bullet_Fire( ent, 500.0f * spreadScale, 20, MOD_RAILGUN );
+			return;
+		case WP_FG42SCOPE:
+			Bullet_Fire( ent, 150.0f * spreadScale, 30, MOD_RAILGUN );
+			return;
+		case WP_VENOM:
+			Bullet_Fire( ent, 800.0f * spreadScale, 20, MOD_MACHINEGUN );
+			return;
+		case WP_PANZERFAUST:
+			CalcMuzzlePointOrigin( ent, ent->client->oldOrigin, forward, right, up, muzzle );
+			Weapon_RocketLauncher_Fire( ent );
+			return;
+		case WP_RTCW_GRENADE:
+		case WP_RTCW_PINEAPPLE:
+		case WP_RTCW_DYNAMITE:
+			CalcMuzzlePointOrigin( ent, ent->client->oldOrigin, forward, right, up, muzzle );
+			weapon_grenadelauncher_fire( ent );
+			return;
+		case WP_FLAMETHROWER:
+		case WP_TESLA:
+			CalcMuzzlePointOrigin( ent, ent->client->oldOrigin, forward, right, up, muzzle );
+			Weapon_LightningFire( ent );
 			return;
 		default:
-			break;
+			return;
 		}
 	}
 

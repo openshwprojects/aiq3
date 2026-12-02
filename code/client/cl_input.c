@@ -281,6 +281,10 @@ static void IN_ActivateDown( void ) {
 static void IN_ActivateUp( void ) {
 }
 
+static void IN_ReloadOnce( void ) {
+	in_buttons[12].wasPressed = qtrue;
+}
+
 
 //==========================================================================
 
@@ -1007,6 +1011,9 @@ void CL_InitInput( void ) {
 	Cmd_AddCommand ("-mlook", IN_MLookUp);
 	Cmd_AddCommand ("+activate", IN_ActivateDown);
 	Cmd_AddCommand ("-activate", IN_ActivateUp);
+	Cmd_AddCommand ("+reload", IN_Button12Down);
+	Cmd_AddCommand ("-reload", IN_Button12Up);
+	Cmd_AddCommand ("reload", IN_ReloadOnce);
 
 #ifdef USE_VOIP
 	Cmd_AddCommand ("+voiprecord", IN_VoipRecordDown);
@@ -1088,6 +1095,9 @@ void CL_ShutdownInput(void)
 	Cmd_RemoveCommand("-mlook");
 	Cmd_RemoveCommand("+activate");
 	Cmd_RemoveCommand("-activate");
+	Cmd_RemoveCommand("+reload");
+	Cmd_RemoveCommand("-reload");
+	Cmd_RemoveCommand("reload");
 
 #ifdef USE_VOIP
 	Cmd_RemoveCommand("+voiprecord");

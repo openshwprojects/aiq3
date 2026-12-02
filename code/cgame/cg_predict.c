@@ -208,6 +208,13 @@ Generates cg.predictedPlayerState by interpolating between
 cg.snap->player_state and cg.nextFrame->player_state
 ========================
 */
+static void CG_SyncPredictedWeaponState( playerState_t *ps ) {
+	if ( ps->weapon > 0 && ps->weapon < MAX_WEAPONS && ammoTable[ps->weapon].maxHeat > 0 ) {
+		ps->weapHeat[ps->weapon] = ( ps->curWeapHeat * ammoTable[ps->weapon].maxHeat + 127 ) / 255;
+	}
+	ps->aimSpreadScaleFloat = (float)ps->aimSpreadScale;
+}
+
 static void CG_InterpolatePlayerState( qboolean grabAngles ) {
 	float			f;
 	int				i;
@@ -219,6 +226,7 @@ static void CG_InterpolatePlayerState( qboolean grabAngles ) {
 	next = cg.nextSnap;
 
 	*out = cg.snap->ps;
+	CG_SyncPredictedWeaponState( out );
 
 	// if we are still allowing local input, short circuit the view angles
 	if ( grabAngles ) {
@@ -321,9 +329,21 @@ static void CG_TouchItem( centity_t *cent ) {
 
 	// if it's a weapon, give them some predicted ammo so the autoswitch will work
 	if ( item->giType == IT_WEAPON ) {
-		cg.predictedPlayerState.stats[ STAT_WEAPONS ] |= 1 << item->giTag;
-		if ( !cg.predictedPlayerState.ammo[ item->giTag ] ) {
-			cg.predictedPlayerState.ammo[ item->giTag ] = 1;
+		int weapTag = item->giTag;
+		if ( weapTag == WP_COLT && BG_PlayerHasWeapon( &cg.predictedPlayerState, WP_COLT ) ) {
+			weapTag = WP_AKIMBO;
+		}
+		BG_GivePlayerWeapon( &cg.predictedPlayerState, weapTag );
+		if ( BG_IsRtcwWeapon( weapTag ) ) {
+			int ammoIdx = BG_FindAmmoForWeapon( weapTag );
+			int clipIdx = BG_FindClipForWeapon( weapTag );
+			if ( !cg.predictedPlayerState.ammoclip[clipIdx] && !cg.predictedPlayerState.ammo[ammoIdx] ) {
+				cg.predictedPlayerState.ammoclip[clipIdx] = 1;
+			}
+		} else {
+			if ( !cg.predictedPlayerState.ammo[weapTag] ) {
+				cg.predictedPlayerState.ammo[weapTag] = 1;
+			}
 		}
 	}
 }
@@ -499,6 +519,7 @@ void CG_PredictPlayerState( void ) {
 		cg.predictedPlayerState = cg.snap->ps;
 		cg.physicsTime = cg.snap->serverTime;
 	}
+	CG_SyncPredictedWeaponState( &cg.predictedPlayerState );
 
 	if ( pmove_msec.integer < 8 ) {
 		trap_Cvar_Set("pmove_msec", "8");
