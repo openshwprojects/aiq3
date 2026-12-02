@@ -480,6 +480,8 @@ typedef struct weaponInfo_s {
 	sfxHandle_t		spinupSound;
 	sfxHandle_t		spindownSound;
 	sfxHandle_t		switchSound;
+	sfxHandle_t		lastShotSound;
+	sfxHandle_t		flashEchoSound;
 } weaponInfo_t;
 
 
@@ -591,10 +593,16 @@ typedef struct {
 	refdef_t	refdef;
 	vec3_t		refdefViewAngles;		// will be converted to refdef.viewaxis
 
-	// zoom key
+	// zoom key & RTCW optical scopes / weapon recoil kick
 	qboolean	zoomed;
 	int			zoomTime;
 	float		zoomSensitivity;
+	float		zoomval;
+	int			lastScopedWeapon;
+	vec3_t		kickAVel;
+	vec3_t		kickAngles;
+	float		recoilPitch;
+	float		recoilPitchAngle;
 
 	// information screen text during loading
 	char		infoScreenText[MAX_STRING_CHARS];
@@ -797,6 +805,8 @@ typedef struct {
 	qhandle_t	connectionShader;
 
 	qhandle_t	selectShader;
+	qhandle_t	reticleShaderSimpleQ;
+	qhandle_t	snooperShaderSimple;
 	qhandle_t	viewBloodShader;
 	qhandle_t	tracerShader;
 	qhandle_t	crosshairShader[NUM_CROSSHAIRS];
@@ -1342,6 +1352,9 @@ void CG_TestModelNextSkin_f (void);
 void CG_TestModelPrevSkin_f (void);
 void CG_ZoomDown_f( void );
 void CG_ZoomUp_f( void );
+void CG_ZoomIn_f( void );
+void CG_ZoomOut_f( void );
+void CG_WeaponFireRecoil( int weapon );
 void CG_AddBufferedSound( sfxHandle_t sfx);
 
 void CG_DrawActiveFrame( int serverTime, stereoFrame_t stereoView, qboolean demoPlayback );

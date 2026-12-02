@@ -307,6 +307,127 @@ static void CG_StepOffset( void ) {
 	}
 }
 
+#define ZOOM_PITCH_FREQUENCY		0.7f
+#define ZOOM_PITCH_AMPLITUDE		0.18f
+#define ZOOM_PITCH_MIN_AMPLITUDE	0.10f
+#define ZOOM_YAW_FREQUENCY			0.45f
+#define ZOOM_YAW_AMPLITUDE			0.22f
+#define ZOOM_YAW_MIN_AMPLITUDE		0.10f
+
+static void CG_KickAngles( void ) {
+	const vec3_t centerSpeed = { 2400.0f, 2400.0f, 2400.0f };
+	const float recoilCenterSpeed = 200.0f;
+	const float recoilIgnoreCutoff = 15.0f;
+	const float recoilMaxSpeed = 50.0f;
+	const vec3_t maxKickAngles = { 10.0f, 10.0f, 10.0f };
+	float idealCenterSpeed, kickChange, ft;
+	int i, frametime, t;
+
+	cg.recoilPitchAngle = 0.0f;
+	for ( t = cg.frametime; t > 0; t -= 20 ) {
+		frametime = ( t > 20 ) ? 20 : t;
+		ft = (float)frametime * 0.001f;
+
+		for ( i = 0; i < 3; i++ ) {
+			if ( cg.kickAVel[i] || cg.kickAngles[i] ) {
+				if ( cg.kickAngles[i] && frametime ) {
+					idealCenterSpeed = -( 2.0f * ( cg.kickAngles[i] > 0.0f ) - 1.0f ) * centerSpeed[i];
+					cg.kickAVel[i] += idealCenterSpeed * ft;
+				}
+				kickChange = cg.kickAVel[i] * ft;
+				if ( cg.kickAngles[i] && ( cg.kickAngles[i] < 0.0f ) != ( kickChange < 0.0f ) ) {
+					kickChange *= 0.06f;
+				}
+				if ( !cg.kickAngles[i] || ( ( cg.kickAngles[i] + kickChange ) < 0.0f ) == ( cg.kickAngles[i] < 0.0f ) ) {
+					cg.kickAngles[i] += kickChange;
+					if ( !cg.kickAngles[i] && frametime ) {
+						cg.kickAVel[i] = 0.0f;
+					} else if ( fabs( cg.kickAngles[i] ) > maxKickAngles[i] ) {
+						cg.kickAngles[i] = maxKickAngles[i] * ( ( 2.0f * ( cg.kickAngles[i] > 0.0f ) ) - 1.0f );
+						cg.kickAVel[i] = 0.0f;
+					}
+				} else {
+					cg.kickAngles[i] = 0.0f;
+					cg.kickAVel[i] = 0.0f;
+				}
+			}
+		}
+
+		if ( cg.recoilPitch ) {
+			if ( fabs( cg.recoilPitch ) > recoilMaxSpeed ) {
+				cg.recoilPitch = ( cg.recoilPitch > 0.0f ) ? recoilMaxSpeed : -recoilMaxSpeed;
+			}
+			if ( frametime ) {
+				idealCenterSpeed = -( 2.0f * ( cg.recoilPitch > 0.0f ) - 1.0f ) * recoilCenterSpeed * ft;
+				if ( fabs( idealCenterSpeed ) < fabs( cg.recoilPitch ) ) {
+					cg.recoilPitch += idealCenterSpeed;
+				} else {
+					cg.recoilPitch = 0.0f;
+				}
+			}
+		}
+		if ( fabs( cg.recoilPitch ) > recoilIgnoreCutoff ) {
+			cg.recoilPitchAngle += cg.recoilPitch * ft;
+		}
+	}
+}
+
+void CG_WeaponFireRecoil( int weapon ) {
+	float pitchRecoilAdd = 0.0f;
+	float pitchAdd = 0.0f;
+	float yawRandom = 0.0f;
+	vec3_t recoil;
+
+	switch ( weapon ) {
+	case WP_MAUSER:
+	case WP_GARAND:
+		pitchAdd = 2.0f;
+		yawRandom = 1.0f;
+		break;
+	case WP_SNIPERRIFLE:
+	case WP_SNOOPERSCOPE:
+		pitchAdd = 0.7f;
+		yawRandom = 0.25f;
+		break;
+	case WP_FG42SCOPE:
+	case WP_FG42:
+	case WP_MP40:
+	case WP_THOMPSON:
+	case WP_STEN:
+		pitchAdd = ( 1.0f + (float)( rand() % 3 ) ) * 0.3f;
+		yawRandom = 0.6f;
+		break;
+	case WP_VENOM:
+		pitchAdd = ( (float)( rand() % 5 ) - 2.0f ) * 0.5f;
+		yawRandom = 1.0f;
+		break;
+	default:
+		return;
+	}
+
+	recoil[YAW] = crandom() * yawRandom;
+	recoil[ROLL] = -recoil[YAW];
+	recoil[PITCH] = -pitchAdd;
+	VectorScale( recoil, 30.0f, recoil );
+	VectorCopy( recoil, cg.kickAVel );
+	cg.recoilPitch -= pitchRecoilAdd;
+}
+
+static void CG_ZoomSway( void ) {
+	float spreadfrac, phase;
+
+	if ( !cg.zoomval ) {
+		return;
+	}
+	spreadfrac = (float)cg.predictedPlayerState.aimSpreadScale / 255.0f;
+
+	phase = ( cg.time * 0.001f ) * ZOOM_PITCH_FREQUENCY * M_PI * 2.0f;
+	cg.refdefViewAngles[PITCH] += ZOOM_PITCH_AMPLITUDE * sin( phase ) * ( spreadfrac + ZOOM_PITCH_MIN_AMPLITUDE );
+
+	phase = ( cg.time * 0.001f ) * ZOOM_YAW_FREQUENCY * M_PI * 2.0f;
+	cg.refdefViewAngles[YAW] += ZOOM_YAW_AMPLITUDE * sin( phase ) * ( spreadfrac + ZOOM_YAW_MIN_AMPLITUDE );
+}
+
 /*
 ===============
 CG_OffsetFirstPersonView
@@ -339,6 +460,9 @@ static void CG_OffsetFirstPersonView( void ) {
 		origin[2] += cg.predictedPlayerState.viewheight;
 		return;
 	}
+
+	CG_KickAngles();
+	VectorAdd( angles, cg.kickAngles, angles );
 
 	// add angles based on damage kick
 	if ( cg.damageTime ) {
@@ -423,6 +547,7 @@ static void CG_OffsetFirstPersonView( void ) {
 
 	// add step offset
 	CG_StepOffset();
+	CG_ZoomSway();
 
 	// pivot the eye based on a neck length
 #if 0
@@ -456,6 +581,83 @@ void CG_ZoomUp_f( void ) {
 	cg.zoomTime = cg.time;
 }
 
+static void CG_UpdateScopeZoom( void ) {
+	int weap = cg.predictedPlayerState.weapon;
+
+	if ( cg.predictedPlayerState.stats[STAT_HEALTH] <= 0 ) {
+		cg.zoomval = 0.0f;
+		cg.lastScopedWeapon = WP_NONE;
+		return;
+	}
+
+	if ( weap != cg.lastScopedWeapon ) {
+		if ( weap == WP_SNIPERRIFLE ) {
+			cg.zoomval = 20.0f;
+			cg.zoomTime = cg.time;
+		} else if ( weap == WP_SNOOPERSCOPE ) {
+			cg.zoomval = 50.0f;
+			cg.zoomTime = cg.time;
+		} else if ( weap == WP_FG42SCOPE ) {
+			cg.zoomval = 55.0f;
+			cg.zoomTime = cg.time;
+		} else {
+			cg.zoomval = 0.0f;
+			cg.zoomTime = cg.time;
+		}
+		cg.lastScopedWeapon = weap;
+	}
+}
+
+void CG_ZoomIn_f( void ) {
+	int weap;
+	if ( !cg.snap ) {
+		return;
+	}
+	weap = cg.predictedPlayerState.weapon;
+	CG_UpdateScopeZoom();
+	if ( weap == WP_SNIPERRIFLE ) {
+		cg.zoomval -= 4.0f;
+		if ( cg.zoomval < 4.0f ) {
+			cg.zoomval = 4.0f;
+		}
+	} else if ( weap == WP_SNOOPERSCOPE ) {
+		cg.zoomval -= 10.0f;
+		if ( cg.zoomval < 20.0f ) {
+			cg.zoomval = 20.0f;
+		}
+	} else if ( weap == WP_FG42SCOPE ) {
+		cg.zoomval -= 10.0f;
+		if ( cg.zoomval < 35.0f ) {
+			cg.zoomval = 35.0f;
+		}
+	}
+}
+
+void CG_ZoomOut_f( void ) {
+	int weap;
+	if ( !cg.snap ) {
+		return;
+	}
+	weap = cg.predictedPlayerState.weapon;
+	CG_UpdateScopeZoom();
+	if ( weap == WP_SNIPERRIFLE ) {
+		cg.zoomval += 4.0f;
+		if ( cg.zoomval > 20.0f ) {
+			cg.zoomval = 20.0f;
+		}
+	} else if ( weap == WP_SNOOPERSCOPE ) {
+		cg.zoomval += 10.0f;
+		if ( cg.zoomval > 60.0f ) {
+			cg.zoomval = 60.0f;
+		}
+	} else if ( weap == WP_FG42SCOPE ) {
+		cg.zoomval += 10.0f;
+		if ( cg.zoomval > 55.0f ) {
+			cg.zoomval = 55.0f;
+		}
+	}
+}
+
 
 /*
 ====================
@@ -477,6 +679,8 @@ static int CG_CalcFov( void ) {
 	float	f;
 	int		inwater;
 
+	CG_UpdateScopeZoom();
+
 	if ( cg.predictedPlayerState.pm_type == PM_INTERMISSION ) {
 		// if in intermission, use a fixed value
 		fov_x = 90;
@@ -494,25 +698,29 @@ static int CG_CalcFov( void ) {
 			}
 		}
 
-		// account for zooms
-		zoomFov = cg_zoomFov.value;
-		if ( zoomFov < 1 ) {
-			zoomFov = 1;
-		} else if ( zoomFov > 160 ) {
-			zoomFov = 160;
-		}
-
-		if ( cg.zoomed ) {
-			f = ( cg.time - cg.zoomTime ) / (float)ZOOM_TIME;
-			if ( f > 1.0 ) {
-				fov_x = zoomFov;
-			} else {
-				fov_x = fov_x + f * ( zoomFov - fov_x );
-			}
+		if ( cg.zoomval > 0.0f ) {
+			fov_x = cg.zoomval;
 		} else {
-			f = ( cg.time - cg.zoomTime ) / (float)ZOOM_TIME;
-			if ( f <= 1.0 ) {
-				fov_x = zoomFov + f * ( fov_x - zoomFov );
+			// account for Q3 +zoom
+			zoomFov = cg_zoomFov.value;
+			if ( zoomFov < 1 ) {
+				zoomFov = 1;
+			} else if ( zoomFov > 160 ) {
+				zoomFov = 160;
+			}
+
+			if ( cg.zoomed ) {
+				f = ( cg.time - cg.zoomTime ) / (float)ZOOM_TIME;
+				if ( f > 1.0 ) {
+					fov_x = zoomFov;
+				} else {
+					fov_x = fov_x + f * ( zoomFov - fov_x );
+				}
+			} else {
+				f = ( cg.time - cg.zoomTime ) / (float)ZOOM_TIME;
+				if ( f <= 1.0 ) {
+					fov_x = zoomFov + f * ( fov_x - zoomFov );
+				}
 			}
 		}
 	}
@@ -539,7 +747,7 @@ static int CG_CalcFov( void ) {
 	cg.refdef.fov_x = fov_x;
 	cg.refdef.fov_y = fov_y;
 
-	if ( !cg.zoomed ) {
+	if ( !cg.zoomed && cg.zoomval <= 0.0f ) {
 		cg.zoomSensitivity = 1;
 	} else {
 		cg.zoomSensitivity = cg.refdef.fov_y / 75.0;

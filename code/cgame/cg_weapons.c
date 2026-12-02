@@ -900,19 +900,37 @@ static void CG_RegisterRtcwWeapon( int weaponNum, weaponInfo_t *weaponInfo ) {
 		break;
 
 	case WP_MAUSER:
-	case WP_SNIPERRIFLE:
 		MAKERGB( weaponInfo->flashDlightColor, 1.0f, 0.6f, 0.23f );
 		weaponInfo->flashSound[0] = trap_S_RegisterSound( "sound/weapons/mauser/mauserf1.wav", qfalse );
+		weaponInfo->flashEchoSound = trap_S_RegisterSound( "sound/weapons/mauser/mausere1.wav", qfalse );
+		weaponInfo->lastShotSound = trap_S_RegisterSound( "sound/weapons/mauser/mauserf1_last.wav", qfalse );
 		weaponInfo->reloadSound = trap_S_RegisterSound( "sound/weapons/mauser/mauser_reload.wav", qfalse );
+		weaponInfo->modModel = trap_R_RegisterModel( "models/weapons2/mauser/v_mauser_scope.md3" );
+		weaponInfo->ejectBrassFunc = CG_MachineGunEjectBrass;
+		break;
+
+	case WP_SNIPERRIFLE:
+		MAKERGB( weaponInfo->flashDlightColor, 1.0f, 0.6f, 0.23f );
+		weaponInfo->flashSound[0] = trap_S_RegisterSound( "sound/weapons/mauser/sniperf1.wav", qfalse );
+		weaponInfo->flashEchoSound = trap_S_RegisterSound( "sound/weapons/mauser/mausere1.wav", qfalse );
+		weaponInfo->reloadSound = trap_S_RegisterSound( "sound/weapons/mauser/sniper_reload.wav", qfalse );
 		weaponInfo->ejectBrassFunc = CG_MachineGunEjectBrass;
 		break;
 
 	case WP_GARAND:
+		MAKERGB( weaponInfo->flashDlightColor, 1.0f, 0.6f, 0.23f );
+		weaponInfo->viewFlashModel = 0;
+		weaponInfo->flashModel = 0;
+		weaponInfo->flashSound[0] = trap_S_RegisterSound( "sound/weapons/garand/garandf1.wav", qfalse );
+		weaponInfo->reloadSound = trap_S_RegisterSound( "sound/weapons/garand/garand_reload.wav", qfalse );
+		weaponInfo->ejectBrassFunc = CG_MachineGunEjectBrass;
+		break;
+
 	case WP_SNOOPERSCOPE:
 		weaponInfo->viewFlashModel = 0;
 		weaponInfo->flashModel = 0;
-		weaponInfo->flashSound[0] = trap_S_RegisterSound( "sound/weapons/snooperscope/snooperf1.wav", qfalse );
-		weaponInfo->reloadSound = trap_S_RegisterSound( "sound/weapons/snooperscope/snooper_reload.wav", qfalse );
+		weaponInfo->flashSound[0] = trap_S_RegisterSound( "sound/weapons/garand/snooperf1.wav", qfalse );
+		weaponInfo->reloadSound = trap_S_RegisterSound( "sound/weapons/garand/snooper_reload.wav", qfalse );
 		weaponInfo->ejectBrassFunc = CG_MachineGunEjectBrass;
 		break;
 
@@ -920,6 +938,7 @@ static void CG_RegisterRtcwWeapon( int weaponNum, weaponInfo_t *weaponInfo ) {
 	case WP_FG42SCOPE:
 		MAKERGB( weaponInfo->flashDlightColor, 1.0f, 0.6f, 0.23f );
 		weaponInfo->flashSound[0] = trap_S_RegisterSound( "sound/weapons/fg42/fg42f1.wav", qfalse );
+		weaponInfo->flashEchoSound = trap_S_RegisterSound( "sound/weapons/fg42/fg42e1.wav", qfalse );
 		weaponInfo->reloadSound = trap_S_RegisterSound( "sound/weapons/fg42/fg42_reload.wav", qfalse );
 		weaponInfo->ejectBrassFunc = CG_MachineGunEjectBrass;
 		break;
@@ -1792,6 +1811,11 @@ void CG_AddPlayerWeapon( refEntity_t *parent, playerState_t *ps, centity_t *cent
 		refEntity_t brassTag;
 		qboolean akimboSeq;
 
+		// Hide 3D first-person viewmodel while looking through an optical rifle scope
+		if ( weaponNum == WP_SNIPERRIFLE || weaponNum == WP_SNOOPERSCOPE || weaponNum == WP_FG42SCOPE ) {
+			return;
+		}
+
 		memset( &gun, 0, sizeof( gun ) );
 		VectorCopy( parent->lightingOrigin, gun.lightingOrigin );
 		gun.shadowPlane = parent->shadowPlane;
@@ -1852,6 +1876,17 @@ void CG_AddPlayerWeapon( refEntity_t *parent, playerState_t *ps, centity_t *cent
 			if ( CG_GetRtcwPartFrames( cent, &barrel, parent, p, weapon ) ) {
 				CG_AddWeaponWithPowerups( &barrel, cent->currentState.powerups );
 			}
+		}
+
+		// Attach ZF-41 optical scope onto unscoped Mauser receiver when Sniper Scope is owned
+		if ( weaponNum == WP_MAUSER && BG_PlayerHasWeapon( ps, WP_SNIPERRIFLE ) && weapon->modModel ) {
+			memset( &barrel, 0, sizeof( barrel ) );
+			VectorCopy( parent->lightingOrigin, barrel.lightingOrigin );
+			barrel.shadowPlane = parent->shadowPlane;
+			barrel.renderfx = parent->renderfx;
+			barrel.hModel = weapon->modModel;
+			CG_PositionEntityOnTag( &barrel, &gun, gun.hModel, "tag_scope" );
+			CG_AddWeaponWithPowerups( &barrel, cent->currentState.powerups );
 		}
 
 		if ( weaponNum == WP_RTCW_KNIFE || weaponNum == WP_RTCW_GRENADE ||
@@ -2535,6 +2570,10 @@ void CG_FireWeapon( centity_t *cent ) {
 	// append the flash to the weapon model
 	cent->muzzleFlashTime = cg.time;
 
+	if ( ent->number == cg.snap->ps.clientNum ) {
+		CG_WeaponFireRecoil( ent->weapon );
+	}
+
 	// lightning gun only does this this on initial press
 	if ( ent->weapon == WP_LIGHTNING ) {
 		if ( cent->pe.lightningFiring ) {
@@ -2552,17 +2591,24 @@ void CG_FireWeapon( centity_t *cent ) {
 	}
 
 	// play a sound
-	for ( c = 0 ; c < 4 ; c++ ) {
-		if ( !weap->flashSound[c] ) {
-			break;
+	if ( ( cent->currentState.event & ~EV_EVENT_BITS ) == EV_FIRE_WEAPON_LASTSHOT && weap->lastShotSound ) {
+		trap_S_StartSound( NULL, ent->number, CHAN_WEAPON, weap->lastShotSound );
+	} else {
+		for ( c = 0 ; c < 4 ; c++ ) {
+			if ( !weap->flashSound[c] ) {
+				break;
+			}
+		}
+		if ( c > 0 ) {
+			c = rand() % c;
+			if ( weap->flashSound[c] )
+			{
+				trap_S_StartSound( NULL, ent->number, CHAN_WEAPON, weap->flashSound[c] );
+			}
 		}
 	}
-	if ( c > 0 ) {
-		c = rand() % c;
-		if ( weap->flashSound[c] )
-		{
-			trap_S_StartSound( NULL, ent->number, CHAN_WEAPON, weap->flashSound[c] );
-		}
+	if ( weap->flashEchoSound ) {
+		trap_S_StartSound( NULL, ent->number, CHAN_AUTO, weap->flashEchoSound );
 	}
 
 	// do brass ejection

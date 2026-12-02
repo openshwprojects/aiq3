@@ -1146,6 +1146,8 @@ static void CG_RegisterGraphics( void ) {
 		cgs.media.sparkParticleShader = trap_R_RegisterShader( "sparkParticle" );
 		cgs.media.sparkFlareShader = trap_R_RegisterShader( "sparkFlareParticle" );
 		cgs.media.lightningBoltShader = trap_R_RegisterShader( "lightningBolt" );
+		cgs.media.reticleShaderSimpleQ = trap_R_RegisterShader( "gfx/misc/reticlesimple_quarter" );
+		cgs.media.snooperShaderSimple = trap_R_RegisterShader( "gfx/misc/snoopersimple" );
 		cgs.media.smokePuffShaderdirty = trap_R_RegisterShader( "smokePuffdirty" );
 		cgs.media.smokePuffShaderb1 = trap_R_RegisterShader( "smokePuffblack1" );
 		cgs.media.smokePuffShaderb2 = trap_R_RegisterShader( "smokePuffblack2" );

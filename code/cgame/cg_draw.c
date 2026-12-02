@@ -1949,6 +1949,138 @@ CROSSHAIR
 */
 
 
+static void CG_DrawScopeRectPx( float px, float py, float pw, float ph, const vec4_t color ) {
+	trap_R_SetColor( color );
+	trap_R_DrawStretchPic( px, py, pw, ph, 0.0f, 0.0f, 1.0f, 1.0f, cgs.media.whiteShader );
+	trap_R_SetColor( NULL );
+}
+
+/*
+=================
+CG_DrawWeapReticle
+
+Render full-screen optical scopes for WP_SNIPERRIFLE, WP_SNOOPERSCOPE, and WP_FG42SCOPE
+with true circular 1:1 aspect ratio on 16:9 widescreen displays, plus aim-stability gauge.
+=================
+*/
+static void CG_DrawWeapReticle( void ) {
+	int weap;
+	float vidW, vidH, lensSize, lensX, lensY, half;
+	float cx, cy, scale;
+	vec4_t black = { 0.0f, 0.0f, 0.0f, 1.0f };
+	float stabFrac;
+
+	if ( cg.renderingThirdPerson ) {
+		return;
+	}
+
+	weap = cg.predictedPlayerState.weapon;
+	if ( weap != WP_SNIPERRIFLE && weap != WP_SNOOPERSCOPE && weap != WP_FG42SCOPE ) {
+		return;
+	}
+
+	vidW = (float)cgs.glconfig.vidWidth;
+	vidH = (float)cgs.glconfig.vidHeight;
+	lensSize = ( vidW >= vidH ) ? vidH : vidW;
+	lensX = 0.5f * ( vidW - lensSize );
+	lensY = 0.5f * ( vidH - lensSize );
+	half = 0.5f * lensSize;
+	cx = 0.5f * vidW;
+	cy = 0.5f * vidH;
+	scale = lensSize / 480.0f;
+
+	// Black outer masks around the 1:1 circular scope aperture
+	if ( lensX > 0.0f ) {
+		CG_DrawScopeRectPx( 0.0f, 0.0f, lensX, vidH, black );
+		CG_DrawScopeRectPx( lensX + lensSize, 0.0f, vidW - ( lensX + lensSize ), vidH, black );
+	}
+	if ( lensY > 0.0f ) {
+		CG_DrawScopeRectPx( 0.0f, 0.0f, vidW, lensY, black );
+		CG_DrawScopeRectPx( 0.0f, lensY + lensSize, vidW, vidH - ( lensY + lensSize ), black );
+	}
+
+	if ( weap == WP_SNOOPERSCOPE ) {
+		vec4_t snooperTint = { 0.58f, 0.72f, 0.58f, 1.0f };
+		if ( cgs.media.snooperShaderSimple ) {
+			trap_R_SetColor( snooperTint );
+			trap_R_DrawStretchPic( lensX, lensY, lensSize, lensSize, 0.0f, 0.0f, 1.0f, 1.0f, cgs.media.snooperShaderSimple );
+			trap_R_SetColor( NULL );
+		} else {
+			vec4_t irFallback = { 0.12f, 0.55f, 0.18f, 0.35f };
+			CG_DrawScopeRectPx( lensX, lensY, lensSize, lensSize, irFallback );
+		}
+	}
+
+	// Circular optical lens vignette (4 mirrored quadrants of reticlesimple_quarter)
+	if ( cgs.media.reticleShaderSimpleQ ) {
+		trap_R_SetColor( NULL );
+		trap_R_DrawStretchPic( lensX, lensY, half, half, 0.0f, 0.0f, 1.0f, 1.0f, cgs.media.reticleShaderSimpleQ );
+		trap_R_DrawStretchPic( lensX + half, lensY, half, half, 1.0f, 0.0f, 0.0f, 1.0f, cgs.media.reticleShaderSimpleQ );
+		trap_R_DrawStretchPic( lensX, lensY + half, half, half, 0.0f, 1.0f, 1.0f, 0.0f, cgs.media.reticleShaderSimpleQ );
+		trap_R_DrawStretchPic( lensX + half, lensY + half, half, half, 1.0f, 1.0f, 0.0f, 0.0f, cgs.media.reticleShaderSimpleQ );
+	}
+
+	if ( weap == WP_SNIPERRIFLE ) {
+		// German ZF-41 Mauser Sniper 3-post heavy crosshair
+		CG_DrawScopeRectPx( lensX, cy - 0.5f * scale, lensSize, 1.0f * scale, black );
+		CG_DrawScopeRectPx( cx - 0.5f * scale, lensY, 1.0f * scale, lensSize, black );
+		CG_DrawScopeRectPx( lensX + 4.0f * scale, cy - 1.5f * scale, 177.0f * scale, 3.0f * scale, black );
+		CG_DrawScopeRectPx( cx + 60.0f * scale, cy - 1.5f * scale, 177.0f * scale, 3.0f * scale, black );
+		CG_DrawScopeRectPx( cx - 0.5f * scale, cy + 2.0f * scale, 1.5f * scale, 58.0f * scale, black );
+		CG_DrawScopeRectPx( cx - 1.5f * scale, cy + 60.0f * scale, 3.0f * scale, 178.0f * scale, black );
+	} else if ( weap == WP_SNOOPERSCOPE ) {
+		// M1S Snooper Infrared rangefinding stadia reticle
+		CG_DrawScopeRectPx( cx - 180.0f * scale, cy - 0.5f * scale, 360.0f * scale, 1.2f * scale, black );
+		CG_DrawScopeRectPx( cx - 0.5f * scale, cy - 180.0f * scale, 1.2f * scale, 360.0f * scale, black );
+		CG_DrawScopeRectPx( cx - 10.0f * scale, cy - 120.0f * scale, 20.0f * scale, 1.2f * scale, black );
+		CG_DrawScopeRectPx( cx - 20.0f * scale, cy - 80.0f * scale, 40.0f * scale, 1.2f * scale, black );
+		CG_DrawScopeRectPx( cx - 10.0f * scale, cy - 40.0f * scale, 20.0f * scale, 1.2f * scale, black );
+		CG_DrawScopeRectPx( cx - 10.0f * scale, cy + 40.0f * scale, 20.0f * scale, 1.2f * scale, black );
+		CG_DrawScopeRectPx( cx - 20.0f * scale, cy + 80.0f * scale, 40.0f * scale, 1.2f * scale, black );
+		CG_DrawScopeRectPx( cx - 10.0f * scale, cy + 120.0f * scale, 20.0f * scale, 1.2f * scale, black );
+		CG_DrawScopeRectPx( cx - 80.0f * scale, cy - 20.0f * scale, 1.2f * scale, 40.0f * scale, black );
+		CG_DrawScopeRectPx( cx + 80.0f * scale, cy - 20.0f * scale, 1.2f * scale, 40.0f * scale, black );
+	} else if ( weap == WP_FG42SCOPE ) {
+		// FG42 ZFG-42 paratroop duplex crosshair
+		CG_DrawScopeRectPx( lensX + 4.0f * scale, cy - 1.5f * scale, 150.0f * scale, 3.0f * scale, black );
+		CG_DrawScopeRectPx( cx - 86.0f * scale, cy - 0.5f * scale, 172.0f * scale, 1.0f * scale, black );
+		CG_DrawScopeRectPx( cx + 87.0f * scale, cy - 1.5f * scale, 150.0f * scale, 3.0f * scale, black );
+		CG_DrawScopeRectPx( cx - 1.5f * scale, lensY + 2.0f * scale, 3.0f * scale, 151.0f * scale, black );
+		CG_DrawScopeRectPx( cx - 0.5f * scale, lensY + 153.0f * scale, 1.0f * scale, 86.0f * scale, black );
+		CG_DrawScopeRectPx( cx - 0.5f * scale, cy + 1.0f * scale, 1.0f * scale, 86.0f * scale, black );
+		CG_DrawScopeRectPx( cx - 1.5f * scale, cy + 87.0f * scale, 3.0f * scale, 151.0f * scale, black );
+	}
+
+	// Left-side RTCW Aim-Stability Gauge + Optical Magnification Readout
+	stabFrac = (float)cg.predictedPlayerState.aimSpreadScale / 255.0f;
+	if ( stabFrac < 0.0f ) stabFrac = 0.0f;
+	if ( stabFrac > 1.0f ) stabFrac = 1.0f;
+	{
+		float bx = 42.0f, by = 186.0f, bw = 10.0f, bh = 108.0f;
+		float fillH = ( bh - 2.0f ) * ( 1.0f - 0.85f * stabFrac );
+		vec4_t bgCol = { 0.12f, 0.12f, 0.12f, 0.85f };
+		vec4_t brdCol = { 0.65f, 0.65f, 0.65f, 0.85f };
+		vec4_t barCol;
+		vec4_t lblCol = { 0.85f, 0.90f, 0.85f, 0.92f };
+		float baseFov = ( cg_fov.value > 10.0f ) ? cg_fov.value : 90.0f;
+		float curFov = ( cg.zoomval > 1.0f ) ? cg.zoomval : baseFov;
+		float mag = baseFov / curFov;
+		char zoomStr[32];
+
+		barCol[0] = stabFrac;
+		barCol[1] = 1.0f - 0.75f * stabFrac;
+		barCol[2] = 0.15f;
+		barCol[3] = 0.92f;
+
+		CG_FillRect( bx, by, bw, bh, bgCol );
+		CG_FillRect( bx + 1.0f, by + bh - 1.0f - fillH, bw - 2.0f, fillH, barCol );
+		CG_DrawRect( bx, by, bw, bh, 1.0f, brdCol );
+
+		Com_sprintf( zoomStr, sizeof( zoomStr ), "%.1fx", mag );
+		CG_DrawStringExt( 26, 302, zoomStr, lblCol, qtrue, qtrue, SMALLCHAR_WIDTH, SMALLCHAR_HEIGHT, 0 );
+	}
+}
+
 /*
 =================
 CG_DrawCrosshair
@@ -1971,6 +2103,12 @@ static void CG_DrawCrosshair(void)
 	}
 
 	if ( cg.renderingThirdPerson ) {
+		return;
+	}
+
+	if ( cg.predictedPlayerState.weapon == WP_SNIPERRIFLE ||
+		 cg.predictedPlayerState.weapon == WP_SNOOPERSCOPE ||
+		 cg.predictedPlayerState.weapon == WP_FG42SCOPE ) {
 		return;
 	}
 
@@ -2648,6 +2786,7 @@ static void CG_Draw2D(stereoFrame_t stereoFrame)
 	} else {
 		// don't draw any status if dead or the scoreboard is being explicitly shown
 		if ( !cg.showScores && cg.snap->ps.stats[STAT_HEALTH] > 0 ) {
+			CG_DrawWeapReticle();
 
 #ifdef MISSIONPACK
 			if ( cg_drawStatus.integer ) {
