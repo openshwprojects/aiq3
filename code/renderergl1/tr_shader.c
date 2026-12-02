@@ -20,6 +20,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
 #include "tr_local.h"
+#include "../renderercommon/tr_shader_compat.h"
 
 // tr_shader.c -- this file deals with the parsing and definition of shaders
 
@@ -574,6 +575,16 @@ static void ParseTexMod( char *_text, shaderStage_t *stage )
 	{
 		tmi->type = TMOD_ENTITY_TRANSLATE;
 	}
+	else if ( !Q_stricmp( token, "swap" ) )
+	{
+		tmi->matrix[0][0] = 0.0f;
+		tmi->matrix[0][1] = 1.0f;
+		tmi->matrix[1][0] = 1.0f;
+		tmi->matrix[1][1] = 0.0f;
+		tmi->translate[0] = 0.0f;
+		tmi->translate[1] = 0.0f;
+		tmi->type = TMOD_TRANSFORM;
+	}
 	else
 	{
 		ri.Printf( PRINT_WARNING, "WARNING: unknown tcMod '%s' in shader '%s'\n", token, shader.name );
@@ -607,10 +618,25 @@ static qboolean ParseStage( shaderStage_t *stage, char **text )
 		{
 			break;
 		}
+
+		{
+			rtcwStageMapResult_t mapRes = R_ClassifyRtcwStageMapToken(
+				token,
+				text,
+				( glConfig.textureCompression != TC_NONE && r_ext_compressed_textures->integer != 0 ) );
+			if ( mapRes == RTCW_STGMAP_SKIP_STAGE_LINE ) {
+				continue;
+			} else if ( mapRes == RTCW_STGMAP_USE_MAP ) {
+				token = "map";
+			} else if ( mapRes == RTCW_STGMAP_USE_ANIMMAP ) {
+				token = "animMap";
+			}
+		}
+
 		//
 		// map <name>
 		//
-		else if ( !Q_stricmp( token, "map" ) )
+		if ( !Q_stricmp( token, "map" ) )
 		{
 			token = COM_ParseExt( text, qfalse );
 			if ( !token[0] )
@@ -619,9 +645,14 @@ static qboolean ParseStage( shaderStage_t *stage, char **text )
 				return qfalse;
 			}
 
-			if ( !Q_stricmp( token, "$whiteimage" ) )
+			if ( !Q_stricmp( token, "$whiteimage" ) || !Q_stricmp( token, "*white" ) )
 			{
 				stage->bundle[0].image[0] = tr.whiteImage;
+				continue;
+			}
+			else if ( !Q_stricmp( token, "$dlight" ) )
+			{
+				stage->bundle[0].image[0] = tr.dlightImage;
 				continue;
 			}
 			else if ( !Q_stricmp( token, "$lightmap" ) )
@@ -795,6 +826,15 @@ static qboolean ParseStage( shaderStage_t *stage, char **text )
 		{
 			stage->isDetail = qtrue;
 		}
+		else if ( !Q_stricmp( token, "fog" ) )
+		{
+			token = COM_ParseExt( text, qfalse );
+			if ( token[0] == 0 ) {
+				ri.Printf( PRINT_WARNING, "WARNING: missing parm for fog in shader '%s'\n", shader.name );
+				continue;
+			}
+			stage->noFog = ( Q_stricmp( token, "on" ) != 0 );
+		}
 		//
 		// blendfunc <srcFactor> <dstFactor>
 		// or blendfunc <add|filter|blend>
@@ -942,6 +982,12 @@ static qboolean ParseStage( shaderStage_t *stage, char **text )
 			{
 				stage->alphaGen = AGEN_ONE_MINUS_ENTITY;
 			}
+			else if ( !Q_stricmp( token, "normalzfade" ) )
+			{
+				float zBounds[2];
+				R_ParseRtcwAlphaGenNormalZFade( text, &stage->constantColor[3], zBounds );
+				stage->alphaGen = AGEN_CONST;
+			}
 			else if ( !Q_stricmp( token, "vertex" ) )
 			{
 				stage->alphaGen = AGEN_VERTEX;
@@ -986,7 +1032,7 @@ static qboolean ParseStage( shaderStage_t *stage, char **text )
 				continue;
 			}
 
-			if ( !Q_stricmp( token, "environment" ) )
+			if ( !Q_stricmp( token, "environment" ) || !Q_stricmp( token, "firerisenv" ) )
 			{
 				stage->bundle[0].tcGen = TCGEN_ENVIRONMENT_MAPPED;
 			}
@@ -1265,7 +1311,7 @@ static void ParseSkyParms( char **text ) {
 		ri.Printf( PRINT_WARNING, "WARNING: 'skyParms' missing parameter in shader '%s'\n", shader.name );
 		return;
 	}
-	if ( strcmp( token, "-" ) ) {
+	if ( strcmp( token, "-" ) && Q_stricmp( token, "full" ) ) {
 		for (i=0 ; i<6 ; i++) {
 			Com_sprintf( pathname, sizeof(pathname), "%s_%s.tga"
 				, token, suf[i] );
@@ -1296,7 +1342,7 @@ static void ParseSkyParms( char **text ) {
 		ri.Printf( PRINT_WARNING, "WARNING: 'skyParms' missing parameter in shader '%s'\n", shader.name );
 		return;
 	}
-	if ( strcmp( token, "-" ) ) {
+	if ( strcmp( token, "-" ) && Q_stricmp( token, "full" ) ) {
 		for (i=0 ; i<6 ; i++) {
 			Com_sprintf( pathname, sizeof(pathname), "%s_%s.tga"
 				, token, suf[i] );
@@ -1423,9 +1469,11 @@ static void ParseSurfaceParm( char **text ) {
 				si->contents &= ~CONTENTS_SOLID;
 			}
 #endif
-			break;
+			return;
 		}
 	}
+
+	R_ParseRtcwSurfaceParm( token, &shader.surfaceFlags, &shader.contentFlags );
 }
 
 /*
@@ -1657,6 +1705,22 @@ static qboolean ParseShader( char **text )
 		}
 		else
 		{
+			rtcwShaderParmResult_t rtcwRes = R_ParseRtcwGeneralShaderParm(
+				shader.name,
+				token,
+				text,
+				&shader.noMipMaps,
+				&shader.noPicMip,
+				&shader.noFog );
+			if ( rtcwRes == RTCW_SHDPARM_HANDLED ) {
+				continue;
+			} else if ( rtcwRes == RTCW_SHDPARM_SKY_ALIAS ) {
+				shader.isSky = qtrue;
+				continue;
+			} else if ( rtcwRes == RTCW_SHDPARM_INVALID ) {
+				return qfalse;
+			}
+
 			ri.Printf( PRINT_WARNING, "WARNING: unknown general shader parameter '%s' in '%s'\n", token, shader.name );
 			return qfalse;
 		}
@@ -2046,7 +2110,9 @@ static shader_t *GeneratePermanentShader( void ) {
 
 	*newShader = shader;
 
-	if ( shader.sort <= SS_OPAQUE ) {
+	if ( shader.noFog ) {
+		newShader->fogPass = FP_NONE;
+	} else if ( shader.sort <= SS_OPAQUE ) {
 		newShader->fogPass = FP_EQUAL;
 	} else if ( shader.contentFlags & CONTENTS_FOG ) {
 		newShader->fogPass = FP_LE;
@@ -2319,6 +2385,10 @@ static shader_t *FinishShader( void ) {
 				pStage->adjustColorsForFog = ACFF_MODULATE_RGBA;
 			} else {
 				// we can't adjust this one correctly, so it won't be exactly correct in fog
+			}
+
+			if ( shader.noFog || pStage->noFog ) {
+				pStage->adjustColorsForFog = ACFF_NONE;
 			}
 
 			// don't screw with sort order if this is a portal or environment
@@ -2954,8 +3024,6 @@ static void ScanAndLoadShaderFiles( void )
 	int i;
 	char *oldp, *token, *hashMem, *textEnd;
 	int shaderTextHashTableSizes[MAX_SHADERTEXT_HASH], hash, size;
-	char shaderName[MAX_QPATH];
-	int shaderLine;
 
 	long sum = 0, summand;
 	// scan for shader files
@@ -2983,63 +3051,40 @@ static void ScanAndLoadShaderFiles( void )
 		if ( !buffers[i] )
 			ri.Error( ERR_DROP, "Couldn't load %s", filename );
 		
-		// Do a simple check on the shader structure in that file to make sure one bad shader file cannot fuck up all other shaders.
-		p = buffers[i];
-		COM_BeginParseSession(filename);
-		while(1)
+		if ( !strchr( buffers[i], '{' ) )
 		{
-			token = COM_ParseExt(&p, qtrue);
-			
-			if(!*token)
-				break;
-
-			Q_strncpyz(shaderName, token, sizeof(shaderName));
-			shaderLine = COM_GetCurrentParseLine();
-
-			token = COM_ParseExt(&p, qtrue);
-			if(token[0] != '{' || token[1] != '\0')
-			{
-				ri.Printf(PRINT_WARNING, "WARNING: Ignoring shader file %s. Shader \"%s\" on line %d missing opening brace",
-							filename, shaderName, shaderLine);
-				if (token[0])
-				{
-					ri.Printf(PRINT_WARNING, " (found \"%s\" on line %d)", token, COM_GetCurrentParseLine());
-				}
-				ri.Printf(PRINT_WARNING, ".\n");
-				ri.FS_FreeFile(buffers[i]);
-				buffers[i] = NULL;
-				break;
-			}
-
-			if(!SkipBracedSection(&p, 1))
-			{
-				ri.Printf(PRINT_WARNING, "WARNING: Ignoring shader file %s. Shader \"%s\" on line %d missing closing brace.\n",
-							filename, shaderName, shaderLine);
-				ri.FS_FreeFile(buffers[i]);
-				buffers[i] = NULL;
-				break;
-			}
+			ri.Printf( PRINT_WARNING, "WARNING: Ignoring shader file %s (no shader definitions found).\n", filename );
+			ri.FS_FreeFile( buffers[i] );
+			buffers[i] = NULL;
 		}
-			
-		
+
 		if (buffers[i])
 			sum += summand;		
 	}
 
-	// build single large buffer
-	s_shaderText = ri.Hunk_Alloc( sum + numShaderFiles*2, h_low );
+	// build single large buffer (with headroom for auto-closed braces in legacy .shader files)
+	s_shaderText = ri.Hunk_Alloc( sum + numShaderFiles * 64 + 16, h_low );
 	s_shaderText[ 0 ] = '\0';
 	textEnd = s_shaderText;
  
 	// free in reverse order, so the temp files are all dumped
 	for ( i = numShaderFiles - 1; i >= 0 ; i-- )
 	{
+		char filename[MAX_QPATH];
+		int sanitizedLen;
+
 		if ( !buffers[i] )
 			continue;
 
-		strcat( textEnd, buffers[i] );
-		strcat( textEnd, "\n" );
-		textEnd += strlen( textEnd );
+		Com_sprintf( filename, sizeof( filename ), "scripts/%s", shaderFiles[i] );
+		sanitizedLen = R_SanitizeShaderText(
+			filename,
+			buffers[i],
+			textEnd,
+			(int)( ( s_shaderText + sum + numShaderFiles * 64 + 16 ) - textEnd ) );
+		textEnd += sanitizedLen;
+		*textEnd++ = '\n';
+		*textEnd = '\0';
 		ri.FS_FreeFile( buffers[i] );
 	}
 
