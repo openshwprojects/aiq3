@@ -34,6 +34,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define ITEM_TYPE_YESNO 11                // yes no cvar setting
 #define ITEM_TYPE_MULTI 12                // multiple list setting, enumerated
 #define ITEM_TYPE_BIND 13		              // multiple list setting, enumerated
+#define ITEM_TYPE_MENUMODEL 14            // menu 3D model
+#define ITEM_TYPE_VALIDFILEFIELD 15       // filename-validated edit field
     
 #define ITEM_ALIGN_LEFT 0                 // left alignment
 #define ITEM_ALIGN_CENTER 1               // center alignment
@@ -318,8 +320,4 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define UI_FONT_BIG					2
 #define UI_FONT_SMALL				3
 #define UI_FONT_HANDWRITING			4
-#endif
-
-#ifndef ITEM_TYPE_VALIDFILEFIELD
-#define ITEM_TYPE_VALIDFILEFIELD	17
 #endif

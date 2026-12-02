@@ -55,6 +55,16 @@ function(add_qvm MODULE_NAME)
         list(APPEND LCC_FLAGS "-D${DEFINITION}")
     endforeach()
 
+    file(GLOB_RECURSE QVM_HEADER_DEPS CONFIGURE_DEPENDS
+        "${SOURCE_DIR}/qcommon/*.h"
+        "${SOURCE_DIR}/renderercommon/*.h"
+        "${SOURCE_DIR}/client/*.h"
+        "${SOURCE_DIR}/game/*.h"
+        "${SOURCE_DIR}/cgame/*.h"
+        "${SOURCE_DIR}/q3_ui/*.h"
+        "${SOURCE_DIR}/ui/*.h"
+        "${CMAKE_SOURCE_DIR}/ui/*.h")
+
     set(ASM_FILES "")
     foreach(SOURCE ${ARG_SOURCES})
         if(${SOURCE} MATCHES "\\.asm$")
@@ -69,7 +79,7 @@ function(add_qvm MODULE_NAME)
         add_custom_command(
             OUTPUT ${ASM_FILE}
             COMMAND ${Q3LCC} ${LCC_FLAGS} -o ${ASM_FILE} ${SOURCE}
-            DEPENDS ${SOURCE} qvm_tools ${Q3RCC} ${Q3CPP} ${Q3LCC}
+            DEPENDS ${SOURCE} ${QVM_HEADER_DEPS} qvm_tools ${Q3RCC} ${Q3CPP} ${Q3LCC}
             COMMENT "Building C object ${ASM_FILE_COMMENT}")
 
         list(APPEND ASM_FILES ${ASM_FILE})

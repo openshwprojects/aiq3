@@ -2828,7 +2828,7 @@ void Menu_HandleKey(menuDef_t *menu, int key, qboolean down) {
 					if (Rect_ContainsPoint(Item_CorrectedTextRect(item), DC->cursorx, DC->cursory)) {
 						Item_Action(item);
 					}
-				} else if (item->type == ITEM_TYPE_EDITFIELD || item->type == ITEM_TYPE_NUMERICFIELD) {
+				} else if (item->type == ITEM_TYPE_EDITFIELD || item->type == ITEM_TYPE_NUMERICFIELD || item->type == ITEM_TYPE_VALIDFILEFIELD) {
 					if (Rect_ContainsPoint(&item->window.rect, DC->cursorx, DC->cursory)) {
 						item->cursorPos = 0;
 						g_editingField = qtrue;
@@ -4198,6 +4198,7 @@ void Item_Paint(itemDef_t *item) {
       break;
     case ITEM_TYPE_EDITFIELD:
     case ITEM_TYPE_NUMERICFIELD:
+    case ITEM_TYPE_VALIDFILEFIELD:
       Item_TextField_Paint(item);
       break;
     case ITEM_TYPE_COMBO:
@@ -4209,6 +4210,7 @@ void Item_Paint(itemDef_t *item) {
     //  Item_Image_Paint(item);
     //  break;
     case ITEM_TYPE_MODEL:
+    case ITEM_TYPE_MENUMODEL:
       Item_Model_Paint(item);
       break;
     case ITEM_TYPE_YESNO:
@@ -4480,7 +4482,7 @@ void Item_ValidateTypeData(itemDef_t *item) {
 		}
 	} else if (item->type == ITEM_TYPE_MULTI) {
 		item->typeData = UI_Alloc(sizeof(multiDef_t));
-	} else if (item->type == ITEM_TYPE_MODEL) {
+	} else if (item->type == ITEM_TYPE_MODEL || item->type == ITEM_TYPE_MENUMODEL) {
 		item->typeData = UI_Alloc(sizeof(modelDef_t));
 	}
 }
