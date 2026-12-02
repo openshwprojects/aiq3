@@ -35,7 +35,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define MAX_MENUDEFFILE 4096
 #define MAX_MENUFILE 32768
 #define MAX_MENUS 64
-#define MAX_MENUITEMS 96
+#define MAX_MENUITEMS 256
 #define MAX_COLOR_RANGES 10
 #define MAX_OPEN_MENUS 16
 
@@ -73,7 +73,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #ifdef CGAME
 #define STRING_POOL_SIZE 128*1024
 #else
-#define STRING_POOL_SIZE 384*1024
+#define STRING_POOL_SIZE 512*1024
 #endif
 #define MAX_STRING_HANDLES 4096
 
@@ -208,10 +208,20 @@ typedef struct multiDef_s {
 
 typedef struct modelDef_s {
 	int angle;
+	qboolean angleSet;
 	vec3_t origin;
 	float fov_x;
 	float fov_y;
 	int rotationSpeed;
+	int animated;
+	int startframe;
+	int numframes;
+	int loopframes;
+	int fps;
+	int frame;
+	int oldframe;
+	float backlerp;
+	int frameTime;
 } modelDef_t;
 
 #define CVAR_ENABLE		0x00000001
@@ -224,12 +234,14 @@ typedef struct itemDef_s {
   Rectangle textRect;            // rectangle the text ( if any ) consumes     
   int type;                      // text, button, radiobutton, checkbox, textfield, listbox, combo
   int alignment;                 // left center right
+  int font;                      // explicit UI_FONT_* override (0 = UI_FONT_DEFAULT)
   int textalignment;             // ( optional ) alignment for text within rect based on text width
   float textalignx;              // ( optional ) text alignment x coord
   float textaligny;              // ( optional ) text alignment x coord
   float textscale;               // scale percentage from 72pts
   int textStyle;                 // ( optional ) style, normal and shadowed are it for now
   const char *text;              // display text
+  qboolean textSavegameInfo;     // dynamic savegame summary text
   void *parent;                  // menu owner
   qhandle_t asset;               // handle to asset
   const char *mouseEnterText;    // mouse enter script
@@ -237,6 +249,7 @@ typedef struct itemDef_s {
   const char *mouseEnter;        // mouse enter script
   const char *mouseExit;         // mouse exit script 
   const char *action;            // select script
+  const char *onAccept;          // script run on enter key
   const char *onFocus;           // select script
   const char *leaveFocus;        // select script
   const char *cvar;              // associated cvar 
@@ -246,6 +259,7 @@ typedef struct itemDef_s {
   sfxHandle_t focusSound;
 	int numColors;								 // number of color ranges
 	colorRangeDef_t colorRanges[MAX_COLOR_RANGES];
+	int colorRangeType;            // RANGETYPE_ABSOLUTE or RANGETYPE_RELATIVE
 	float special;								 // used for feeder id's etc.. diff per type
   int cursorPos;                 // cursor position in characters
 	void *typeData;								 // type specific data ptr's	
@@ -264,6 +278,8 @@ typedef struct {
   const char *onOpen;								// run when the menu is first opened
   const char *onClose;							// run when the menu is closed
   const char *onESC;								// run when the menu is closed
+  const char *onROQDone;						// callback when a menu ROQ finishes
+  const char *onKey[256];						// per-key scripts (execKey / execKeyInt)
 	const char *soundName;						// background loop sound for menu
 
   vec4_t focusColor;								// focus color for items
@@ -278,6 +294,7 @@ typedef struct {
   fontInfo_t textFont;
   fontInfo_t smallFont;
   fontInfo_t bigFont;
+  fontInfo_t handwritingFont;
   qhandle_t cursor;
   qhandle_t gradientBar;
   qhandle_t scrollBarArrowUp;
@@ -383,6 +400,8 @@ typedef struct {
   qhandle_t gradientImage;
   qhandle_t cursor;
 	float FPS;
+	int activeFont;
+	const char *(*fileText)(const char *fileName);
 
 } displayContextDef_t;
 

@@ -306,3 +306,20 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define VOICECHAT_DEATHINSULT		"death_insult"			// you just killed me
 #define VOICECHAT_KILLGAUNTLET		"kill_gauntlet"			// I just killed you with the gauntlet
 #define VOICECHAT_PRAISE			"praise"				// you did something good
+
+#ifndef RANGETYPE_ABSOLUTE
+#define RANGETYPE_ABSOLUTE			0
+#define RANGETYPE_RELATIVE			1
+#endif
+
+#ifndef UI_FONT_DEFAULT
+#define UI_FONT_DEFAULT				0
+#define UI_FONT_NORMAL				1
+#define UI_FONT_BIG					2
+#define UI_FONT_SMALL				3
+#define UI_FONT_HANDWRITING			4
+#endif
+
+#ifndef ITEM_TYPE_VALIDFILEFIELD
+#define ITEM_TYPE_VALIDFILEFIELD	17
+#endif

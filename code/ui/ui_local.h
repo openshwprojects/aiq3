@@ -143,7 +143,9 @@ extern vmCvar_t ui_serverStatusTimeOut;
 #define	MAX_EDIT_LINE			256
 
 #define MAX_MENUDEPTH			8
-#define MAX_MENUITEMS			96
+#ifndef MAX_MENUITEMS
+#define MAX_MENUITEMS			256
+#endif
 
 #define MTYPE_NULL				0
 #define MTYPE_SLIDER			1	

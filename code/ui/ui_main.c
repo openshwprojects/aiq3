@@ -262,18 +262,40 @@ void _UI_DrawRect( float x, float y, float width, float height, float size, cons
 	trap_R_SetColor( NULL );
 }
 
+static fontInfo_t *Text_SelectFont( float scale ) {
+	int fontId = uiInfo.uiDC.activeFont;
+
+	if ( fontId == UI_FONT_BIG ) {
+		return &uiInfo.uiDC.Assets.bigFont;
+	}
+	if ( fontId == UI_FONT_SMALL ) {
+		return &uiInfo.uiDC.Assets.smallFont;
+	}
+	if ( fontId == UI_FONT_HANDWRITING ) {
+		if ( uiInfo.uiDC.Assets.handwritingFont.glyphScale > 0.0f ) {
+			return &uiInfo.uiDC.Assets.handwritingFont;
+		}
+		return &uiInfo.uiDC.Assets.smallFont;
+	}
+	if ( fontId == UI_FONT_NORMAL ) {
+		return &uiInfo.uiDC.Assets.textFont;
+	}
+	if ( scale <= ui_smallFont.value ) {
+		return &uiInfo.uiDC.Assets.smallFont;
+	}
+	if ( scale >= ui_bigFont.value ) {
+		return &uiInfo.uiDC.Assets.bigFont;
+	}
+	return &uiInfo.uiDC.Assets.textFont;
+}
+
 int Text_Width(const char *text, float scale, int limit) {
   int count,len;
 	float out;
 	glyphInfo_t *glyph;
 	float useScale;
 	const char *s = text;
-	fontInfo_t *font = &uiInfo.uiDC.Assets.textFont;
-	if (scale <= ui_smallFont.value) {
-		font = &uiInfo.uiDC.Assets.smallFont;
-	} else if (scale >= ui_bigFont.value) {
-		font = &uiInfo.uiDC.Assets.bigFont;
-	}
+	fontInfo_t *font = Text_SelectFont(scale);
 	useScale = scale * font->glyphScale;
   out = 0;
   if (text) {
@@ -303,12 +325,7 @@ int Text_Height(const char *text, float scale, int limit) {
 	glyphInfo_t *glyph;
 	float useScale;
 	const char *s = text;
-	fontInfo_t *font = &uiInfo.uiDC.Assets.textFont;
-	if (scale <= ui_smallFont.value) {
-		font = &uiInfo.uiDC.Assets.smallFont;
-	} else if (scale >= ui_bigFont.value) {
-		font = &uiInfo.uiDC.Assets.bigFont;
-	}
+	fontInfo_t *font = Text_SelectFont(scale);
 	useScale = scale * font->glyphScale;
   max = 0;
   if (text) {
@@ -347,12 +364,7 @@ void Text_Paint(float x, float y, float scale, vec4_t color, const char *text, f
 	vec4_t newColor;
 	glyphInfo_t *glyph;
 	float useScale;
-	fontInfo_t *font = &uiInfo.uiDC.Assets.textFont;
-	if (scale <= ui_smallFont.value) {
-		font = &uiInfo.uiDC.Assets.smallFont;
-	} else if (scale >= ui_bigFont.value) {
-		font = &uiInfo.uiDC.Assets.bigFont;
-	}
+	fontInfo_t *font = Text_SelectFont(scale);
 	useScale = scale * font->glyphScale;
   if (text) {
     const char *s = text;
@@ -416,12 +428,7 @@ void Text_PaintWithCursor(float x, float y, float scale, vec4_t color, const cha
 	glyphInfo_t *glyph, *glyph2;
 	float yadj;
 	float useScale;
-	fontInfo_t *font = &uiInfo.uiDC.Assets.textFont;
-	if (scale <= ui_smallFont.value) {
-		font = &uiInfo.uiDC.Assets.smallFont;
-	} else if (scale >= ui_bigFont.value) {
-		font = &uiInfo.uiDC.Assets.bigFont;
-	}
+	fontInfo_t *font = Text_SelectFont(scale);
 	useScale = scale * font->glyphScale;
   if (text) {
     const char *s = text;
@@ -517,12 +524,7 @@ static void Text_Paint_Limit(float *maxX, float x, float y, float scale, vec4_t 
     const char *s = text;
 		float max = *maxX;
 		float useScale;
-		fontInfo_t *font = &uiInfo.uiDC.Assets.textFont;
-		if (scale <= ui_smallFont.value) {
-			font = &uiInfo.uiDC.Assets.smallFont;
-		} else if (scale > ui_bigFont.value) {
-			font = &uiInfo.uiDC.Assets.bigFont;
-		}
+		fontInfo_t *font = Text_SelectFont(scale);
 		useScale = scale * font->glyphScale;
 		trap_R_SetColor( color );
     len = strlen(text);					 
@@ -622,6 +624,12 @@ void _UI_Refresh( int realtime )
 	if (Menu_Count() > 0) {
 		// paint all the menus
 		Menu_PaintAll();
+		if ( Menus_AnyFullScreenVisible() && uiInfo.uiDC.bias > 0.0f ) {
+			trap_R_SetColor( colorBlack );
+			trap_R_DrawStretchPic( 0, 0, uiInfo.uiDC.bias, uiInfo.uiDC.glconfig.vidHeight, 0, 0, 0, 0, uiInfo.uiDC.whiteShader );
+			trap_R_DrawStretchPic( uiInfo.uiDC.glconfig.vidWidth - uiInfo.uiDC.bias, 0, uiInfo.uiDC.bias, uiInfo.uiDC.glconfig.vidHeight, 0, 0, 0, 0, uiInfo.uiDC.whiteShader );
+			trap_R_SetColor( NULL );
+		}
 		// refresh server browser list
 		UI_DoServerRefresh();
 		// refresh server status
@@ -3534,6 +3542,23 @@ static void UI_RunMenuScript(char **args) {
 			int stat;
 			if ( Int_Parse( args, &stat ) )
 				trap_SetPbClStatus( stat );
+		} else if (Q_stricmp(command, "loadSavegames") == 0 ||
+				   Q_stricmp(command, "Loadgame") == 0 ||
+				   Q_stricmp(command, "Savegame") == 0 ||
+				   Q_stricmp(command, "Savegame2") == 0 ||
+				   Q_stricmp(command, "DelSavegame") == 0) {
+			// Savegame list/actions stubbed until RTCW .svg save serialization is wired
+		} else if (Q_stricmp(command, "SavegameSort") == 0) {
+			int sortCol;
+			Int_Parse( args, &sortCol );
+		} else if (Q_stricmp(command, "playerstart") == 0) {
+			trap_Cvar_Set( "cl_paused", "0" );
+			trap_Key_SetCatcher( trap_Key_GetCatcher() & ~KEYCATCH_UI );
+			trap_Key_ClearStates();
+			Menus_CloseAll();
+		} else if (Q_stricmp(command, "startMultiplayer") == 0) {
+			Menus_CloseAll();
+			Menus_OpenByName( "main" );
 		}
 		else {
 			Com_Printf("unknown UI script %s\n", command);
@@ -4920,6 +4945,30 @@ static void UI_ParseGameInfo(const char *teamFile) {
 	}
 }
 
+static const char *UI_FileText( const char *fileName ) {
+	int len;
+	fileHandle_t f;
+	static char buf[MAX_MENUFILE];
+
+	if ( !fileName || !fileName[0] ) {
+		return NULL;
+	}
+	len = trap_FS_FOpenFile( fileName, &f, FS_READ );
+	if ( !f || len <= 0 ) {
+		if ( f ) {
+			trap_FS_FCloseFile( f );
+		}
+		return NULL;
+	}
+	if ( len >= (int)sizeof( buf ) ) {
+		len = (int)sizeof( buf ) - 1;
+	}
+	trap_FS_Read( buf, len, f );
+	buf[len] = '\0';
+	trap_FS_FCloseFile( f );
+	return buf;
+}
+
 static void UI_Pause(qboolean b) {
 	if (b) {
 		// pause the game and set the ui keycatcher
@@ -5111,6 +5160,7 @@ void _UI_Init( qboolean inGameLoad ) {
 	uiInfo.uiDC.addRefEntityToScene = &trap_R_AddRefEntityToScene;
 	uiInfo.uiDC.renderScene = &trap_R_RenderScene;
 	uiInfo.uiDC.registerFont = &trap_R_RegisterFont;
+	uiInfo.uiDC.fileText = &UI_FileText;
 	uiInfo.uiDC.ownerDrawItem = &UI_OwnerDraw;
 	uiInfo.uiDC.getValue = &UI_GetValue;
 	uiInfo.uiDC.ownerDrawVisible = &UI_OwnerDrawVisible;

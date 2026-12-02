@@ -439,6 +439,19 @@ qboolean PC_Int_Parse(int handle, int *i) {
 	return qtrue;
 }
 
+static qboolean PC_Char_Parse( int handle, char *out ) {
+	pc_token_t token;
+
+	if ( !out ) {
+		return qfalse;
+	}
+	if ( !trap_PC_ReadToken( handle, &token ) ) {
+		return qfalse;
+	}
+	*out = token.string[0];
+	return qtrue;
+}
+
 /*
 =================
 Rect_Parse
@@ -1244,6 +1257,24 @@ void Script_playLooped(itemDef_t *item, char **args) {
 	}
 }
 
+static void Script_Clipboard( itemDef_t *item, char **args ) {
+	char curscript[64];
+	DC->getCVarString( "cg_clipboardName", curscript, sizeof( curscript ) );
+	Menu_ShowItemByName( item->parent, curscript, qtrue );
+}
+
+static void Script_NotebookShowpage( itemDef_t *item, char **args ) {
+	int inc;
+	Int_Parse( args, &inc );
+}
+
+static void Script_AddListItem( itemDef_t *item, char **args ) {
+	const char *itemname, *val, *name;
+	String_Parse( args, &itemname );
+	String_Parse( args, &val );
+	String_Parse( args, &name );
+}
+
 
 commandDef_t commandList[] =
 {
@@ -1255,6 +1286,8 @@ commandDef_t commandList[] =
   {"open", &Script_Open},                       // menu
 	{"conditionalopen", &Script_ConditionalOpen},	// menu
   {"close", &Script_Close},                     // menu
+  {"clipboard", &Script_Clipboard},
+  {"showpage", &Script_NotebookShowpage},
   {"setasset", &Script_SetAsset},               // works on this
   {"setbackground", &Script_SetBackground},     // works on this
   {"setitemcolor", &Script_SetItemColor},       // group/name
@@ -1267,7 +1300,8 @@ commandDef_t commandList[] =
   {"exec", &Script_Exec},           // group/name
   {"play", &Script_Play},           // group/name
   {"playlooped", &Script_playLooped},           // group/name
-  {"orbit", &Script_Orbit}                      // group/name
+  {"orbit", &Script_Orbit},                     // group/name
+  {"addlistitem", &Script_AddListItem}
 };
 
 int scriptCommandCount = ARRAY_LEN(commandList);
@@ -2835,11 +2869,19 @@ void Menu_HandleKey(menuDef_t *menu, int key, qboolean down) {
 					item->cursorPos = 0;
 					g_editingField = qtrue;
 					g_editItem = item;
+				} else if (item->onAccept) {
+					Item_RunScript(item, item->onAccept);
 				} else {
 						Item_Action(item);
 				}
 			}
 			break;
+	}
+
+	if ( key >= 0 && key < 256 && menu->onKey[key] ) {
+		itemDef_t it;
+		it.parent = menu;
+		Item_RunScript( &it, menu->onKey[key] );
 	}
 }
 
@@ -2868,7 +2910,9 @@ void Item_SetTextExtents(itemDef_t *item, int *width, int *height, const char *t
 
 	// keeps us from computing the widths and heights more than once
 	if (*width == 0 || (item->type == ITEM_TYPE_OWNERDRAW && item->textalignment == ITEM_ALIGN_CENTER)) {
-		int originalWidth = DC->textWidth(item->text, item->textscale, 0);
+		int originalWidth;
+		DC->activeFont = item->font;
+		originalWidth = DC->textWidth(item->text, item->textscale, 0);
 
 		if (item->type == ITEM_TYPE_OWNERDRAW && (item->textalignment == ITEM_ALIGN_CENTER || item->textalignment == ITEM_ALIGN_RIGHT)) {
 			originalWidth += DC->ownerDrawWidth(item->window.ownerDraw, item->textscale);
@@ -2880,6 +2924,7 @@ void Item_SetTextExtents(itemDef_t *item, int *width, int *height, const char *t
 
 		*width = DC->textWidth(textPtr, item->textscale, 0);
 		*height = DC->textHeight(textPtr, item->textscale, 0);
+		DC->activeFont = 0;
 		item->textRect.w = *width;
 		item->textRect.h = *height;
 		item->textRect.x = item->textalignx;
@@ -2959,6 +3004,7 @@ void Item_Text_AutoWrapped_Paint(itemDef_t *item) {
 	newLine = 0;
 	newLineWidth = 0;
 	p = textPtr;
+	DC->activeFont = item->font;
 	while (p) {
 		if (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\0') {
 			newLine = len;
@@ -2993,8 +3039,12 @@ void Item_Text_AutoWrapped_Paint(itemDef_t *item) {
 			continue;
 		}
 		buff[len++] = *p++;
+		if (buff[len - 1] == 13) {
+			buff[len - 1] = ' ';
+		}
 		buff[len] = '\0';
 	}
+	DC->activeFont = 0;
 }
 
 void Item_Text_Wrapped_Paint(itemDef_t *item) {
@@ -3032,6 +3082,7 @@ void Item_Text_Wrapped_Paint(itemDef_t *item) {
 	y = item->textRect.y;
 	start = textPtr;
 	p = strchr(textPtr, '\r');
+	DC->activeFont = item->font;
 	while (p && *p) {
 		length = p-start+1;
 		if (length > sizeof(buff)) {
@@ -3044,13 +3095,20 @@ void Item_Text_Wrapped_Paint(itemDef_t *item) {
 		p = strchr(p+1, '\r');
 	}
 	DC->drawText(x, y, item->textscale, color, start, 0, 0, item->textStyle);
+	DC->activeFont = 0;
 }
 
 void Item_Text_Paint(itemDef_t *item) {
 	char text[1024];
+	char savegameInfo[1024];
 	const char *textPtr;
 	int height, width;
 	vec4_t color;
+
+	if (item->textSavegameInfo) {
+		DC->getCVarString("ui_savegameInfo", savegameInfo, sizeof(savegameInfo));
+		item->text = savegameInfo;
+	}
 
 	if (item->window.flags & WINDOW_WRAPPED) {
 		Item_Text_Wrapped_Paint(item);
@@ -3113,7 +3171,9 @@ void Item_Text_Paint(itemDef_t *item) {
 //		DC->drawText(item->textRect.x - 1, item->textRect.y + 1, item->textscale * 1.02, item->window.outlineColor, textPtr, adjust);
 //	}
 
+	DC->activeFont = item->font;
 	DC->drawText(item->textRect.x, item->textRect.y, item->textscale, color, textPtr, 0, 0, item->textStyle);
+	DC->activeFont = 0;
 }
 
 
@@ -3660,7 +3720,7 @@ void Item_Model_Paint(itemDef_t *item) {
 	vec3_t			angles;
 	modelDef_t *modelPtr = (modelDef_t*)item->typeData;
 
-	if (modelPtr == NULL) {
+	if (modelPtr == NULL || !item->asset) {
 		return;
 	}
 
@@ -3724,6 +3784,27 @@ void Item_Model_Paint(itemDef_t *item) {
 	AnglesToAxis( angles, ent.axis );
 
 	ent.hModel = item->asset;
+	if ( modelPtr->animated && modelPtr->numframes > 0 ) {
+		if ( modelPtr->frameTime ) {
+			modelPtr->backlerp += ( ( ( DC->realTime - modelPtr->frameTime ) / 1000.0f ) * (float)modelPtr->fps );
+		}
+		if ( modelPtr->backlerp > 1.0f ) {
+			int backLerpWhole = (int)floor( modelPtr->backlerp );
+			modelPtr->frame += backLerpWhole;
+			if ( ( modelPtr->frame - modelPtr->startframe ) >= modelPtr->numframes ) {
+				modelPtr->frame = modelPtr->startframe + ( modelPtr->frame - modelPtr->startframe ) % modelPtr->numframes;
+			}
+			modelPtr->oldframe += backLerpWhole;
+			if ( ( modelPtr->oldframe - modelPtr->startframe ) >= modelPtr->numframes ) {
+				modelPtr->oldframe = modelPtr->startframe + ( modelPtr->oldframe - modelPtr->startframe ) % modelPtr->numframes;
+			}
+			modelPtr->backlerp -= backLerpWhole;
+		}
+		modelPtr->frameTime = DC->realTime;
+		ent.frame = modelPtr->frame;
+		ent.oldframe = modelPtr->oldframe;
+		ent.backlerp = 1.0f - modelPtr->backlerp;
+	}
 	VectorCopy( origin, ent.origin );
 	VectorCopy( origin, ent.lightingOrigin );
 	ent.renderfx = RF_LIGHTING_ORIGIN | RF_NOSHADOW;
@@ -4389,7 +4470,7 @@ void Item_ValidateTypeData(itemDef_t *item) {
 	if (item->type == ITEM_TYPE_LISTBOX) {
 		item->typeData = UI_Alloc(sizeof(listBoxDef_t));
 		memset(item->typeData, 0, sizeof(listBoxDef_t));
-	} else if (item->type == ITEM_TYPE_EDITFIELD || item->type == ITEM_TYPE_NUMERICFIELD || item->type == ITEM_TYPE_YESNO || item->type == ITEM_TYPE_BIND || item->type == ITEM_TYPE_SLIDER || item->type == ITEM_TYPE_TEXT) {
+	} else if (item->type == ITEM_TYPE_EDITFIELD || item->type == ITEM_TYPE_NUMERICFIELD || item->type == ITEM_TYPE_VALIDFILEFIELD || item->type == ITEM_TYPE_YESNO || item->type == ITEM_TYPE_BIND || item->type == ITEM_TYPE_SLIDER || item->type == ITEM_TYPE_TEXT) {
 		item->typeData = UI_Alloc(sizeof(editFieldDef_t));
 		memset(item->typeData, 0, sizeof(editFieldDef_t));
 		if (item->type == ITEM_TYPE_EDITFIELD) {
@@ -4492,6 +4573,29 @@ qboolean ItemParse_text( itemDef_t *item, int handle ) {
 	return qtrue;
 }
 
+// textfile <string>
+qboolean ItemParse_textfile( itemDef_t *item, int handle ) {
+	pc_token_t token;
+	const char *newtext;
+
+	if ( !trap_PC_ReadToken( handle, &token ) ) {
+		return qfalse;
+	}
+	if ( DC->fileText ) {
+		newtext = DC->fileText( token.string );
+		if ( newtext ) {
+			item->text = String_Alloc( newtext );
+		}
+	}
+	return qtrue;
+}
+
+qboolean ItemParse_textsavegame( itemDef_t *item, int handle ) {
+	item->text = "savegameinfo";
+	item->textSavegameInfo = qtrue;
+	return qtrue;
+}
+
 // group <string>
 qboolean ItemParse_group( itemDef_t *item, int handle ) {
 	if (!PC_String_Parse(handle, &item->window.group)) {
@@ -4511,7 +4615,9 @@ qboolean ItemParse_asset_model( itemDef_t *item, int handle ) {
 		return qfalse;
 	}
 	item->asset = DC->registerModel(temp);
-	modelPtr->angle = rand() % 360;
+	if ( !modelPtr->angleSet ) {
+		modelPtr->angle = rand() % 360;
+	}
 	return qtrue;
 }
 
@@ -4587,6 +4693,27 @@ qboolean ItemParse_model_angle( itemDef_t *item, int handle ) {
 	if (!PC_Int_Parse(handle, &modelPtr->angle)) {
 		return qfalse;
 	}
+	modelPtr->angleSet = qtrue;
+	return qtrue;
+}
+
+// model_animplay <startframe> <numframes> <loopframes> <fps>
+qboolean ItemParse_model_animplay( itemDef_t *item, int handle ) {
+	modelDef_t *modelPtr;
+	Item_ValidateTypeData( item );
+	modelPtr = (modelDef_t*)item->typeData;
+
+	modelPtr->animated = 1;
+	if ( !PC_Int_Parse( handle, &modelPtr->startframe ) ||
+		 !PC_Int_Parse( handle, &modelPtr->numframes ) ||
+		 !PC_Int_Parse( handle, &modelPtr->loopframes ) ||
+		 !PC_Int_Parse( handle, &modelPtr->fps ) ) {
+		return qfalse;
+	}
+	modelPtr->frame = modelPtr->startframe + 1;
+	modelPtr->oldframe = modelPtr->startframe;
+	modelPtr->backlerp = 0.0f;
+	modelPtr->frameTime = DC->realTime;
 	return qtrue;
 }
 
@@ -4807,6 +4934,13 @@ qboolean ItemParse_textstyle( itemDef_t *item, int handle ) {
 	return qtrue;
 }
 
+qboolean ItemParse_textfont( itemDef_t *item, int handle ) {
+	if ( !PC_Int_Parse( handle, &item->font ) ) {
+		return qfalse;
+	}
+	return qtrue;
+}
+
 qboolean ItemParse_backcolor( itemDef_t *item, int handle ) {
 	int i;
 	float f;
@@ -4931,6 +5065,13 @@ qboolean ItemParse_mouseExitText( itemDef_t *item, int handle ) {
 
 qboolean ItemParse_action( itemDef_t *item, int handle ) {
 	if (!PC_Script_Parse(handle, &item->action)) {
+		return qfalse;
+	}
+	return qtrue;
+}
+
+qboolean ItemParse_accept( itemDef_t *item, int handle ) {
+	if ( !PC_Script_Parse( handle, &item->onAccept ) ) {
 		return qfalse;
 	}
 	return qtrue;
@@ -5114,19 +5255,33 @@ qboolean ItemParse_cvarFloatList( itemDef_t *item, int handle ) {
 
 
 
-qboolean ItemParse_addColorRange( itemDef_t *item, int handle ) {
+static qboolean ParseColorRange( itemDef_t *item, int handle, int type ) {
 	colorRangeDef_t color;
 
-	if (PC_Float_Parse(handle, &color.low) &&
-		PC_Float_Parse(handle, &color.high) &&
-		PC_Color_Parse(handle, &color.color) ) {
-		if (item->numColors < MAX_COLOR_RANGES) {
-			memcpy(&item->colorRanges[item->numColors], &color, sizeof(color));
+	if ( item->numColors && type != item->colorRangeType ) {
+		PC_SourceError( handle, "both addColorRange and addColorRangeRel set within same itemdef\n" );
+		return qfalse;
+	}
+	item->colorRangeType = type;
+
+	if ( PC_Float_Parse( handle, &color.low ) &&
+		 PC_Float_Parse( handle, &color.high ) &&
+		 PC_Color_Parse( handle, &color.color ) ) {
+		if ( item->numColors < MAX_COLOR_RANGES ) {
+			memcpy( &item->colorRanges[item->numColors], &color, sizeof( color ) );
 			item->numColors++;
 		}
 		return qtrue;
 	}
 	return qfalse;
+}
+
+qboolean ItemParse_addColorRange( itemDef_t *item, int handle ) {
+	return ParseColorRange( item, handle, RANGETYPE_ABSOLUTE );
+}
+
+qboolean ItemParse_addColorRangeRel( itemDef_t *item, int handle ) {
+	return ParseColorRange( item, handle, RANGETYPE_RELATIVE );
 }
 
 qboolean ItemParse_ownerdrawFlag( itemDef_t *item, int handle ) {
@@ -5174,6 +5329,8 @@ qboolean ItemParse_hideCvar( itemDef_t *item, int handle ) {
 keywordHash_t itemParseKeywords[] = {
 	{"name", ItemParse_name, NULL},
 	{"text", ItemParse_text, NULL},
+	{"textfile", ItemParse_textfile, NULL},
+	{"textsavegame", ItemParse_textsavegame, NULL},
 	{"group", ItemParse_group, NULL},
 	{"asset_model", ItemParse_asset_model, NULL},
 	{"asset_shader", ItemParse_asset_shader, NULL},
@@ -5182,6 +5339,7 @@ keywordHash_t itemParseKeywords[] = {
 	{"model_fovy", ItemParse_model_fovy, NULL},
 	{"model_rotation", ItemParse_model_rotation, NULL},
 	{"model_angle", ItemParse_model_angle, NULL},
+	{"model_animplay", ItemParse_model_animplay, NULL},
 	{"rect", ItemParse_rect, NULL},
 	{"style", ItemParse_style, NULL},
 	{"decoration", ItemParse_decoration, NULL},
@@ -5205,6 +5363,7 @@ keywordHash_t itemParseKeywords[] = {
 	{"textaligny", ItemParse_textaligny, NULL},
 	{"textscale", ItemParse_textscale, NULL},
 	{"textstyle", ItemParse_textstyle, NULL},
+	{"textfont", ItemParse_textfont, NULL},
 	{"backcolor", ItemParse_backcolor, NULL},
 	{"forecolor", ItemParse_forecolor, NULL},
 	{"bordercolor", ItemParse_bordercolor, NULL},
@@ -5217,6 +5376,7 @@ keywordHash_t itemParseKeywords[] = {
 	{"mouseEnterText", ItemParse_mouseEnterText, NULL},
 	{"mouseExitText", ItemParse_mouseExitText, NULL},
 	{"action", ItemParse_action, NULL},
+	{"accept", ItemParse_accept, NULL},
 	{"special", ItemParse_special, NULL},
 	{"cvar", ItemParse_cvar, NULL},
 	{"maxChars", ItemParse_maxChars, NULL},
@@ -5226,6 +5386,7 @@ keywordHash_t itemParseKeywords[] = {
 	{"cvarStrList", ItemParse_cvarStrList, NULL},
 	{"cvarFloatList", ItemParse_cvarFloatList, NULL},
 	{"addColorRange", ItemParse_addColorRange, NULL},
+	{"addColorRangeRel", ItemParse_addColorRangeRel, NULL},
 	{"ownerdrawFlag", ItemParse_ownerdrawFlag, NULL},
 	{"enableCvar", ItemParse_enableCvar, NULL},
 	{"cvarTest", ItemParse_cvarTest, NULL},
@@ -5583,6 +5744,42 @@ qboolean MenuParse_onESC( itemDef_t *item, int handle ) {
 	return qtrue;
 }
 
+qboolean MenuParse_onROQDone( itemDef_t *item, int handle ) {
+	menuDef_t *menu = (menuDef_t*)item;
+	if ( !PC_Script_Parse( handle, &menu->onROQDone ) ) {
+		return qfalse;
+	}
+	return qtrue;
+}
+
+qboolean MenuParse_execKey( itemDef_t *item, int handle ) {
+	menuDef_t *menu = (menuDef_t*)item;
+	char keyname;
+	int keyindex;
+
+	if ( !PC_Char_Parse( handle, &keyname ) ) {
+		return qfalse;
+	}
+	keyindex = (unsigned char)keyname;
+	if ( !PC_Script_Parse( handle, &menu->onKey[keyindex] ) ) {
+		return qfalse;
+	}
+	return qtrue;
+}
+
+qboolean MenuParse_execKeyInt( itemDef_t *item, int handle ) {
+	menuDef_t *menu = (menuDef_t*)item;
+	int keyindex;
+
+	if ( !PC_Int_Parse( handle, &keyindex ) || keyindex < 0 || keyindex >= 256 ) {
+		return qfalse;
+	}
+	if ( !PC_Script_Parse( handle, &menu->onKey[keyindex] ) ) {
+		return qfalse;
+	}
+	return qtrue;
+}
+
 
 
 qboolean MenuParse_border( itemDef_t *item, int handle ) {
@@ -5801,6 +5998,9 @@ keywordHash_t menuParseKeywords[] = {
 	{"onOpen", MenuParse_onOpen, NULL},
 	{"onClose", MenuParse_onClose, NULL},
 	{"onESC", MenuParse_onESC, NULL},
+	{"onROQDone", MenuParse_onROQDone, NULL},
+	{"execKey", MenuParse_execKey, NULL},
+	{"execKeyInt", MenuParse_execKeyInt, NULL},
 	{"border", MenuParse_border, NULL},
 	{"borderSize", MenuParse_borderSize, NULL},
 	{"backcolor", MenuParse_backcolor, NULL},

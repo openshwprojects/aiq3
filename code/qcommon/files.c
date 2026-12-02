@@ -1420,6 +1420,19 @@ int FS_FindVM(void **startSearch, char *found, int foundlen, const char *name, i
 		{
 			dir = search->dir;
 
+			// If the active game provides scripted .menu files (ui/menus.txt) and VM search
+			// reached the engine's baseq3 fallback directory, skip q3_ui so the scripted ui
+			// module from the engine's missionpack fallback directory loads next.
+			if(!Q_stricmp(name, "ui") &&
+			   !Q_stricmp(dir->gamedir, BASEGAME) &&
+			   search->next && search->next->dir &&
+			   !Q_stricmp(search->next->dir->gamedir, BASETA) &&
+			   FS_FOpenFileRead("ui/menus.txt", NULL, qfalse) > 0)
+			{
+				search = search->next;
+				continue;
+			}
+
 			if(enableDll)
 			{
 				// The original Q3 put the architecture in the library name; in case
@@ -3415,8 +3428,11 @@ static void FS_Startup( const char *gameName )
 	FS_CreatePath(fs_homedatapath->string);
 	FS_CreatePath(fs_homestatepath->string);
 
-	// Fallback to engine binary's baseq3 directory for compiled x64 VMs/DLLs when mounting non-baseq3 games
+	// Fallback to engine binary's missionpack/baseq3 directories for compiled x64 VMs/DLLs when mounting non-baseq3 games
 	if ( Q_stricmp( gameName, BASEGAME ) && fs_apppath && fs_apppath->string[0] ) {
+#ifndef STANDALONE
+		FS_AddGameDirectory( fs_apppath->string, BASETA );
+#endif
 		FS_AddGameDirectory( fs_apppath->string, BASEGAME );
 	}
 
