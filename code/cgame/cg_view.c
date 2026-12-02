@@ -592,6 +592,8 @@ static void CG_UpdateScopeZoom( void ) {
 	int weap = cg.predictedPlayerState.weapon;
 
 	if ( cg.predictedPlayerState.stats[STAT_HEALTH] <= 0 ) {
+		cg.zoomed = qfalse;
+		cg.zoomTime = 0;
 		cg.zoomval = 0.0f;
 		cg.lastScopedWeapon = WP_NONE;
 		return;
@@ -600,16 +602,18 @@ static void CG_UpdateScopeZoom( void ) {
 	if ( weap != cg.lastScopedWeapon ) {
 		if ( weap == WP_SNIPERRIFLE ) {
 			cg.zoomval = 20.0f;
-			cg.zoomTime = cg.time;
+			cg.zoomed = qfalse;
+			cg.zoomTime = 0;
 		} else if ( weap == WP_SNOOPERSCOPE ) {
 			cg.zoomval = 50.0f;
-			cg.zoomTime = cg.time;
+			cg.zoomed = qfalse;
+			cg.zoomTime = 0;
 		} else if ( weap == WP_FG42SCOPE ) {
 			cg.zoomval = 55.0f;
-			cg.zoomTime = cg.time;
+			cg.zoomed = qfalse;
+			cg.zoomTime = 0;
 		} else {
 			cg.zoomval = 0.0f;
-			cg.zoomTime = cg.time;
 		}
 		cg.lastScopedWeapon = weap;
 	}
@@ -723,7 +727,7 @@ static int CG_CalcFov( void ) {
 				} else {
 					fov_x = fov_x + f * ( zoomFov - fov_x );
 				}
-			} else {
+			} else if ( cg.zoomTime > 0 ) {
 				f = ( cg.time - cg.zoomTime ) / (float)ZOOM_TIME;
 				if ( f <= 1.0 ) {
 					fov_x = zoomFov + f * ( fov_x - zoomFov );

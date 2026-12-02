@@ -216,6 +216,12 @@ void CG_Respawn( void ) {
 
 	// select the weapon the server says we are using
 	cg.weaponSelect = cg.snap->ps.weapon;
+
+	// clear any active Q3 +zoom or RTCW optical scope zoom state on respawn
+	cg.zoomed = qfalse;
+	cg.zoomTime = 0;
+	cg.zoomval = 0.0f;
+	cg.lastScopedWeapon = WP_NONE;
 }
 
 extern char *eventnames[];

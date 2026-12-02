@@ -472,6 +472,11 @@ static void CG_MapRestart( void ) {
 	cg.intermissionStarted = qfalse;
 	cg.levelShot = qfalse;
 
+	cg.zoomed = qfalse;
+	cg.zoomTime = 0;
+	cg.zoomval = 0.0f;
+	cg.lastScopedWeapon = WP_NONE;
+
 	cgs.voteTime = 0;
 
 	cg.mapRestart = qtrue;
