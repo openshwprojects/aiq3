@@ -163,6 +163,18 @@ typedef struct {
 
 
 
+#define STYPE_STRETCH			0
+#define STYPE_REPEAT			1
+
+#define TJFL_FADEIN				( 1 << 0 )
+#define TJFL_CROSSOVER			( 1 << 1 )
+#define TJFL_NOCULL				( 1 << 2 )
+#define TJFL_FIXDISTORT			( 1 << 3 )
+#define TJFL_SPARKHEADFLARE		( 1 << 4 )
+#define TJFL_NOPOLYMERGE		( 1 << 5 )
+
+#define MAX_TESLA_BOLTS			4
+
 // centity_t have a direct corespondence with gentity_t in the game, but
 // only the entityState_t is directly communicated to the cgame
 typedef struct centity_s {
@@ -196,6 +208,17 @@ typedef struct centity_s {
 	// exact interpolated position of entity on this frame
 	vec3_t			lerpOrigin;
 	vec3_t			lerpAngles;
+
+	// RTCW Tesla bolts & styled dynamic lights
+	int				boltTimes[MAX_TESLA_BOLTS];
+	vec3_t			boltLocs[MAX_TESLA_BOLTS];
+	vec3_t			boltCrawlDirs[MAX_TESLA_BOLTS];
+
+	char			dl_stylestring[64];
+	int				dl_frame;
+	int				dl_oldframe;
+	float			dl_backlerp;
+	int				dl_time;
 } centity_t;
 
 
@@ -1026,6 +1049,14 @@ typedef struct {
 
 	qhandle_t	smokeParticleShader;
 	qhandle_t	sparkParticleShader;
+	qhandle_t	sparkFlareShader;
+	qhandle_t	lightningBoltShader;
+	qhandle_t	smokePuffShaderdirty;
+	qhandle_t	smokePuffShaderb1;
+	qhandle_t	smokePuffShaderb2;
+	qhandle_t	smokePuffShaderb3;
+	qhandle_t	smokePuffShaderb4;
+	qhandle_t	smokePuffShaderb5;
 	sfxHandle_t	sfx_knifehitwall;
 	sfxHandle_t	sfx_bullet_woodhit[3];
 	sfxHandle_t	sfx_bullet_metalhit[3];
@@ -1748,6 +1779,10 @@ qboolean	trap_GetEntityToken( char *buffer, int bufferSize );
 
 void	CG_ClearParticles (void);
 void	CG_AddParticles (void);
+void	CG_ClearTrails (void);
+void	CG_AddTrails (void);
+int		CG_AddTrailJunc (int headJuncIndex, qhandle_t shader, int spawnTime, int sType, vec3_t pos, int trailLife, float alphaStart, float alphaEnd, float startWidth, float endWidth, int flags, vec3_t colorStart, vec3_t colorEnd, float sRatio, float animSpeed);
+void	CG_DynamicLightningBolt (qhandle_t shader, vec3_t start, vec3_t pend, int numBolts, float maxWidth, qboolean fade, float startAlpha, int recursion, int randseed);
 void	CG_ParticleSnow (qhandle_t pshader, vec3_t origin, vec3_t origin2, int turb, float range, int snum);
 void	CG_ParticleSmoke (qhandle_t pshader, centity_t *cent);
 void	CG_AddParticleShrapnel (localEntity_t *le);

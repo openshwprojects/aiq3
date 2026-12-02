@@ -457,7 +457,12 @@ typedef enum {
 
 	EV_EXPLODE,				// RTCW func_explosive debris / cloth / glass chunks
 	EV_SHARD,				// RTCW prop wood / glass / metal / ceramic splinters
-	EV_EFFECT				// RTCW target_effect explosion / smoke / rubble
+	EV_EFFECT,				// RTCW target_effect explosion / smoke / rubble
+	EV_SMOKE,				// RTCW target_smoke / prop smoke puffs
+	EV_SPARKS,				// RTCW props_sparks normal sparks
+	EV_SPARKS_ELECTRIC,		// RTCW props_sparks electric tracer sparks
+	EV_GUNSPARKS,			// RTCW props_gunsparks
+	EV_DUST					// RTCW props_dust
 
 } entity_event_t;
 
@@ -466,6 +471,10 @@ typedef enum {
 #define RTCW_EXPLODE_LOWGRAV		0x10
 #define RTCW_EXPLODE_INHERITSHADER	0x20
 #define RTCW_EXPLODE_DAMAGE			0x40
+
+// entityState_t->generic1 bitflags for ET_MOVER (script_mover non-solid / scaled brushes)
+#define RTCW_MOVER_NONSOLID			0x40
+#define RTCW_MOVER_SCALED			0x80
 
 
 typedef enum {
@@ -709,6 +718,8 @@ typedef enum {
 	ET_INVISIBLE,
 	ET_GRAPPLE,				// grapple hooked on wall
 	ET_TEAM,
+	ET_TESLA_EF,			// RTCW shooter_tesla branching lightning coil
+	ET_DLIGHT,				// RTCW dlight animated dynamic lightstyle
 
 	ET_EVENTS				// any of the EV_* events can be added freestanding
 							// by setting eType to ET_EVENTS + eventNum

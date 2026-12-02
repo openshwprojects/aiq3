@@ -1189,8 +1189,15 @@ RTCW ROTATING & KEYED DOORS (func_door_rotating)
 */
 
 int G_SoundIndexIfExists( const char *path ) {
+	char resolved[MAX_QPATH];
+
 	if ( !path || !path[0] ) {
 		return 0;
+	}
+	if ( !strstr( path, ".wav" ) && path[0] != '*' ) {
+		if ( G_ResolveSoundScript( path, resolved, sizeof( resolved ) ) ) {
+			path = resolved;
+		}
 	}
 	if ( trap_FS_FOpenFile( path, NULL, FS_READ ) <= 0 ) {
 		return 0;
@@ -1839,6 +1846,9 @@ static void Use_InvisibleUser( gentity_t *ent, gentity_t *other, gentity_t *acti
 		// Script or relay toggle of STARTOFF flag
 		ent->spawnflags ^= 1;
 		if ( ( ent->spawnflags & 2 ) && !( ent->spawnflags & 1 ) ) {
+			if ( ent->aiName && ent->target ) {
+				G_PlayerScript_Event( "trigger", ent->target );
+			}
 			G_UseTargets( ent, activator ? activator : other );
 		}
 		return;
@@ -1849,6 +1859,10 @@ static void Use_InvisibleUser( gentity_t *ent, gentity_t *other, gentity_t *acti
 			G_AddEvent( ent, EV_GENERAL_SOUND, ent->soundPos1 );
 		}
 		return;
+	}
+
+	if ( ent->aiName && ent->target ) {
+		G_PlayerScript_Event( "trigger", ent->target );
 	}
 
 	G_UseTargets( ent, other );

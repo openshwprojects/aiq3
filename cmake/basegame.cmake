@@ -21,6 +21,7 @@ set(CGAME_SOURCES
     ${SOURCE_DIR}/cgame/cg_localents.c
     ${SOURCE_DIR}/cgame/cg_marks.c
     ${SOURCE_DIR}/cgame/cg_particles.c
+    ${SOURCE_DIR}/cgame/cg_trails.c
     ${SOURCE_DIR}/cgame/cg_players.c
     ${SOURCE_DIR}/cgame/cg_playerstate.c
     ${SOURCE_DIR}/cgame/cg_predict.c
@@ -59,6 +60,7 @@ set(GAME_SOURCES
     ${SOURCE_DIR}/game/g_missile.c
     ${SOURCE_DIR}/game/g_mover.c
     ${SOURCE_DIR}/game/g_props.c
+    ${SOURCE_DIR}/game/g_script.c
     ${SOURCE_DIR}/game/g_session.c
     ${SOURCE_DIR}/game/g_spawn.c
     ${SOURCE_DIR}/game/g_svcmds.c

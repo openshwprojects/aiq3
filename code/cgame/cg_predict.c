@@ -69,6 +69,9 @@ void CG_BuildSolidList( void ) {
 		}
 
 		if ( cent->nextState.solid ) {
+			if ( ent->eType == ET_MOVER && ( ent->generic1 & RTCW_MOVER_NONSOLID ) ) {
+				continue;
+			}
 			cg_solidEntities[cg_numSolidEntities] = cent;
 			cg_numSolidEntities++;
 			continue;
@@ -178,6 +181,10 @@ int		CG_PointContents( const vec3_t point, int passEntityNum ) {
 		}
 
 		if (ent->solid != SOLID_BMODEL) { // special value for bmodel
+			continue;
+		}
+
+		if ( ent->eType == ET_MOVER && ( ent->generic1 & RTCW_MOVER_NONSOLID ) ) {
 			continue;
 		}
 

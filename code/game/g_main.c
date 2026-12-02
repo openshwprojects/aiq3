@@ -481,6 +481,9 @@ void G_InitGame( int levelTime, int randomSeed, int restart ) {
 
 	ClearRegisteredItems();
 
+	// load RTCW map brush & player trigger scripts (.script, .ai, .sounds) if present
+	G_Script_ScriptLoad();
+
 	// parse the key/value pairs and spawn gentities
 	G_SpawnEntitiesFromString();
 
@@ -1761,6 +1764,13 @@ Runs thinking code for this frame if necessary
 void G_RunThink (gentity_t *ent) {
 	int	thinktime;
 
+	if ( ent->s.number >= MAX_CLIENTS && ent->scriptEvents ) {
+		G_Script_ScriptRun( ent );
+		if ( !ent->inuse ) {
+			return;
+		}
+	}
+
 	thinktime = ent->nextthink;
 	if (thinktime <= 0) {
 		return;
@@ -1798,6 +1808,12 @@ void G_RunFrame( int levelTime ) {
 
 	// get any cvar changes
 	G_UpdateCvars();
+
+	// Fire RTCW playerstart script event once all map entities have settled
+	if ( level.framenum >= 2 && !level.playerStartFired && level.playerScriptEnt ) {
+		level.playerStartFired = qtrue;
+		G_PlayerScript_Event( "playerstart", "" );
+	}
 
 	//
 	// go through all allocated objects

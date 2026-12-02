@@ -138,8 +138,10 @@ static void CG_EntityEffects( centity_t *cent ) {
 	}
 
 
-	// constant light glow
-	if(cent->currentState.constantLight)
+	// constant light glow (ET_TESLA_EF and ET_DLIGHT manage constantLight themselves)
+	if ( cent->currentState.constantLight &&
+		 cent->currentState.eType != ET_TESLA_EF &&
+		 cent->currentState.eType != ET_DLIGHT )
 	{
 		int		cl;
 		float		i, r, g, b;
@@ -661,6 +663,13 @@ static void CG_Mover( centity_t *cent ) {
 	VectorCopy( cent->lerpOrigin, ent.oldorigin);
 	AnglesToAxis( cent->lerpAngles, ent.axis );
 
+	if ( s1->generic1 & RTCW_MOVER_SCALED ) {
+		VectorScale( ent.axis[0], s1->angles2[0], ent.axis[0] );
+		VectorScale( ent.axis[1], s1->angles2[1], ent.axis[1] );
+		VectorScale( ent.axis[2], s1->angles2[2], ent.axis[2] );
+		ent.nonNormalizedAxes = qtrue;
+	}
+
 	ent.renderfx = RF_NOSHADOW;
 
 	// flicker between two skins (FIXME?)
@@ -1083,6 +1092,214 @@ static void CG_TeamBase( centity_t *cent ) {
 #endif
 }
 
+static const char *cg_predef_lightstyles[19] = {
+	"mmnmmommommnonmmonqnmmo",
+	"abcdefghijklmnopqrstuvwxyzyxwvutsrqponmlkjihgfedcba",
+	"mmmmmaaaaammmmmaaaaaabcdefgabcdefg",
+	"ma",
+	"jklmnopqrstuvwxyzyxwvutsrqponmlkj",
+	"nmonqnmomnmomomono",
+	"mmmaaaabcdefgmmmmaaaammmaamm",
+	"aaaaaaaazzzzzzzz",
+	"mmamammmmammamamaaamammma",
+	"abcdefghijklmnopqrrqponmlkjihgfedcba",
+	"mmnommomhkmmomnonmmonqnmmo",
+	"kmamaamakmmmaakmamakmakmmmma",
+	"kmmmakakmmaaamammamkmamakmmmma",
+	"mmnnoonnmmmmmmmmmnmmmmnonmmmmmmm",
+	"mmmmnonmmmmnmmmmmnonmmmmmnmmmmmmm",
+	"zzzzzzzzaaaaaaaa",
+	"zzzzzzzzaaaaaaaaaaaaaaaa",
+	"aaaaaaaazzzzzzzzaaaaaaaa",
+	"aaaaaaaaaaaaaaaazzzzzzzz"
+};
+
+static void CG_UnpackDlightStyle( centity_t *cent ) {
+	entityState_t *es = &cent->currentState;
+	int i, len;
+
+	if ( cent->dl_stylestring[0] ) {
+		return;
+	}
+
+	if ( es->generic1 >= 1 && es->generic1 <= 19 ) {
+		const char *src = cg_predef_lightstyles[es->generic1 - 1];
+		int shift = es->otherEntityNum;
+		int atten = es->otherEntityNum2 - 128;
+
+		len = (int)strlen( src );
+		if ( len < 1 ) {
+			Q_strncpyz( cent->dl_stylestring, "m", sizeof( cent->dl_stylestring ) );
+			return;
+		}
+		shift = ( ( shift % len ) + len ) % len;
+		for ( i = 0; i < len && i < 63; i++ ) {
+			int ch = (int)src[( i + shift ) % len] + atten;
+			if ( ch < 'a' ) ch = 'a';
+			if ( ch > 'z' ) ch = 'z';
+			cent->dl_stylestring[i] = (char)ch;
+		}
+		cent->dl_stylestring[i] = '\0';
+	} else {
+		unsigned int words[5];
+		int pos = 0;
+
+		words[0] = (unsigned int)es->time;
+		words[1] = (unsigned int)es->time2;
+		words[2] = (unsigned int)es->pos.trDuration;
+		words[3] = (unsigned int)es->apos.trDuration;
+		words[4] = (unsigned int)es->apos.trTime;
+
+		for ( i = 0; i < 30; i++ ) {
+			unsigned int val = ( words[i / 6] >> ( ( i % 6 ) * 5 ) ) & 31u;
+			if ( !val ) {
+				break;
+			}
+			if ( val > 26u ) {
+				val = 26u;
+			}
+			cent->dl_stylestring[pos++] = (char)( 'a' + (int)val - 1 );
+		}
+		cent->dl_stylestring[pos] = '\0';
+		if ( !pos ) {
+			Q_strncpyz( cent->dl_stylestring, "m", sizeof( cent->dl_stylestring ) );
+		}
+	}
+
+	cent->dl_time = cg.time;
+	cent->dl_frame = 0;
+	cent->dl_oldframe = 0;
+}
+
+static void CG_Dlight( centity_t *cent ) {
+	const int	lightMsec = 100;
+	int			len, cl;
+	float		value, radius, r, g, b;
+
+	CG_UnpackDlightStyle( cent );
+	len = (int)strlen( cent->dl_stylestring );
+	if ( len <= 0 ) {
+		return;
+	}
+
+	if ( cg.time >= cent->dl_time ) {
+		cent->dl_oldframe = cent->dl_frame;
+		cent->dl_frame++;
+		if ( cent->dl_frame >= len ) {
+			cent->dl_frame = 0;
+			if ( cent->currentState.eventParm > 0 && cent->currentState.eventParm < MAX_SOUNDS ) {
+				trap_S_StartSound( cent->lerpOrigin, cent->currentState.number, CHAN_AUTO, cgs.gameSounds[cent->currentState.eventParm] );
+			}
+		}
+		cent->dl_time += lightMsec;
+		if ( cg.time - cent->dl_time >= lightMsec * 4 || cg.time < cent->dl_time - lightMsec * 4 ) {
+			cent->dl_time = cg.time + lightMsec;
+		}
+	}
+
+	cent->dl_backlerp = (float)( cent->dl_time - cg.time ) / (float)lightMsec;
+	if ( cent->dl_backlerp < 0.0f ) cent->dl_backlerp = 0.0f;
+	if ( cent->dl_backlerp > 1.0f ) cent->dl_backlerp = 1.0f;
+
+	value = ( (float)cent->dl_stylestring[cent->dl_oldframe] * cent->dl_backlerp +
+			  (float)cent->dl_stylestring[cent->dl_frame] * ( 1.0f - cent->dl_backlerp ) ) - (float)'a';
+	if ( value <= 0.0f ) {
+		return;
+	}
+
+	radius = value * 16.0f;
+	if ( radius > 1000.0f ) {
+		radius = 1000.0f;
+	}
+
+	cl = cent->currentState.constantLight;
+	r = (float)( cl & 255 ) / 255.0f;
+	g = (float)( ( cl >> 8 ) & 255 ) / 255.0f;
+	b = (float)( ( cl >> 16 ) & 255 ) / 255.0f;
+
+	trap_R_AddLightToScene( cent->lerpOrigin, radius, r, g, b );
+}
+
+static void CG_Efx( centity_t *cent ) {
+	int		i;
+	float	rnd;
+	trace_t	trace;
+	vec3_t	perpvec;
+	vec3_t	stickPoint;
+	float	movePerUpdate;
+	int		stickTime;
+	int		numBolts;
+
+	if ( cent->currentState.eType != ET_TESLA_EF ) {
+		return;
+	}
+
+	rnd = cent->currentState.angles2[0];
+	stickTime = ( cent->currentState.time2 > 0 ) ? cent->currentState.time2 : 500;
+	numBolts = ( cent->currentState.generic1 > 0 ) ? cent->currentState.generic1 : 2;
+
+	for ( i = 0; i < MAX_TESLA_BOLTS; i++ ) {
+		if ( cent->boltTimes[i] < cg.time ) {
+			VectorSet( cent->boltLocs[i], crandom(), crandom(), crandom() );
+			VectorNormalize2( cent->boltLocs[i], cent->boltLocs[i] );
+			VectorMA( cent->currentState.origin2, rnd, cent->boltLocs[i], cent->boltLocs[i] );
+
+			cent->boltTimes[i] = cg.time + 1 + ( rand() % stickTime );
+
+			CG_Trace( &trace, cent->lerpOrigin, NULL, NULL, cent->boltLocs[i], cent->currentState.number, MASK_SOLID | CONTENTS_BODY );
+			if ( trace.fraction < 1.0f ) {
+				VectorCopy( trace.endpos, cent->boltLocs[i] );
+				PerpendicularVector( perpvec, trace.plane.normal );
+				RotatePointAroundVector( stickPoint, trace.plane.normal, perpvec, crandom() * 360.0f );
+				movePerUpdate = 1.0f / (float)( cent->boltTimes[i] - cg.time );
+				VectorScale( stickPoint, movePerUpdate * trace.fraction * 64.0f, cent->boltCrawlDirs[i] );
+			} else {
+				VectorClear( cent->boltCrawlDirs[i] );
+			}
+		}
+	}
+
+	for ( i = 0; i < MAX_TESLA_BOLTS; i++ ) {
+		if ( cent->boltCrawlDirs[i][0] || cent->boltCrawlDirs[i][1] || cent->boltCrawlDirs[i][2] ) {
+			VectorMA( cent->boltLocs[i], (float)( cent->boltTimes[i] - cg.time ), cent->boltCrawlDirs[i], perpvec );
+		} else {
+			VectorCopy( cent->boltLocs[i], perpvec );
+		}
+
+		CG_DynamicLightningBolt(
+			cgs.media.lightningBoltShader,
+			cent->lerpOrigin,
+			perpvec,
+			numBolts,
+			(float)( cent->currentState.frame > 0 ? cent->currentState.frame : 20 ),
+			qtrue,
+			1.0f,
+			0,
+			i * i * 2 + cent->currentState.number * 13 );
+	}
+
+	// Flashing dynamic light for DLIGHT-enabled Tesla coils
+	if ( cent->currentState.constantLight ) {
+		int randomness = (int)cent->currentState.angles2[1];
+		int denom;
+		if ( randomness < 1 ) {
+			randomness = 4;
+		}
+		denom = randomness + ( cg.time % randomness );
+		if ( denom < 1 ) {
+			denom = 1;
+		}
+		if ( ( ( cg.time / 50 ) % denom ) == 0 ) {
+			int dli = cent->currentState.constantLight;
+			float r = (float)( dli & 255 ) / 255.0f;
+			float g = (float)( ( dli >> 8 ) & 255 ) / 255.0f;
+			float b = (float)( ( dli >> 16 ) & 255 ) / 255.0f;
+			float radius = ( cent->currentState.time > 0 ) ? (float)cent->currentState.time : 500.0f;
+			trap_R_AddLightToScene( cent->lerpOrigin, radius, r, g, b );
+		}
+	}
+}
+
 /*
 ===============
 CG_AddCEntity
@@ -1138,6 +1355,12 @@ static void CG_AddCEntity( centity_t *cent ) {
 		break;
 	case ET_TEAM:
 		CG_TeamBase( cent );
+		break;
+	case ET_TESLA_EF:
+		CG_Efx( cent );
+		break;
+	case ET_DLIGHT:
+		CG_Dlight( cent );
 		break;
 	}
 }

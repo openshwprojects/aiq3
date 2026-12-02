@@ -480,3 +480,312 @@ void DropPortalSource( gentity_t *player ) {
 
 }
 #endif
+
+/*
+===============================================================================
+
+RTCWTESLA COILS, DYNAMIC LIGHTS, CORONAS & SPAWNERS
+
+===============================================================================
+*/
+
+static void use_shooter_tesla( gentity_t *ent, gentity_t *other, gentity_t *activator ) {
+	gentity_t *tent;
+	(void)other;
+	(void)activator;
+
+	if ( ent->r.linked ) {
+		trap_UnlinkEntity( ent );
+	} else {
+		tent = G_PickTarget( ent->target );
+		if ( tent ) {
+			VectorCopy( tent->s.origin, ent->s.origin2 );
+		}
+		ent->active = qfalse;
+		trap_LinkEntity( ent );
+	}
+}
+
+static void shooter_tesla_finish_spawning( gentity_t *ent ) {
+	gentity_t *tent;
+
+	ent->think = NULL;
+	ent->nextthink = 0;
+
+	tent = G_PickTarget( ent->target );
+	if ( !tent ) {
+		G_Printf( "shooter_tesla (%s) at %s has no target.\n", ent->target ? ent->target : "", vtos( ent->s.origin ) );
+		return;
+	}
+
+	VectorCopy( tent->s.origin, ent->s.origin2 );
+
+	if ( ent->spawnflags & 1 ) { // START_ON
+		ent->active = qfalse;
+		trap_LinkEntity( ent );
+	}
+}
+
+void SP_shooter_tesla( gentity_t *ent ) {
+	float tempf;
+
+	ent->s.eType = ET_TESLA_EF;
+	ent->use = use_shooter_tesla;
+	G_SetOrigin( ent, ent->s.origin );
+
+	// Number of bolts stored in generic1
+	ent->s.generic1 = ent->count ? ent->count : 2;
+
+	// Bolt width stored in frame
+	if ( G_SpawnFloat( "width", "", &tempf ) ) {
+		ent->s.frame = (int)tempf;
+	} else {
+		ent->s.frame = 20;
+	}
+
+	// Sticky time in ms stored in time2
+	if ( G_SpawnFloat( "sticktime", "", &tempf ) ) {
+		ent->s.time2 = (int)( tempf * 1000.0f );
+	} else {
+		ent->s.time2 = 500;
+	}
+	if ( ent->s.time2 <= 0 ) {
+		ent->s.time2 = 50;
+	}
+
+	// Endpoint wander radius stored in angles2[0]
+	ent->s.angles2[0] = ent->random;
+	ent->s.angles2[1] = 0.0f;
+
+	// DLIGHT
+	if ( ent->spawnflags & 2 ) {
+		int dlightsize;
+		int r, g, b;
+
+		if ( G_SpawnInt( "dlightsize", "", &dlightsize ) ) {
+			ent->s.time = dlightsize;
+		} else {
+			ent->s.time = 500;
+		}
+
+		ent->s.angles2[1] = ( ent->random > 0.0f ) ? ent->random : 4.0f;
+
+		if ( ent->dl_color[0] <= 0.0f && ent->dl_color[1] <= 0.0f && ent->dl_color[2] <= 0.0f ) {
+			ent->dl_color[0] = 0.2f;
+			ent->dl_color[1] = 0.6f;
+			ent->dl_color[2] = 1.0f;
+		}
+
+		r = (int)( ent->dl_color[0] * 255.0f );
+		g = (int)( ent->dl_color[1] * 255.0f );
+		b = (int)( ent->dl_color[2] * 255.0f );
+		if ( r > 255 ) r = 255;
+		if ( g > 255 ) g = 255;
+		if ( b > 255 ) b = 255;
+
+		ent->s.constantLight = r | ( g << 8 ) | ( b << 16 );
+	} else {
+		ent->s.constantLight = 0;
+	}
+
+	ent->think = shooter_tesla_finish_spawning;
+	ent->nextthink = level.time + 100;
+}
+
+static const char *g_predef_lightstyles[19] = {
+	"mmnmmommommnonmmonqnmmo",
+	"abcdefghijklmnopqrstuvwxyzyxwvutsrqponmlkjihgfedcba",
+	"mmmmmaaaaammmmmaaaaaabcdefgabcdefg",
+	"ma",
+	"jklmnopqrstuvwxyzyxwvutsrqponmlkj",
+	"nmonqnmomnmomomono",
+	"mmmaaaabcdefgmmmmaaaammmaamm",
+	"aaaaaaaazzzzzzzz",
+	"mmamammmmammamamaaamammma",
+	"abcdefghijklmnopqrrqponmlkjihgfedcba",
+	"mmnommomhkmmomnonmmonqnmmo",
+	"kmamaamakmmmaakmamakmakmmmma",
+	"kmmmakakmmaaamammamkmamakmmmma",
+	"mmnnoonnmmmmmmmmmnmmmmnonmmmmmmm",
+	"mmmmnonmmmmnmmmmmnonmmmmmnmmmmmmm",
+	"zzzzzzzzaaaaaaaa",
+	"zzzzzzzzaaaaaaaaaaaaaaaa",
+	"aaaaaaaazzzzzzzzaaaaaaaa",
+	"aaaaaaaaaaaaaaaazzzzzzzz"
+};
+
+static void shutoff_dlight( gentity_t *ent ) {
+	if ( !ent->r.linked ) {
+		return;
+	}
+	trap_UnlinkEntity( ent );
+	ent->think = NULL;
+	ent->nextthink = 0;
+}
+
+static void use_dlight( gentity_t *ent, gentity_t *other, gentity_t *activator ) {
+	(void)other;
+	(void)activator;
+
+	if ( ent->r.linked ) {
+		trap_UnlinkEntity( ent );
+	} else {
+		ent->active = qfalse;
+		trap_LinkEntity( ent );
+
+		if ( ( ent->spawnflags & 4 ) && ent->count > 0 ) { // ONETIME
+			ent->think = shutoff_dlight;
+			ent->nextthink = level.time + ( ent->count * 100 ) - 100;
+		}
+	}
+}
+
+void SP_dlight( gentity_t *ent ) {
+	char		*snd;
+	int			i, len;
+	int			offset, style, atten;
+	int			r, g, b;
+	const char	*baseStyle;
+	char		finalStyle[64];
+
+	G_SpawnInt( "offset", "0", &offset );
+	G_SpawnInt( "style", "0", &style );
+	G_SpawnInt( "atten", "0", &atten );
+
+	if ( G_SpawnString( "sound", "0", &snd ) && snd[0] && Q_stricmp( snd, "0" ) ) {
+		ent->soundLoop = G_SoundIndexIfExists( snd );
+	}
+
+	ent->s.eType = ET_DLIGHT;
+	ent->use = use_dlight;
+	G_SetOrigin( ent, ent->s.origin );
+
+	if ( ent->dl_stylestring && ent->dl_stylestring[0] ) {
+		baseStyle = ent->dl_stylestring;
+	} else if ( style >= 1 && style <= 19 ) {
+		baseStyle = g_predef_lightstyles[style - 1];
+	} else {
+		baseStyle = "mmmaaa";
+	}
+
+	Q_strncpyz( finalStyle, baseStyle, sizeof( finalStyle ) );
+	len = (int)strlen( finalStyle );
+	if ( len < 1 ) {
+		Q_strncpyz( finalStyle, "m", sizeof( finalStyle ) );
+		len = 1;
+	}
+
+	// Rotate by offset and apply attenuation
+	if ( offset != 0 && len > 1 ) {
+		char rotated[64];
+		int shift = ( ( offset % len ) + len ) % len;
+		for ( i = 0; i < len; i++ ) {
+			rotated[i] = finalStyle[( i + shift ) % len];
+		}
+		rotated[len] = '\0';
+		Q_strncpyz( finalStyle, rotated, sizeof( finalStyle ) );
+	}
+
+	if ( atten != 0 ) {
+		for ( i = 0; i < len; i++ ) {
+			int ch = (int)finalStyle[i] + atten;
+			if ( ch < 'a' ) ch = 'a';
+			if ( ch > 'z' ) ch = 'z';
+			finalStyle[i] = (char)ch;
+		}
+	}
+
+	ent->count = len;
+
+	if ( ent->dl_color[0] <= 0.0f && ent->dl_color[1] <= 0.0f && ent->dl_color[2] <= 0.0f ) {
+		ent->dl_color[0] = ent->dl_color[1] = ent->dl_color[2] = 1.0f;
+	}
+	r = (int)( ent->dl_color[0] * 255.0f );
+	g = (int)( ent->dl_color[1] * 255.0f );
+	b = (int)( ent->dl_color[2] * 255.0f );
+	if ( r > 255 ) r = 255;
+	if ( g > 255 ) g = 255;
+	if ( b > 255 ) b = 255;
+
+	ent->s.constantLight = r | ( g << 8 ) | ( b << 16 );
+	ent->s.eventParm = ent->soundLoop;
+
+	// If predefined style 1..19 without custom stylestring, transmit style/offset/atten compactly
+	if ( !( ent->dl_stylestring && ent->dl_stylestring[0] ) && style >= 1 && style <= 19 ) {
+		ent->s.generic1 = style;
+		ent->s.otherEntityNum = ( ( offset % len ) + len ) % len;
+		ent->s.otherEntityNum2 = ( atten < -64 ) ? 64 : ( ( atten > 64 ) ? 192 : ( atten + 128 ) );
+	} else {
+		// Pack up to 30 custom stylestring chars (5 bits each: 1..26 for 'a'..'z', 0 = end)
+		unsigned int words[5] = { 0, 0, 0, 0, 0 };
+		int maxChars = ( len > 30 ) ? 30 : len;
+		ent->s.generic1 = 0;
+		for ( i = 0; i < maxChars; i++ ) {
+			int val = finalStyle[i] - 'a' + 1;
+			if ( val < 1 ) val = 1;
+			if ( val > 26 ) val = 26;
+			words[i / 6] |= ( (unsigned int)val << ( ( i % 6 ) * 5 ) );
+		}
+		ent->s.time = (int)words[0];
+		ent->s.time2 = (int)words[1];
+		ent->s.pos.trDuration = (int)words[2];
+		ent->s.apos.trDuration = (int)words[3];
+		ent->s.apos.trTime = (int)words[4];
+	}
+
+	if ( !( ent->spawnflags & 2 ) ) { // !STARTOFF
+		trap_LinkEntity( ent );
+		if ( ent->spawnflags & 4 ) { // ONETIME
+			ent->think = shutoff_dlight;
+			ent->nextthink = level.time + ( ent->count * 100 ) - 100;
+		}
+	}
+}
+
+void SP_corona( gentity_t *ent ) {
+	// Corona entity placeholder so RTCW maps spawn without missing-class warnings
+	G_SetOrigin( ent, ent->s.origin );
+	ent->s.eType = ET_INVISIBLE;
+	ent->r.svFlags |= SVF_NOCLIENT;
+}
+
+static void misc_spawner_think( gentity_t *ent ) {
+	gitem_t *item;
+
+	if ( !ent->spawnitem ) {
+		return;
+	}
+	item = BG_FindItem( ent->spawnitem );
+	if ( !item ) {
+		for ( item = bg_itemlist + 1; item->classname; item++ ) {
+			if ( !Q_stricmp( item->classname, ent->spawnitem ) ) {
+				break;
+			}
+		}
+		if ( !item->classname ) {
+			item = NULL;
+		}
+	}
+	if ( item ) {
+		Drop_Item( ent, item, 0 );
+	}
+}
+
+static void misc_spawner_use( gentity_t *ent, gentity_t *other, gentity_t *activator ) {
+	(void)other;
+	(void)activator;
+	ent->think = misc_spawner_think;
+	ent->nextthink = level.time + FRAMETIME;
+	trap_LinkEntity( ent );
+}
+
+void SP_misc_spawner( gentity_t *ent ) {
+	if ( !ent->spawnitem ) {
+		G_FreeEntity( ent );
+		return;
+	}
+	G_SetOrigin( ent, ent->s.origin );
+	ent->use = misc_spawner_use;
+	trap_LinkEntity( ent );
+}
+

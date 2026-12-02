@@ -1980,6 +1980,30 @@ void BG_EvaluateTrajectory( const trajectory_t *tr, int atTime, vec3_t result ) 
 		VectorMA( tr->trBase, deltaTime, tr->trDelta, result );
 		result[2] -= 0.5 * ( DEFAULT_GRAVITY * 0.2 ) * deltaTime * deltaTime;
 		break;
+	case TR_ACCELERATE:
+		if ( atTime > tr->trTime + tr->trDuration ) {
+			atTime = tr->trTime + tr->trDuration;
+		}
+		deltaTime = ( atTime - tr->trTime ) * 0.001f;
+		if ( deltaTime < 0.0f || tr->trDuration <= 0 ) {
+			VectorCopy( tr->trBase, result );
+		} else {
+			phase = (float)( atTime - tr->trTime ) / (float)tr->trDuration;
+			VectorMA( tr->trBase, 0.5f * deltaTime * phase, tr->trDelta, result );
+		}
+		break;
+	case TR_DECCELERATE:
+		if ( atTime > tr->trTime + tr->trDuration ) {
+			atTime = tr->trTime + tr->trDuration;
+		}
+		deltaTime = ( atTime - tr->trTime ) * 0.001f;
+		if ( deltaTime < 0.0f || tr->trDuration <= 0 ) {
+			VectorCopy( tr->trBase, result );
+		} else {
+			phase = (float)( atTime - tr->trTime ) / (float)tr->trDuration;
+			VectorMA( tr->trBase, deltaTime * ( 1.0f - 0.5f * phase ), tr->trDelta, result );
+		}
+		break;
 	default:
 		Com_Error( ERR_DROP, "BG_EvaluateTrajectory: unknown trType: %i", tr->trType );
 		break;
@@ -2032,6 +2056,22 @@ void BG_EvaluateTrajectoryDelta( const trajectory_t *tr, int atTime, vec3_t resu
 		deltaTime = ( atTime - tr->trTime ) * 0.001;	// milliseconds to seconds
 		VectorCopy( tr->trDelta, result );
 		result[2] -= ( DEFAULT_GRAVITY * 0.2 ) * deltaTime;
+		break;
+	case TR_ACCELERATE:
+		if ( atTime > tr->trTime + tr->trDuration || atTime < tr->trTime || tr->trDuration <= 0 ) {
+			VectorClear( result );
+			return;
+		}
+		phase = (float)( atTime - tr->trTime ) / (float)tr->trDuration;
+		VectorScale( tr->trDelta, phase, result );
+		break;
+	case TR_DECCELERATE:
+		if ( atTime > tr->trTime + tr->trDuration || atTime < tr->trTime || tr->trDuration <= 0 ) {
+			VectorClear( result );
+			return;
+		}
+		phase = 1.0f - ( (float)( atTime - tr->trTime ) / (float)tr->trDuration );
+		VectorScale( tr->trDelta, phase, result );
 		break;
 	default:
 		Com_Error( ERR_DROP, "BG_EvaluateTrajectoryDelta: unknown trType: %i", tr->trType );
@@ -2146,7 +2186,12 @@ char *eventnames[] = {
 
 	"EV_EXPLODE",
 	"EV_SHARD",
-	"EV_EFFECT"
+	"EV_EFFECT",
+	"EV_SMOKE",
+	"EV_SPARKS",
+	"EV_SPARKS_ELECTRIC",
+	"EV_GUNSPARKS",
+	"EV_DUST"
 
 };
 

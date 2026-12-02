@@ -272,6 +272,15 @@ void IN_CenterView (void) {
 	cl.viewangles[PITCH] = -SHORT2ANGLE(cl.snap.ps.delta_angles[PITCH]);
 }
 
+static void IN_ActivateDown( void ) {
+	if ( clc.state == CA_ACTIVE && !clc.demoplaying ) {
+		CL_AddReliableCommand( "activate", qfalse );
+	}
+}
+
+static void IN_ActivateUp( void ) {
+}
+
 
 //==========================================================================
 
@@ -996,6 +1005,8 @@ void CL_InitInput( void ) {
 	Cmd_AddCommand ("-button14", IN_Button14Up);
 	Cmd_AddCommand ("+mlook", IN_MLookDown);
 	Cmd_AddCommand ("-mlook", IN_MLookUp);
+	Cmd_AddCommand ("+activate", IN_ActivateDown);
+	Cmd_AddCommand ("-activate", IN_ActivateUp);
 
 #ifdef USE_VOIP
 	Cmd_AddCommand ("+voiprecord", IN_VoipRecordDown);
@@ -1075,6 +1086,8 @@ void CL_ShutdownInput(void)
 	Cmd_RemoveCommand("-button14");
 	Cmd_RemoveCommand("+mlook");
 	Cmd_RemoveCommand("-mlook");
+	Cmd_RemoveCommand("+activate");
+	Cmd_RemoveCommand("-activate");
 
 #ifdef USE_VOIP
 	Cmd_RemoveCommand("+voiprecord");

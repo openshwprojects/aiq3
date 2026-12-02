@@ -87,6 +87,49 @@ typedef enum {
 typedef struct gentity_s gentity_t;
 typedef struct gclient_s gclient_t;
 
+//============================================================================
+// RTCW Entity & Player Brush Scripting
+//============================================================================
+#define G_MAX_SCRIPT_STACK_ITEMS	64
+#define G_MAX_SCRIPT_ACCUM_BUFFERS	8
+
+#define SCFL_GOING_TO_MARKER		0x1
+#define SCFL_ANIMATING				0x2
+
+typedef struct {
+	char		*actionString;
+	qboolean	(*actionFunc)( gentity_t *ent, char *params );
+} g_script_stack_action_t;
+
+typedef struct {
+	g_script_stack_action_t	*action;
+	char					*params;
+} g_script_stack_item_t;
+
+typedef struct {
+	g_script_stack_item_t	items[G_MAX_SCRIPT_STACK_ITEMS];
+	int						numItems;
+} g_script_stack_t;
+
+typedef struct {
+	int					eventNum;
+	char				*params;
+	g_script_stack_t	stack;
+} g_script_event_t;
+
+typedef struct {
+	char		*eventStr;
+	qboolean	(*eventMatch)( g_script_event_t *event, char *eventParm );
+} g_script_event_define_t;
+
+typedef struct {
+	int		scriptStackHead, scriptStackChangeTime;
+	int		scriptEventIndex;
+	int		scriptId;
+	int		scriptFlags;
+	char	*animatingParams;
+} g_script_status_t;
+
 struct gentity_s {
 	entityState_t	s;				// communicated by server to clients
 	entityShared_t	r;				// shared by both the server system and game
@@ -214,6 +257,22 @@ struct gentity_s {
 	int			duration;
 	qboolean	active;
 	qboolean	isProp;
+
+	// RTCW scripting, dlights, smoke, and spawner fields
+	char				*scriptName;
+	char				*aiName;
+	g_script_event_t	*scriptEvents;
+	int					numScriptEvents;
+	g_script_status_t	scriptStatus;
+	g_script_status_t	scriptStatusBackup;
+	int					scriptAccumBuffer[G_MAX_SCRIPT_ACCUM_BUFFERS];
+
+	char				*dl_stylestring;
+	vec3_t				dl_color;
+	int					dl_atten;
+	int					start_size;
+	int					end_size;
+	char				*spawnitem;
 };
 
 
@@ -447,6 +506,14 @@ typedef struct {
 #ifdef MISSIONPACK
 	int			portalSequence;
 #endif
+
+	// RTCW map script & player .ai state
+	char		*scriptEntity;
+	char		*playerScriptText;
+	gentity_t	*playerScriptEnt;
+	qboolean	playerStartFired;
+	qboolean	cameraInterruptFired;
+	int			dlightStartTime;
 } level_locals_t;
 
 
@@ -569,11 +636,28 @@ gentity_t *fire_prox( gentity_t *self, vec3_t start, vec3_t aimdir );
 // g_mover.c
 //
 void G_RunMover( gentity_t *ent );
+void InitMover( gentity_t *ent );
+void SetMoverState( gentity_t *ent, moverState_t moverState, int time );
 void Touch_DoorTrigger( gentity_t *ent, gentity_t *other, trace_t *trace );
 void Use_BinaryMover( gentity_t *ent, gentity_t *other, gentity_t *activator );
 void G_TryDoor( gentity_t *ent, gentity_t *other, gentity_t *activator );
 int G_SoundIndexIfExists( const char *path );
 qboolean G_IsRtcwArchive( void );
+
+//
+// g_script.c
+//
+void G_Script_ScriptLoad( void );
+void G_Script_ScriptParse( gentity_t *ent );
+void G_Script_ScriptEvent( gentity_t *ent, const char *eventStr, const char *params );
+qboolean G_Script_ScriptRun( gentity_t *ent );
+void G_PlayerScript_Init( void );
+void G_PlayerScript_Event( const char *eventStr, const char *params );
+qboolean G_ResolveSoundScript( const char *name, char *outBuf, int outSize );
+void SP_script_mover( gentity_t *ent );
+void SP_script_model_med( gentity_t *ent );
+void SP_script_multiplayer( gentity_t *ent );
+void SP_script_camera( gentity_t *ent );
 
 //
 // g_trigger.c

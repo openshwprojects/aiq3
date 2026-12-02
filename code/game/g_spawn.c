@@ -114,6 +114,14 @@ field_t fields[] = {
 	{"stand", FOFS(s.frame), F_INT},
 	{"targetShaderName", FOFS(targetShaderName), F_STRING},
 	{"targetShaderNewName", FOFS(targetShaderNewName), F_STRING},
+	{"scriptname", FOFS(scriptName), F_STRING},
+	{"ainame", FOFS(aiName), F_STRING},
+	{"start_size", FOFS(start_size), F_INT},
+	{"end_size", FOFS(end_size), F_INT},
+	{"stylestring", FOFS(dl_stylestring), F_STRING},
+	{"_color", FOFS(dl_color), F_VECTOR},
+	{"color", FOFS(dl_color), F_VECTOR},
+	{"spawnitem", FOFS(spawnitem), F_STRING},
 
 	{NULL}
 };
@@ -164,6 +172,8 @@ void SP_target_location (gentity_t *ent);
 void SP_target_push (gentity_t *ent);
 void SP_target_lock (gentity_t *ent);
 void SP_target_effect (gentity_t *ent);
+void SP_target_smoke (gentity_t *ent);
+void SP_target_script_trigger (gentity_t *ent);
 
 void SP_Props_Chair (gentity_t *ent);
 void SP_Props_ChairHiback (gentity_t *ent);
@@ -174,10 +184,18 @@ void SP_props_statue (gentity_t *ent);
 void SP_props_decoration (gentity_t *ent);
 void SP_props_decorBRUSH (gentity_t *ent);
 void SP_props_decor_Scale (gentity_t *ent);
+void SP_props_sparks (gentity_t *ent);
+void SP_props_gunsparks (gentity_t *ent);
+void SP_SmokeDust (gentity_t *ent);
+void SP_Dust (gentity_t *ent);
 void SP_alarm_box (gentity_t *ent);
 void SP_skyportal (gentity_t *ent);
 void SP_misc_vis_dummy (gentity_t *ent);
 void SP_misc_gamemodel (gentity_t *ent);
+void SP_misc_spawner (gentity_t *ent);
+void SP_shooter_tesla (gentity_t *ent);
+void SP_dlight (gentity_t *ent);
+void SP_corona (gentity_t *ent);
 
 void SP_light (gentity_t *self);
 void SP_info_null (gentity_t *self);
@@ -261,17 +279,29 @@ spawn_t	spawns[] = {
 	{"target_push", SP_target_push},
 	{"target_lock", SP_target_lock},
 	{"target_effect", SP_target_effect},
+	{"target_smoke", SP_target_smoke},
+	{"target_script_trigger", SP_target_script_trigger},
+	{"trigger_aidoor", SP_info_null},
 
 	{"light", SP_light},
 	{"lightJunior", SP_light},
+	{"dlight", SP_dlight},
+	{"corona", SP_corona},
 	{"path_corner", SP_path_corner},
 
 	{"misc_teleporter_dest", SP_misc_teleporter_dest},
 	{"misc_model", SP_misc_model},
 	{"misc_gamemodel", SP_misc_gamemodel},
 	{"misc_vis_dummy", SP_misc_vis_dummy},
+	{"misc_vis_dummy_multiple", SP_misc_vis_dummy},
+	{"misc_spawner", SP_misc_spawner},
 	{"misc_portal_surface", SP_misc_portal_surface},
 	{"misc_portal_camera", SP_misc_portal_camera},
+
+	{"script_mover", SP_script_mover},
+	{"script_model_med", SP_script_model_med},
+	{"script_multiplayer", SP_script_multiplayer},
+	{"script_camera", SP_script_camera},
 
 	{"props_chair", SP_Props_Chair},
 	{"props_chair_hiback", SP_Props_ChairHiback},
@@ -282,12 +312,17 @@ spawn_t	spawns[] = {
 	{"props_decoration", SP_props_decoration},
 	{"props_decorBRUSH", SP_props_decorBRUSH},
 	{"props_decoration_scale", SP_props_decor_Scale},
+	{"props_sparks", SP_props_sparks},
+	{"props_gunsparks", SP_props_gunsparks},
+	{"props_smokedust", SP_SmokeDust},
+	{"props_dust", SP_Dust},
 	{"props_skyportal", SP_skyportal},
 	{"alarm_box", SP_alarm_box},
 
 	{"shooter_rocket", SP_shooter_rocket},
 	{"shooter_grenade", SP_shooter_grenade},
 	{"shooter_plasma", SP_shooter_plasma},
+	{"shooter_tesla", SP_shooter_tesla},
 
 	{"team_CTF_redplayer", SP_team_CTF_redplayer},
 	{"team_CTF_blueplayer", SP_team_CTF_blueplayer},
@@ -335,6 +370,10 @@ qboolean G_CallSpawn( gentity_t *ent ) {
 		if ( !Q_stricmp(s->name, ent->classname) ) {
 			// found it
 			s->spawn(ent);
+			if ( ent->inuse && ent->s.number >= MAX_CLIENTS && ent->scriptName ) {
+				G_Script_ScriptParse( ent );
+				G_Script_ScriptEvent( ent, "spawn", "" );
+			}
 			return qtrue;
 		}
 	}
@@ -685,6 +724,9 @@ void G_SpawnEntitiesFromString( void ) {
 	while( G_ParseSpawnVars() ) {
 		G_SpawnGEntityFromSpawnVars();
 	}	
+
+	// Initialize synthetic player script controller from maps/<mapname>.ai if present
+	G_PlayerScript_Init();
 
 	level.spawning = qfalse;			// any future calls to G_Spawn*() will be errors
 }

@@ -1163,10 +1163,8 @@ void CG_ParticleBubble (qhandle_t pshader, vec3_t origin, vec3_t origin2, int tu
 
 void CG_ParticleSmoke (qhandle_t pshader, centity_t *cent)
 {
-
-	// using cent->density = enttime
-	//		 cent->frame = startfade
 	cparticle_t	*p;
+	vec3_t		dir;
 
 	if (!pshader)
 		CG_Printf ("CG_ParticleSmoke == ZERO!\n");
@@ -1188,18 +1186,63 @@ void CG_ParticleSmoke (qhandle_t pshader, centity_t *cent)
 	p->start = cent->currentState.origin[2];
 	p->end = cent->currentState.origin2[2];
 	p->pshader = pshader;
+	p->type = P_SMOKE;
+	VectorCopy(cent->currentState.origin, p->org);
+	VectorClear(p->vel);
+	VectorClear(p->accel);
+
+	if ( cgs.isRtcw && ( cent->currentState.angles2[0] > 0.0f || cent->currentState.angles2[1] > 0.0f ) ) {
+		int density = cent->currentState.generic1;
+		p->rotate = qtrue;
+		p->height = cent->currentState.angles2[0];
+		p->width = cent->currentState.angles2[0];
+		p->endheight = cent->currentState.angles2[1];
+		p->endwidth = cent->currentState.angles2[1];
+
+		if ( density == 4 || density == 7 ) {
+			p->color = GREY75;
+			if ( density == 7 ) {
+				p->alpha = 0.5f;
+			}
+		} else if ( density == 3 ) {
+			p->pshader = cgs.media.smokePuffShaderdirty ? cgs.media.smokePuffShaderdirty : pshader;
+			p->color = GREY75;
+		} else {
+			int rval = rand() % 5;
+			qhandle_t blackShaders[5];
+			blackShaders[0] = cgs.media.smokePuffShaderb1;
+			blackShaders[1] = cgs.media.smokePuffShaderb2;
+			blackShaders[2] = cgs.media.smokePuffShaderb3;
+			blackShaders[3] = cgs.media.smokePuffShaderb4;
+			blackShaders[4] = cgs.media.smokePuffShaderb5;
+			if ( blackShaders[rval] ) {
+				p->pshader = blackShaders[rval];
+			}
+		}
+
+		VectorCopy( cent->currentState.origin2, dir );
+		if ( density == 3 ) {
+			p->vel[0] = dir[0] * 128.0f + crandom() * 64.0f;
+			p->vel[1] = dir[1] * 128.0f + crandom() * 64.0f;
+			p->vel[2] = 15.0f + crandom() * 16.0f;
+		} else {
+			p->vel[0] = dir[0] + crandom() * p->height;
+			p->vel[1] = dir[1] + crandom() * p->height;
+			p->vel[2] = cent->currentState.angles2[2];
+		}
+
+		if ( cent->currentState.frame == 1 ) {
+			p->vel[2] *= -1.0f;
+		}
+		p->roll = ( rand() % 16 ) - 8;
+		return;
+	}
+
 	p->rotate = qfalse;
 	p->height = 8;
 	p->width = 8;
 	p->endheight = 32;
 	p->endwidth = 32;
-	p->type = P_SMOKE;
-	
-	VectorCopy(cent->currentState.origin, p->org);
-
-	p->vel[0] = p->vel[1] = 0;
-	p->accel[0] = p->accel[1] = p->accel[2] = 0;
-
 	p->vel[2] = 5;
 
 	if (cent->currentState.frame == 1)// reverse gravity	

@@ -118,6 +118,13 @@ int G_ModelIndex( char *name ) {
 }
 
 int G_SoundIndex( char *name ) {
+	char resolved[MAX_QPATH];
+
+	if ( name && name[0] && name[0] != '*' && !strstr( name, ".wav" ) ) {
+		if ( G_ResolveSoundScript( name, resolved, sizeof( resolved ) ) ) {
+			return G_FindConfigstringIndex( resolved, CS_SOUNDS, MAX_SOUNDS, qtrue );
+		}
+	}
 	return G_FindConfigstringIndex (name, CS_SOUNDS, MAX_SOUNDS, qtrue);
 }
 

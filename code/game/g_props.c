@@ -748,3 +748,171 @@ void SP_misc_gamemodel( gentity_t *ent ) {
 	G_SetAngle( ent, ent->s.angles );
 	trap_LinkEntity( ent );
 }
+
+/*
+===============================================================================
+
+SPARKS & DUST PROPS (props_sparks, props_gunsparks, props_smokedust, props_dust)
+
+===============================================================================
+*/
+
+static void think_sparks( gentity_t *ent ) {
+	gentity_t *tent;
+
+	if ( !( ent->spawnflags & 1 ) ) { // !START_ON -> currently off
+		return;
+	}
+
+	if ( ent->health < 0 ) {
+		return;
+	}
+
+	tent = G_TempEntity( ent->r.currentOrigin, ( ent->spawnflags & 2 ) ? EV_SPARKS_ELECTRIC : EV_SPARKS );
+	VectorCopy( ent->r.currentOrigin, tent->s.origin );
+	VectorCopy( ent->pos3, tent->s.origin2 );
+	tent->s.time = ( ent->speed > 0 ) ? (int)ent->speed : 1000;
+	tent->s.angles2[0] = ( ent->start_size > 0 ) ? (float)ent->start_size : 8.0f;
+	tent->s.angles2[1] = ( ent->end_size > 0 ) ? (float)ent->end_size : 8.0f;
+	tent->s.angles2[2] = ( ent->wait > 0 ) ? ent->wait : 2.0f;
+
+	ent->nextthink = level.time + FRAMETIME + (int)( random() * ( ent->delay > 0 ? ent->delay : 200.0f ) );
+}
+
+static void use_sparks( gentity_t *ent, gentity_t *other, gentity_t *activator ) {
+	(void)other;
+	(void)activator;
+	ent->spawnflags ^= 1;
+	if ( ent->spawnflags & 1 ) {
+		ent->think = think_sparks;
+		ent->nextthink = level.time + FRAMETIME;
+	} else {
+		ent->nextthink = 0;
+	}
+}
+
+static void sparks_init( gentity_t *ent ) {
+	if ( ent->target ) {
+		gentity_t *target = G_Find( NULL, FOFS( targetname ), ent->target );
+		if ( target ) {
+			VectorSubtract( target->s.origin, ent->s.origin, ent->pos3 );
+			VectorNormalize( ent->pos3 );
+		} else {
+			VectorSet( ent->pos3, 0, 0, 1 );
+		}
+	} else {
+		VectorSet( ent->pos3, 0, 0, 1 );
+	}
+
+	if ( ent->spawnflags & 1 ) {
+		ent->think = think_sparks;
+		ent->nextthink = level.time + FRAMETIME;
+	}
+}
+
+void SP_props_sparks( gentity_t *ent ) {
+	G_SetOrigin( ent, ent->s.origin );
+	ent->r.svFlags = SVF_USE_CURRENT_ORIGIN;
+	ent->s.eType = ET_GENERAL;
+	if ( !ent->delay ) {
+		ent->delay = 100.0f;
+	} else if ( ent->delay < 10.0f ) {
+		ent->delay *= 1000.0f;
+	}
+	ent->use = use_sparks;
+	ent->think = sparks_init;
+	ent->nextthink = level.time + FRAMETIME;
+	trap_LinkEntity( ent );
+}
+
+static void use_gunsparks( gentity_t *ent, gentity_t *other, gentity_t *activator ) {
+	gentity_t *tent;
+	(void)other;
+	(void)activator;
+
+	tent = G_TempEntity( ent->r.currentOrigin, EV_GUNSPARKS );
+	VectorCopy( ent->r.currentOrigin, tent->s.origin );
+	VectorCopy( ent->pos3, tent->s.origin2 );
+	tent->s.generic1 = ent->count ? ent->count : 8;
+	tent->s.angles2[2] = ent->speed ? ent->speed : 4.0f;
+}
+
+static void gunsparks_init( gentity_t *ent ) {
+	if ( ent->target ) {
+		gentity_t *target = G_Find( NULL, FOFS( targetname ), ent->target );
+		if ( target ) {
+			VectorSubtract( target->s.origin, ent->s.origin, ent->pos3 );
+			VectorNormalize( ent->pos3 );
+		} else {
+			VectorSet( ent->pos3, 0, 0, 1 );
+		}
+	} else {
+		VectorSet( ent->pos3, 0, 0, 1 );
+	}
+}
+
+void SP_props_gunsparks( gentity_t *ent ) {
+	G_SetOrigin( ent, ent->s.origin );
+	ent->r.svFlags = SVF_USE_CURRENT_ORIGIN;
+	ent->s.eType = ET_GENERAL;
+	ent->use = use_gunsparks;
+	ent->think = gunsparks_init;
+	ent->nextthink = level.time + FRAMETIME;
+	trap_LinkEntity( ent );
+}
+
+static void smokedust_use( gentity_t *ent, gentity_t *other, gentity_t *activator ) {
+	int i;
+	gentity_t *tent;
+	vec3_t forward;
+	(void)other;
+	(void)activator;
+
+	AngleVectors( ent->s.angles, forward, NULL, NULL );
+	for ( i = 0; i < 16; i++ ) {
+		tent = G_TempEntity( ent->r.currentOrigin, EV_SMOKE );
+		VectorCopy( ent->r.currentOrigin, tent->s.origin );
+		VectorCopy( forward, tent->s.origin2 );
+		tent->s.time = 1000;
+		tent->s.time2 = 750;
+		tent->s.generic1 = 3;
+		tent->s.angles2[0] = 8.0f;
+		tent->s.angles2[1] = 24.0f;
+		tent->s.angles2[2] = 10.0f;
+	}
+}
+
+void SP_SmokeDust( gentity_t *ent ) {
+	ent->use = smokedust_use;
+	G_SetOrigin( ent, ent->s.origin );
+	ent->r.svFlags = SVF_USE_CURRENT_ORIGIN;
+	ent->s.eType = ET_GENERAL;
+	trap_LinkEntity( ent );
+}
+
+static void dust_use( gentity_t *ent, gentity_t *other, gentity_t *activator ) {
+	gentity_t *tent;
+	(void)other;
+	(void)activator;
+
+	if ( ent->target ) {
+		gentity_t *target = G_Find( NULL, FOFS( targetname ), ent->target );
+		if ( target ) {
+			tent = G_TempEntity( ent->s.origin, EV_DUST );
+			VectorCopy( ent->s.origin, tent->s.origin );
+			VectorCopy( target->s.origin, tent->s.origin2 );
+			return;
+		}
+	}
+	tent = G_TempEntity( ent->s.origin, EV_DUST );
+	VectorCopy( ent->s.origin, tent->s.origin );
+	VectorCopy( ent->s.origin, tent->s.origin2 );
+}
+
+void SP_Dust( gentity_t *ent ) {
+	ent->use = dust_use;
+	G_SetOrigin( ent, ent->s.origin );
+	ent->r.svFlags = SVF_USE_CURRENT_ORIGIN;
+	ent->s.eType = ET_GENERAL;
+	trap_LinkEntity( ent );
+}

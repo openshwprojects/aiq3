@@ -1144,6 +1144,14 @@ static void CG_RegisterGraphics( void ) {
 	} else {
 		cgs.media.smokeParticleShader = trap_R_RegisterShader( "smokeParticle" );
 		cgs.media.sparkParticleShader = trap_R_RegisterShader( "sparkParticle" );
+		cgs.media.sparkFlareShader = trap_R_RegisterShader( "sparkFlareParticle" );
+		cgs.media.lightningBoltShader = trap_R_RegisterShader( "lightningBolt" );
+		cgs.media.smokePuffShaderdirty = trap_R_RegisterShader( "smokePuffdirty" );
+		cgs.media.smokePuffShaderb1 = trap_R_RegisterShader( "smokePuffblack1" );
+		cgs.media.smokePuffShaderb2 = trap_R_RegisterShader( "smokePuffblack2" );
+		cgs.media.smokePuffShaderb3 = trap_R_RegisterShader( "smokePuffblack3" );
+		cgs.media.smokePuffShaderb4 = trap_R_RegisterShader( "smokePuffblack4" );
+		cgs.media.smokePuffShaderb5 = trap_R_RegisterShader( "smokePuffblack5" );
 		cgs.media.rocketExplosionShader = trap_R_RegisterShader( "rocketExplosion" );
 
 		cgs.media.debBlock[0] = trap_R_RegisterModel( "models/mapobjects/debris/brick1.md3" );
@@ -2138,6 +2146,9 @@ void CG_Init( int serverMessageNum, int serverCommandSequence, int clientNum ) {
 	CG_InitLocalEntities();
 
 	CG_InitMarkPolys();
+
+	CG_ClearParticles();
+	CG_ClearTrails();
 
 	// remove the last loading update
 	cg.infoScreenText[0] = 0;

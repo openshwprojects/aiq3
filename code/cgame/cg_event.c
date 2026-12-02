@@ -1645,6 +1645,54 @@ void CG_EntityEvent( centity_t *cent, vec3_t position ) {
 		CG_Effect( cent, position, dir );
 		break;
 
+	case EV_SMOKE:
+		DEBUGNAME("EV_SMOKE");
+		if ( es->generic1 == 3 && cgs.media.smokePuffShaderdirty ) {
+			CG_ParticleSmoke( cgs.media.smokePuffShaderdirty, cent );
+		} else {
+			CG_ParticleSmoke( cgs.media.smokePuffShader, cent );
+		}
+		break;
+
+	case EV_SPARKS:
+	case EV_SPARKS_ELECTRIC:
+		DEBUGNAME("EV_SPARKS");
+		{
+			int count = ( event == EV_SPARKS_ELECTRIC ) ? ( 1 + ( rand() & 3 ) ) : ( 2 + ( rand() & 3 ) );
+			int k;
+			for ( k = 0; k < count; k++ ) {
+				CG_ParticleSparks(
+					es->origin,
+					es->origin2,
+					es->time ? es->time : 1000,
+					es->angles2[0] ? es->angles2[0] : 8.0f,
+					es->angles2[1] ? es->angles2[1] : 8.0f,
+					es->angles2[2] ? es->angles2[2] : 2.0f );
+			}
+		}
+		break;
+
+	case EV_GUNSPARKS:
+		DEBUGNAME("EV_GUNSPARKS");
+		{
+			int count = es->generic1 ? es->generic1 : 6;
+			float speed = es->angles2[2] ? es->angles2[2] : 4.0f;
+			int k;
+			for ( k = 0; k < count; k++ ) {
+				CG_ParticleSparks( es->origin, es->origin2, 800, 4.0f, 4.0f, speed );
+			}
+		}
+		break;
+
+	case EV_DUST:
+		DEBUGNAME("EV_DUST");
+		{
+			vec3_t dustDir;
+			VectorSubtract( es->origin2, es->origin, dustDir );
+			CG_ParticleDust( cent, es->origin, dustDir );
+		}
+		break;
+
 	default:
 		DEBUGNAME("UNKNOWN");
 		CG_Error( "Unknown event: %i", event );

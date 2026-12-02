@@ -1696,6 +1696,7 @@ void Cmd_SetViewpos_f( gentity_t *ent ) {
 	angles[YAW] = atof( buffer );
 
 	TeleportPlayer( ent, origin, angles );
+	VectorClear( ent->client->ps.velocity );
 }
 
 /*
@@ -1732,8 +1733,18 @@ void Cmd_Activate_f( gentity_t *ent ) {
 			break;
 		}
 		traceEnt = &g_entities[tr.entityNum];
-		if ( ( traceEnt->r.contents & CONTENTS_TRIGGER ) &&
+		if ( traceEnt->r.contents == CONTENTS_TRIGGER &&
 			 ( !traceEnt->classname || Q_stricmp( traceEnt->classname, "func_invisible_user" ) != 0 ) ) {
+			if ( numUnlinked < 8 ) {
+				unlinked[numUnlinked++] = traceEnt;
+				trap_UnlinkEntity( traceEnt );
+				continue;
+			}
+		}
+		// If a solid script_mover handle sits in front of a func_invisible_user switch box,
+		// notify its script and keep tracing so we still reach func_invisible_user behind it.
+		if ( traceEnt->classname && !Q_stricmp( traceEnt->classname, "script_mover" ) ) {
+			G_Script_ScriptEvent( traceEnt, "activate", "player" );
 			if ( numUnlinked < 8 ) {
 				unlinked[numUnlinked++] = traceEnt;
 				trap_UnlinkEntity( traceEnt );

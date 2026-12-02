@@ -140,7 +140,7 @@ void SP_target_score( gentity_t *ent ) {
 If "private", only the activator gets the message.  If no checks, all clients get the message.
 */
 void Use_Target_Print (gentity_t *ent, gentity_t *other, gentity_t *activator) {
-	if ( activator->client && ( ent->spawnflags & 4 ) ) {
+	if ( activator && activator->client && ( ent->spawnflags & 4 ) ) {
 		trap_SendServerCommand( activator-g_entities, va("cp \"%s\"", ent->message ));
 		return;
 	}
@@ -185,7 +185,7 @@ void Use_Target_Speaker (gentity_t *ent, gentity_t *other, gentity_t *activator)
 		else
 			ent->s.loopSound = ent->noise_index;	// start it
 	}else {	// normal sound
-		if ( ent->spawnflags & 8 ) {
+		if ( ( ent->spawnflags & 8 ) && activator ) {
 			G_AddEvent( activator, EV_GENERAL_SOUND, ent->noise_index );
 		} else if (ent->spawnflags & 4) {
 			G_AddEvent( ent, EV_GLOBAL_SOUND, ent->noise_index );
@@ -212,7 +212,9 @@ void SP_target_speaker( gentity_t *ent ) {
 		ent->spawnflags |= 8;
 	}
 
-	if (!strstr( s, ".wav" )) {
+	if ( !strstr( s, ".wav" ) && s[0] != '*' && G_ResolveSoundScript( s, buffer, sizeof( buffer ) ) ) {
+		// Resolved via RTCW map .sounds script
+	} else if (!strstr( s, ".wav" )) {
 		Com_sprintf (buffer, sizeof(buffer), "%s.wav", s );
 	} else {
 		Q_strncpyz( buffer, s, sizeof(buffer) );
@@ -345,7 +347,7 @@ void SP_target_laser (gentity_t *self)
 void target_teleporter_use( gentity_t *self, gentity_t *other, gentity_t *activator ) {
 	gentity_t	*dest;
 
-	if (!activator->client)
+	if (!activator || !activator->client)
 		return;
 	dest = 	G_PickTarget( self->target );
 	if (!dest) {
@@ -375,11 +377,11 @@ The activator can be forced to be from a certain team.
 if RANDOM is checked, only one of the targets will be fired, not all of them
 */
 void target_relay_use (gentity_t *self, gentity_t *other, gentity_t *activator) {
-	if ( ( self->spawnflags & 1 ) && activator->client 
+	if ( ( self->spawnflags & 1 ) && activator && activator->client 
 		&& activator->client->sess.sessionTeam != TEAM_RED ) {
 		return;
 	}
-	if ( ( self->spawnflags & 2 ) && activator->client 
+	if ( ( self->spawnflags & 2 ) && activator && activator->client 
 		&& activator->client->sess.sessionTeam != TEAM_BLUE ) {
 		return;
 	}
@@ -403,10 +405,24 @@ void SP_target_relay (gentity_t *self) {
 //==========================================================
 
 /*QUAKED target_kill (.5 .5 .5) (-8 -8 -8) (8 8 8)
-Kills the activator.
+Kills the activator (or removes targeted entities in RTCW).
 */
 void target_kill_use( gentity_t *self, gentity_t *other, gentity_t *activator ) {
-	G_Damage ( activator, NULL, NULL, NULL, NULL, 100000, DAMAGE_NO_PROTECTION, MOD_TELEFRAG);
+	if ( self->target ) {
+		gentity_t *ent = NULL;
+		while ( ( ent = G_Find( ent, FOFS( targetname ), self->target ) ) != NULL ) {
+			if ( !ent->client ) {
+				trap_UnlinkEntity( ent );
+				G_FreeEntity( ent );
+			}
+		}
+		if ( !( self->spawnflags & 1 ) ) {
+			return;
+		}
+	}
+	if ( activator && activator->takedamage ) {
+		G_Damage ( activator, NULL, NULL, NULL, NULL, 100000, DAMAGE_NO_PROTECTION, MOD_TELEFRAG);
+	}
 }
 
 void SP_target_kill( gentity_t *self ) {
@@ -484,4 +500,136 @@ void SP_target_lock( gentity_t *ent ) {
 	}
 	ent->use = Use_Target_Lock;
 }
+
+static void smoke_think( gentity_t *ent ) {
+	gentity_t *tent;
+
+	ent->nextthink = level.time + (int)ent->delay;
+
+	if ( !( ent->spawnflags & 4 ) ) { // !SMOKEON
+		return;
+	}
+
+	if ( ent->health ) {
+		ent->health--;
+		if ( !ent->health ) {
+			ent->think = G_FreeEntity;
+			ent->nextthink = level.time + FRAMETIME;
+		}
+	}
+
+	tent = G_TempEntity( ent->r.currentOrigin, EV_SMOKE );
+	VectorCopy( ent->r.currentOrigin, tent->s.origin );
+	tent->s.time = (int)ent->speed;
+	tent->s.time2 = ent->count2;
+	tent->s.generic1 = ent->s.generic1;
+	tent->s.angles2[0] = (float)ent->start_size;
+	tent->s.angles2[1] = (float)ent->end_size;
+	tent->s.angles2[2] = ent->wait;
+	VectorCopy( ent->pos3, tent->s.origin2 );
+
+	if ( ent->s.frame ) {
+		tent->s.frame = 1;
+	}
+}
+
+static void smoke_toggle( gentity_t *ent, gentity_t *other, gentity_t *activator ) {
+	(void)other;
+	(void)activator;
+	ent->spawnflags ^= 4;
+}
+
+static void smoke_init( gentity_t *ent ) {
+	gentity_t *target;
+
+	ent->think = smoke_think;
+	ent->nextthink = level.time + FRAMETIME;
+
+	if ( ent->target ) {
+		target = G_Find( NULL, FOFS( targetname ), ent->target );
+		if ( target ) {
+			VectorSubtract( target->s.origin, ent->s.origin, ent->pos3 );
+		} else {
+			VectorSet( ent->pos3, 0, 0, 1 );
+		}
+	} else {
+		VectorSet( ent->pos3, 0, 0, 1 );
+	}
+
+	trap_LinkEntity( ent );
+}
+
+void SP_target_smoke( gentity_t *ent ) {
+	float timeVal, durVal;
+
+	if ( !ent->delay ) {
+		ent->delay = 100.0f;
+	}
+
+	ent->use = smoke_toggle;
+	ent->think = smoke_init;
+	ent->nextthink = level.time + FRAMETIME;
+
+	G_SetOrigin( ent, ent->s.origin );
+	ent->r.svFlags = SVF_USE_CURRENT_ORIGIN;
+	ent->s.eType = ET_GENERAL;
+
+	if ( ent->spawnflags & 2 ) {
+		ent->s.generic1 = 4; // White
+	} else if ( ent->spawnflags & 16 ) {
+		ent->s.generic1 = 7; // Steam
+	} else {
+		ent->s.generic1 = 0; // Black
+	}
+
+	if ( G_SpawnFloat( "time", "0", &timeVal ) && timeVal > 0.0f ) {
+		ent->speed = timeVal;
+	}
+	if ( !ent->speed ) {
+		ent->speed = 5000.0f;
+	}
+
+	G_SpawnFloat( "duration", "2000", &durVal );
+	ent->count2 = ( durVal > 0.0f ) ? (int)durVal : 2000;
+
+	if ( !ent->start_size ) {
+		ent->start_size = 24;
+	}
+	if ( !ent->end_size ) {
+		ent->end_size = 96;
+	}
+	if ( !ent->wait ) {
+		ent->wait = 50.0f;
+	}
+	if ( ent->speed < (float)ent->count2 ) {
+		ent->speed = (float)ent->count2 + 100.0f;
+	}
+	if ( ent->spawnflags & 8 ) {
+		ent->s.frame = 1;
+	}
+
+	trap_LinkEntity( ent );
+}
+
+static void target_script_trigger_use( gentity_t *ent, gentity_t *other, gentity_t *activator ) {
+	(void)activator;
+
+	if ( ent->aiName && ent->target ) {
+		G_PlayerScript_Event( "trigger", ent->target );
+	}
+
+	if ( ent->scriptName && ent->target ) {
+		G_Script_ScriptEvent( ent, "trigger", ent->target );
+	}
+
+	G_UseTargets( ent, other );
+}
+
+void SP_target_script_trigger( gentity_t *ent ) {
+	G_SetOrigin( ent, ent->s.origin );
+	ent->r.svFlags = SVF_USE_CURRENT_ORIGIN;
+	ent->s.eType = ET_GENERAL;
+	ent->use = target_script_trigger_use;
+}
+
 
