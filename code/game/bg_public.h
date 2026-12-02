@@ -268,6 +268,7 @@ typedef enum {
 #define	EF_AWARD_ASSIST		0x00020000		// draw a assist sprite
 #define EF_AWARD_DENIED		0x00040000		// denied
 #define EF_TEAMVOTED		0x00080000		// already cast a team vote
+#define EF_MELEE_ACTIVE		0x00100000		// RTCW carrying an interactive prop (chair)
 
 // NOTE: may not have more than 16
 typedef enum {
@@ -720,6 +721,7 @@ typedef enum {
 	ET_TEAM,
 	ET_TESLA_EF,			// RTCW shooter_tesla branching lightning coil
 	ET_DLIGHT,				// RTCW dlight animated dynamic lightstyle
+	ET_PROP,				// RTCW carried interactive prop (chair)
 
 	ET_EVENTS				// any of the EV_* events can be added freestanding
 							// by setting eType to ET_EVENTS + eventNum

@@ -1576,6 +1576,11 @@ static void PM_Weapon( void ) {
 		pm->ps->weaponTime -= pml.msec;
 	}
 
+	// cannot fire or switch weapons while carrying an RTCW prop in both hands
+	if ( pm->ps->eFlags & EF_MELEE_ACTIVE ) {
+		return;
+	}
+
 	// check for weapon change
 	// can't change if weapon is firing, but can change
 	// again if lowering or raising

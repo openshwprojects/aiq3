@@ -1973,6 +1973,10 @@ void CG_AddViewWeapon( playerState_t *ps ) {
 		return;
 	}
 
+	if ( ps->eFlags & EF_MELEE_ACTIVE ) {
+		return;
+	}
+
 
 	// allow the gun to be completely removed
 	if ( !cg_drawGun.integer ) {

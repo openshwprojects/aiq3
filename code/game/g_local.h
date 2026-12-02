@@ -257,6 +257,8 @@ struct gentity_s {
 	int			duration;
 	qboolean	active;
 	qboolean	isProp;
+	qboolean	nopickup;
+	gentity_t	*melee;
 
 	// RTCW scripting, dlights, smoke, and spawner fields
 	char				*scriptName;
@@ -1079,4 +1081,8 @@ void	trap_BotResetWeaponState(int weaponstate);
 int		trap_GeneticParentsAndChildSelection(int numranks, float *ranks, int *parent1, int *parent2, int *child);
 
 void	trap_SnapVector( float *v );
+
+// g_props.c interactive prop helpers
+qboolean G_ThrowChair( gentity_t *ent, vec3_t dir, qboolean force );
+
 

@@ -858,6 +858,18 @@ void ClientThink_real( gentity_t *ent ) {
 		Weapon_HookFree(client->hook);
 	}
 
+	// RTCW interactive prop carry: pressing +attack hurls the held chair forcefully
+	if ( ( client->ps.eFlags & EF_MELEE_ACTIVE ) && ent->melee ) {
+		if ( !( ucmd->buttons & BUTTON_TALK ) && ( ucmd->buttons & BUTTON_ATTACK ) ) {
+			vec3_t throwDir;
+			AngleVectors( client->ps.viewangles, throwDir, NULL, NULL );
+			ent->melee->count2 = 1;
+			G_ThrowChair( ent, throwDir, qtrue );
+			client->ps.weaponTime = 350;
+		}
+		ucmd->buttons &= ~BUTTON_ATTACK;
+	}
+
 	// set up for pmove
 	oldEventSequence = client->ps.eventSequence;
 

@@ -1302,6 +1302,72 @@ static void CG_Efx( centity_t *cent ) {
 
 /*
 ===============
+CG_Prop
+
+Render an RTCW carried interactive prop (chair) in first-person hands or third-person world
+===============
+*/
+static void CG_Prop( centity_t *cent ) {
+	refEntity_t		ent;
+	entityState_t	*s1;
+	vec3_t			angles;
+	float			scale;
+	qboolean		isLocalCarrier;
+
+	s1 = &cent->currentState;
+	if ( !s1->modelindex || ( s1->eFlags & EF_NODRAW ) ) {
+		return;
+	}
+
+	memset( &ent, 0, sizeof( ent ) );
+	isLocalCarrier = ( cg.snap && s1->otherEntityNum == cg.snap->ps.clientNum + 1 && !cg.renderingThirdPerson );
+
+	if ( !isLocalCarrier ) {
+		VectorCopy( cent->lerpOrigin, ent.origin );
+		VectorCopy( cent->lerpOrigin, ent.oldorigin );
+		ent.frame = 0;
+		ent.oldframe = 0;
+		ent.backlerp = 0.0f;
+		AnglesToAxis( cent->lerpAngles, ent.axis );
+	} else {
+		VectorCopy( cg.refdef.vieworg, ent.origin );
+		VectorCopy( cg.refdef.vieworg, ent.oldorigin );
+		VectorCopy( cg.refdefViewAngles, angles );
+
+		scale = ( cg.bobcycle & 1 ) ? -cg.xyspeed : cg.xyspeed;
+		angles[ROLL] += scale * cg.bobfracsin * 0.005f;
+		angles[YAW] += scale * cg.bobfracsin * 0.01f;
+		angles[PITCH] += cg.xyspeed * cg.bobfracsin * 0.005f;
+
+		AnglesToAxis( angles, ent.axis );
+
+		if ( s1->generic1 ) {
+			ent.frame = s1->frame + s1->generic1;
+			ent.oldframe = ent.frame - 1;
+			ent.backlerp = 1.0f - cg.frameInterpolation;
+		} else {
+			ent.frame = s1->frame;
+			ent.oldframe = ent.frame;
+			ent.backlerp = 0.0f;
+		}
+		ent.renderfx = RF_DEPTHHACK | RF_FIRST_PERSON;
+	}
+
+	ent.renderfx |= RF_NOSHADOW;
+	if ( s1->solid == SOLID_BMODEL ) {
+		ent.hModel = cgs.inlineDrawModel[s1->modelindex];
+	} else {
+		ent.hModel = cgs.gameModels[s1->modelindex];
+	}
+	if ( !ent.hModel ) {
+		return;
+	}
+
+	trap_R_AddRefEntityToScene( &ent );
+}
+
+/*
+===============
 CG_AddCEntity
 
 ===============
@@ -1361,6 +1427,9 @@ static void CG_AddCEntity( centity_t *cent ) {
 		break;
 	case ET_DLIGHT:
 		CG_Dlight( cent );
+		break;
+	case ET_PROP:
+		CG_Prop( cent );
 		break;
 	}
 }

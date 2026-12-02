@@ -59,6 +59,8 @@ static int snd_metalbreak;
 static int snd_ceramicbreak;
 static int snd_chaircreak;
 static int snd_chairmetalbreak;
+static int snd_chairthrow;
+static int snd_chairhitground;
 
 static void G_SpawnPropShard( gentity_t *ent, gentity_t *inflictor, int quantity, int type ) {
 	gentity_t *sfx;
@@ -143,6 +145,259 @@ static void Props_Chair_Think( gentity_t *self );
 static void Props_Chair_Touch( gentity_t *self, gentity_t *other, trace_t *trace );
 static void Props_Chair_Die( gentity_t *ent, gentity_t *inflictor, gentity_t *attacker, int damage, int mod );
 
+static void Props_ClearOwnerMelee( gentity_t *self ) {
+	if ( self->r.ownerNum >= 0 && self->r.ownerNum < MAX_CLIENTS ) {
+		gentity_t *owner = &g_entities[self->r.ownerNum];
+		if ( owner->inuse && owner->melee == self ) {
+			owner->melee = NULL;
+			owner->active = qfalse;
+			if ( owner->client ) {
+				owner->client->ps.eFlags &= ~EF_MELEE_ACTIVE;
+			}
+		}
+	}
+}
+
+static void Just_Got_Thrown( gentity_t *self ) {
+	float len = 0.0f;
+	vec3_t vec;
+	gentity_t *owner = ( self->r.ownerNum >= 0 && self->r.ownerNum < MAX_CLIENTS )
+		? &g_entities[self->r.ownerNum] : NULL;
+
+	if ( self->s.groundEntityNum == ENTITYNUM_NONE ) {
+		vec3_t vel, ahead;
+		trace_t tr;
+
+		BG_EvaluateTrajectoryDelta( &self->s.pos, level.time, vel );
+		VectorMA( self->r.currentOrigin, 0.06f, vel, ahead );
+		trap_Trace( &tr, self->r.currentOrigin, self->r.mins, self->r.maxs, ahead, self->s.number, MASK_SHOT );
+		if ( tr.fraction < 1.0f && tr.entityNum < ENTITYNUM_WORLD ) {
+			gentity_t *hitEnt = &g_entities[tr.entityNum];
+			if ( hitEnt != owner && hitEnt->takedamage ) {
+				G_Damage( hitEnt, self, owner ? owner : self, vel, self->r.currentOrigin,
+					self->count2 ? 15 : 8, 0, MOD_CRUSH );
+				if ( snd_chairhitground ) {
+					G_AddEvent( self, EV_GENERAL_SOUND, snd_chairhitground );
+				}
+				self->r.ownerNum = ENTITYNUM_NONE;
+				Props_Chair_Die( self, self, owner, 10, MOD_CRUSH );
+				return;
+			}
+		}
+
+		// Power-hurled chair (+attack) shatters immediately upon slamming into a wall
+		if ( self->count2 && self->s.pos.trTime > self->timestamp ) {
+			if ( snd_chairhitground ) {
+				G_AddEvent( self, EV_GENERAL_SOUND, snd_chairhitground );
+			}
+			self->r.ownerNum = ENTITYNUM_NONE;
+			Props_Chair_Die( self, self, owner, 10, MOD_CRUSH );
+			return;
+		}
+
+		self->nextthink = level.time + FRAMETIME;
+		return;
+	}
+
+	if ( snd_chairhitground ) {
+		G_AddEvent( self, EV_GENERAL_SOUND, snd_chairhitground );
+	}
+
+	VectorSubtract( self->r.currentOrigin, self->s.origin2, vec );
+	len = VectorLength( vec );
+
+	self->think = Props_Chair_Think;
+	self->touch = Props_Chair_Touch;
+	self->die = Props_Chair_Die;
+	self->s.eType = ET_MOVER;
+	self->s.frame = 0;
+	self->s.generic1 = 0;
+	self->physicsObject = qfalse;
+	self->r.svFlags &= ~SVF_BROADCAST;
+	self->r.ownerNum = ENTITYNUM_NONE;
+	self->nextthink = level.time + FRAMETIME;
+	trap_LinkEntity( self );
+
+	if ( self->count2 || len > 256.0f ) {
+		self->count2 = 0;
+		Props_Chair_Die( self, self, owner, 10, MOD_CRUSH );
+	}
+}
+
+static void Props_Activated( gentity_t *self ) {
+	vec3_t angles;
+	gentity_t *owner;
+
+	if ( self->r.ownerNum < 0 || self->r.ownerNum >= MAX_CLIENTS ) {
+		self->active = qfalse;
+		return;
+	}
+
+	owner = &g_entities[self->r.ownerNum];
+	if ( !owner->inuse || !owner->client || owner->health <= 0 || !owner->active || owner->melee != self ) {
+		Props_ClearOwnerMelee( self );
+		self->active = qfalse;
+		self->s.eType = ET_MOVER;
+		self->s.frame = 0;
+		self->s.generic1 = 0;
+		self->r.contents = CONTENTS_SOLID;
+		self->clipmask = CONTENTS_SOLID;
+		self->r.svFlags &= ~SVF_BROADCAST;
+		self->r.ownerNum = ENTITYNUM_NONE;
+		self->nextthink = level.time + FRAMETIME;
+		trap_LinkEntity( self );
+		return;
+	}
+
+	self->nextthink = level.time + FRAMETIME;
+
+	if ( !Q_stricmp( self->classname, "props_chair" ) ) {
+		self->s.frame = 28;
+		self->s.generic1 = 1;
+	} else {
+		self->s.frame = 23;
+		self->s.generic1 = 1;
+	}
+
+	trap_UnlinkEntity( self );
+
+	self->physicsObject = qfalse;
+	self->r.contents = 0;
+	self->clipmask = 0;
+	self->r.svFlags |= SVF_BROADCAST;
+
+	VectorCopy( owner->client->ps.viewangles, angles );
+	angles[PITCH] = 0.0f;
+	angles[ROLL] = 0.0f;
+	G_SetAngle( self, angles );
+
+	VectorCopy( owner->r.currentOrigin, self->r.currentOrigin );
+	VectorCopy( owner->r.currentOrigin, self->s.pos.trBase );
+	self->s.pos.trType = TR_STATIONARY;
+
+	self->s.eType = ET_PROP;
+	self->s.otherEntityNum = owner->s.number + 1;
+
+	trap_LinkEntity( self );
+}
+
+qboolean G_ThrowChair( gentity_t *ent, vec3_t dir, qboolean force ) {
+	trace_t trace;
+	vec3_t start, end, launchOrg, velocity, propAng;
+	qboolean canThrow = qtrue;
+	gentity_t *chair;
+	gentity_t *prop;
+	qboolean powerThrow;
+
+	if ( !ent || !ent->client || !ent->active || !ent->melee ) {
+		return qfalse;
+	}
+
+	chair = ent->melee;
+	powerThrow = ( chair->count2 != 0 ) ? qtrue : qfalse;
+
+	VectorCopy( ent->r.currentOrigin, start );
+	start[2] += 18.0f;
+	VectorMA( start, 22.0f, dir, end );
+
+	trap_Trace( &trace, start, chair->r.mins, chair->r.maxs, end, ent->s.number, MASK_SOLID );
+	if ( trace.startsolid || trace.fraction < 1.0f ) {
+		canThrow = qfalse;
+	}
+
+	if ( !canThrow && !force ) {
+		return qfalse;
+	}
+
+	ent->melee = NULL;
+	ent->active = qfalse;
+	ent->client->ps.eFlags &= ~EF_MELEE_ACTIVE;
+
+	if ( snd_chairthrow ) {
+		G_AddEvent( ent, EV_GENERAL_SOUND, snd_chairthrow );
+	}
+
+	if ( canThrow ) {
+		VectorCopy( end, launchOrg );
+	} else {
+		VectorCopy( start, launchOrg );
+	}
+
+	// Point-blank power hurl directly into a wall/door shatters immediately against it
+	if ( powerThrow && !canThrow ) {
+		VectorCopy( launchOrg, chair->r.currentOrigin );
+		VectorCopy( launchOrg, chair->s.pos.trBase );
+		chair->active = qfalse;
+		chair->r.svFlags &= ~SVF_BROADCAST;
+		chair->r.ownerNum = ENTITYNUM_NONE;
+		if ( snd_chairhitground ) {
+			G_AddEvent( chair, EV_GENERAL_SOUND, snd_chairhitground );
+		}
+		if ( trace.entityNum < ENTITYNUM_WORLD && g_entities[trace.entityNum].takedamage ) {
+			G_Damage( &g_entities[trace.entityNum], chair, ent, dir, trace.endpos, 15, 0, MOD_CRUSH );
+		}
+		Props_Chair_Die( chair, chair, ent, 10, MOD_CRUSH );
+		return qtrue;
+	}
+
+	AngleVectors( ent->client->ps.viewangles, velocity, NULL, NULL );
+	if ( powerThrow ) {
+		VectorScale( velocity, 460.0f, velocity );
+		velocity[2] += 115.0f;
+	} else {
+		VectorScale( velocity, 250.0f, velocity );
+		velocity[2] += 100.0f + crandom() * 20.0f;
+	}
+
+	prop = G_Spawn();
+	prop->s.modelindex = chair->s.modelindex;
+	prop->s.eType = ET_GENERAL;
+	prop->s.frame = 0;
+	prop->s.generic1 = 0;
+	G_SetOrigin( prop, launchOrg );
+
+	VectorCopy( ent->client->ps.viewangles, propAng );
+	propAng[PITCH] = 0.0f;
+	propAng[ROLL] = 0.0f;
+	G_SetAngle( prop, propAng );
+
+	prop->clipmask = MASK_SHOT;
+	prop->r.contents = CONTENTS_SOLID;
+	prop->isProp = qtrue;
+	VectorSet( prop->r.mins, -12, -12, 0 );
+	VectorSet( prop->r.maxs, 12, 12, 48 );
+
+	prop->physicsObject = qtrue;
+	prop->physicsBounce = 0.2f;
+	VectorCopy( launchOrg, prop->s.pos.trBase );
+	VectorCopy( velocity, prop->s.pos.trDelta );
+	prop->s.pos.trType = TR_GRAVITY;
+	prop->s.pos.trTime = level.time;
+	prop->timestamp = level.time;
+
+	prop->active = qfalse;
+	prop->health = chair->health;
+	prop->duration = chair->duration;
+	prop->count = chair->count;
+	prop->count2 = powerThrow ? 1 : 0;
+	prop->wait = chair->wait;
+	prop->classname = chair->classname;
+	prop->target = chair->target;
+	prop->takedamage = qtrue;
+	prop->s.groundEntityNum = ENTITYNUM_NONE;
+	VectorCopy( launchOrg, prop->s.origin2 );
+
+	prop->think = Just_Got_Thrown;
+	prop->nextthink = level.time + FRAMETIME;
+	prop->die = Props_Chair_Die;
+	prop->r.ownerNum = ent->s.number;
+	prop->s.otherEntityNum = ENTITYNUM_WORLD;
+
+	trap_LinkEntity( prop );
+	G_FreeEntity( chair );
+	return qtrue;
+}
+
 static void Props_Chair_FallThink( gentity_t *self ) {
 	Prop_Check_Ground( self );
 	if ( self->s.groundEntityNum == ENTITYNUM_NONE ) {
@@ -165,6 +420,11 @@ static void Props_Chair_FallThink( gentity_t *self ) {
 
 static void Props_Chair_Think( gentity_t *self ) {
 	trace_t tr;
+
+	if ( self->active ) {
+		Props_Activated( self );
+		return;
+	}
 
 	trap_UnlinkEntity( self );
 
@@ -259,6 +519,15 @@ static void Props_Chair_Animate( gentity_t *ent ) {
 
 static void Props_Chair_Die( gentity_t *ent, gentity_t *inflictor, gentity_t *attacker, int damage, int mod ) {
 	int deathSound = 0;
+
+	if ( ent->active ) {
+		Props_ClearOwnerMelee( ent );
+		ent->active = qfalse;
+	}
+	ent->r.svFlags &= ~SVF_BROADCAST;
+	ent->s.frame = 0;
+	ent->s.generic1 = 0;
+	ent->physicsObject = qfalse;
 
 	ent->takedamage = qfalse;
 	ent->touch = NULL;
@@ -360,6 +629,8 @@ static void SP_Props_GenericChair( gentity_t *ent, const char *defaultModel, int
 	snd_ceramicbreak = G_SoundIndexIfExists( "sound/world/ceramicbreak.wav" );
 	snd_chaircreak = G_SoundIndexIfExists( "sound/world/chaircreak.wav" );
 	snd_chairmetalbreak = G_SoundIndexIfExists( "sound/world/metal_chair_break.wav" );
+	snd_chairthrow = G_SoundIndexIfExists( "sound/props/throw/chairthudgrunt.wav" );
+	snd_chairhitground = G_SoundIndexIfExists( "sound/props/chair/chairthud.wav" );
 
 	trap_LinkEntity( ent );
 }

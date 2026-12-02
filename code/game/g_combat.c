@@ -83,6 +83,12 @@ void TossClientItems( gentity_t *self ) {
 	// drop the weapon if not a gauntlet or machinegun
 	weapon = self->s.weapon;
 
+	if ( self->active && self->melee ) {
+		vec3_t forward;
+		AngleVectors( self->r.currentAngles, forward, NULL, NULL );
+		G_ThrowChair( self, forward, qtrue );
+	}
+
 	// make a special check to see if they are changing to a new
 	// weapon that isn't the mg or gauntlet.  Without this, a client
 	// can pick up a weapon, be killed, and not drop the weapon because

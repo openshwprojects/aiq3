@@ -1724,6 +1724,11 @@ void Cmd_Activate_f( gentity_t *ent ) {
 	AngleVectors( ent->client->ps.viewangles, forward, NULL, NULL );
 	VectorMA( start, 96.0f, forward, end );
 
+	if ( ent->active && ent->melee ) {
+		G_ThrowChair( ent, forward, qfalse );
+		return;
+	}
+
 	// Skip non-interactive trigger volumes (door_trigger, trigger_multiple, trigger_hurt, etc.)
 	// so the ray reaches func_invisible_user or solid buttons/doors cleanly
 	for ( step = 0 ; step < 8 ; step++ ) {
@@ -1780,6 +1785,20 @@ void Cmd_Activate_f( gentity_t *ent ) {
 				!Q_stricmp( traceEnt->classname, "func_door" ) ||
 				!Q_stricmp( traceEnt->classname, "func_secret" ) ) {
 		G_TryDoor( traceEnt, ent, ent );
+	} else if ( traceEnt->isProp && traceEnt->takedamage && !traceEnt->nopickup &&
+				!traceEnt->active && traceEnt->s.pos.trType == TR_STATIONARY ) {
+		traceEnt->active = qtrue;
+		traceEnt->count2 = 0;
+		traceEnt->physicsObject = qfalse;
+		traceEnt->s.pos.trType = TR_STATIONARY;
+		traceEnt->s.groundEntityNum = 0;
+		traceEnt->r.ownerNum = ent->s.number;
+		ent->active = qtrue;
+		ent->melee = traceEnt;
+		ent->client->ps.eFlags |= EF_MELEE_ACTIVE;
+		if ( traceEnt->think ) {
+			traceEnt->think( traceEnt );
+		}
 	}
 }
 
