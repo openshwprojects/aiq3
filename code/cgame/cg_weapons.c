@@ -2060,6 +2060,21 @@ void CG_AddPlayerWeapon( refEntity_t *parent, playerState_t *ps, centity_t *cent
 			}
 		}
 
+		if ( weaponNum == WP_FLAMETHROWER ) {
+			qboolean flameFiring = ( ( ps->eFlags & EF_FIRING ) && ps->weaponstate == WEAPON_FIRING && ps->pm_type != PM_NOCLIP ) ? qtrue : qfalse;
+			if ( flameFiring && ( trap_CM_PointContents( cg.refdef.vieworg, 0 ) & MASK_WATER ) ) {
+				flameFiring = qfalse;
+			}
+			if ( flameFiring ) {
+				CG_FlamethrowerFlame( cent, flash.origin, cg.refdefViewAngles );
+			} else if ( ps->weaponstate == WEAPON_READY ) {
+				vec3_t nozzleAngles;
+				vectoangles( flash.axis[0], nozzleAngles );
+				CG_FireFlameChunks( cent, flash.origin, nozzleAngles, 1.0f, qfalse, 0 );
+			}
+			return;
+		}
+
 		if ( cg.time - cent->muzzleFlashTime > MUZZLE_FLASH_TIME ) {
 			return;
 		}
@@ -2161,13 +2176,13 @@ void CG_AddPlayerWeapon( refEntity_t *parent, playerState_t *ps, centity_t *cent
 	}
 
 	// add the flash
-	if ( ( weaponNum == WP_LIGHTNING || weaponNum == WP_GAUNTLET || weaponNum == WP_GRAPPLING_HOOK )
+	if ( ( weaponNum == WP_LIGHTNING || weaponNum == WP_GAUNTLET || weaponNum == WP_GRAPPLING_HOOK || weaponNum == WP_FLAMETHROWER || weaponNum == WP_TESLA )
 		&& ( nonPredictedCent->currentState.eFlags & EF_FIRING ) ) 
 	{
 		// continuous flash
 	} else {
 		// impulse flash
-		if ( cg.time - cent->muzzleFlashTime > MUZZLE_FLASH_TIME ) {
+		if ( cg.time - cent->muzzleFlashTime > MUZZLE_FLASH_TIME && weaponNum != WP_FLAMETHROWER ) {
 			return;
 		}
 	}
@@ -2178,13 +2193,28 @@ void CG_AddPlayerWeapon( refEntity_t *parent, playerState_t *ps, centity_t *cent
 	flash.renderfx = parent->renderfx;
 
 	flash.hModel = weapon->flashModel;
-	if (!flash.hModel) {
-		return;
-	}
 	angles[YAW] = 0;
 	angles[PITCH] = 0;
 	angles[ROLL] = crandom() * 10;
 	AnglesToAxis( angles, flash.axis );
+
+	if ( weaponNum == WP_FLAMETHROWER ) {
+		CG_PositionRotatedEntityOnTag( &flash, &gun, weapon->weaponModel, "tag_flash" );
+		if ( cg.renderingThirdPerson || cent->currentState.number != cg.predictedPlayerState.clientNum ) {
+			if ( nonPredictedCent->currentState.eFlags & EF_FIRING ) {
+				CG_FlamethrowerFlame( nonPredictedCent, flash.origin, nonPredictedCent->lerpAngles );
+			} else {
+				vec3_t nozzleAngles;
+				vectoangles( flash.axis[0], nozzleAngles );
+				CG_FireFlameChunks( nonPredictedCent, flash.origin, nozzleAngles, 1.0f, qfalse, 0 );
+			}
+		}
+		return;
+	}
+
+	if (!flash.hModel) {
+		return;
+	}
 
 	// colorize the railgun blast
 	if ( weaponNum == WP_RAILGUN ) {
@@ -2710,8 +2740,8 @@ void CG_FireWeapon( centity_t *cent ) {
 		CG_WeaponFireRecoil( ent->weapon );
 	}
 
-	// lightning gun only does this this on initial press
-	if ( ent->weapon == WP_LIGHTNING ) {
+	// lightning gun and flamethrower only do this on initial press
+	if ( ent->weapon == WP_LIGHTNING || ent->weapon == WP_FLAMETHROWER ) {
 		if ( cent->pe.lightningFiring ) {
 			return;
 		}

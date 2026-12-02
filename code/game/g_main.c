@@ -1860,6 +1860,11 @@ void G_RunFrame( int levelTime ) {
 			continue;
 		}
 
+		if ( ent->s.eType == ET_FLAMETHROWER_CHUNK ) {
+			G_RunFlamechunk( ent );
+			continue;
+		}
+
 		if ( ent->s.eType == ET_ITEM || ent->physicsObject ) {
 			G_RunItem( ent );
 			continue;

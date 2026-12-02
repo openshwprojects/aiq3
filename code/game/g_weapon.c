@@ -945,6 +945,18 @@ void FireWeapon( gentity_t *ent ) {
 			weapon_grenadelauncher_fire( ent );
 			return;
 		case WP_FLAMETHROWER:
+			{
+				vec3_t start;
+				VectorCopy( ent->r.currentOrigin, start );
+				start[2] += ent->client->ps.viewheight;
+				VectorMA( start, 8.0f, forward, start );
+				VectorMA( start, 8.0f, right, start );
+				VectorMA( start, -6.0f, up, start );
+				if ( !( trap_PointContents( start, ent->s.number ) & MASK_WATER ) ) {
+					fire_flamechunk( ent, start, forward );
+				}
+			}
+			return;
 		case WP_TESLA:
 			CalcMuzzlePointOrigin( ent, ent->client->oldOrigin, forward, right, up, muzzle );
 			Weapon_LightningFire( ent );

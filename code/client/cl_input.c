@@ -611,8 +611,8 @@ usercmd_t CL_CreateCmd( void ) {
 	// get basic movement from joystick
 	CL_JoystickMove( &cmd );
 
-	// apply scripted human tour movement/gaze if active
-	CL_TourApplyMove( &cmd, (int)frame_msec );
+	// apply scripted human tour movement/gaze if active (use video frametime during AVI capture)
+	CL_TourApplyMove( &cmd, ( CL_VideoRecording() && cls.frametime > 0 ) ? cls.frametime : (int)frame_msec );
 
 	// check to make sure the angles haven't wrapped
 	if ( cl.viewangles[PITCH] - oldAngles[PITCH] > 90 ) {

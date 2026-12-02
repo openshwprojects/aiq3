@@ -711,6 +711,198 @@ gentity_t *fire_grapple (gentity_t *self, vec3_t start, vec3_t dir) {
 }
 
 
+/*
+=================
+G_FlameDamage / G_RunFlamechunk / fire_flamechunk
+
+RTCW Flamethrower server-side decelerating flame chunks (MOD_FLAMETHROWER)
+=================
+*/
+#define SV_FLAME_START_SIZE			8.0f
+#define SV_FLAME_START_MAX_SIZE		100.0f
+#define SV_FLAME_START_SPEED		1100.0f
+#define SV_FLAME_MIN_SPEED			60.0f
+#define SV_FLAME_LENGTH				( (float)FLAMETHROWER_RANGE + 50.0f )
+#define SV_FLAME_LIFETIME			( (int)( ( SV_FLAME_LENGTH / SV_FLAME_START_SPEED ) * 1000.0f ) )
+#define SV_FLAME_FRICTION_PER_SEC	( 1.8f * SV_FLAME_START_SPEED )
+
+static void G_FlameDamage( gentity_t *self ) {
+	gentity_t	*body;
+	int			entityList[MAX_GENTITIES];
+	int			i, e, numListedEntities;
+	float		radius, boxradius, dist;
+	vec3_t		mins, maxs, point, v;
+	trace_t		tr;
+
+	radius = self->speed;
+	if ( radius < 24.0f ) {
+		radius = 24.0f;
+	}
+	boxradius = 1.41421356f * radius;
+
+	for ( i = 0; i < 3; i++ ) {
+		mins[i] = self->r.currentOrigin[i] - boxradius;
+		maxs[i] = self->r.currentOrigin[i] + boxradius;
+	}
+
+	numListedEntities = trap_EntitiesInBox( mins, maxs, entityList, MAX_GENTITIES );
+
+	for ( e = 0; e < numListedEntities; e++ ) {
+		body = &g_entities[entityList[e]];
+
+		if ( !body->takedamage || body->waterlevel >= 3 ) {
+			continue;
+		}
+
+		if ( !body->r.bmodel ) {
+			VectorCopy( body->r.currentOrigin, point );
+			if ( body->client ) {
+				point[2] += body->client->ps.viewheight;
+			}
+			VectorSubtract( point, self->r.currentOrigin, v );
+		} else {
+			for ( i = 0; i < 3; i++ ) {
+				if ( self->r.currentOrigin[i] < body->r.absmin[i] ) {
+					v[i] = body->r.absmin[i] - self->r.currentOrigin[i];
+				} else if ( self->r.currentOrigin[i] > body->r.absmax[i] ) {
+					v[i] = self->r.currentOrigin[i] - body->r.absmax[i];
+				} else {
+					v[i] = 0.0f;
+				}
+			}
+		}
+
+		dist = VectorLength( v );
+		if ( body->s.number == self->r.ownerNum ) {
+			if ( dist >= radius * 0.35f ) {
+				continue;
+			}
+		} else if ( dist >= radius ) {
+			continue;
+		}
+
+		if ( !body->client ) {
+			if ( body->health > 0 ) {
+				G_Damage( body, self->parent, self->parent, vec3_origin, self->r.currentOrigin, 6, DAMAGE_NO_KNOCKBACK, MOD_FLAMETHROWER );
+			}
+			continue;
+		}
+
+		trap_Trace( &tr, self->r.currentOrigin, NULL, NULL, point, body->s.number, MASK_SHOT );
+		if ( tr.fraction < 1.0f ) {
+			continue;
+		}
+
+		if ( body->lastBurnedFrameNumber != level.framenum ) {
+			G_Damage( body, self->parent, self->parent, vec3_origin, self->r.currentOrigin, 5, DAMAGE_NO_KNOCKBACK, MOD_FLAMETHROWER );
+			body->lastBurnedFrameNumber = level.framenum;
+		}
+	}
+}
+
+void G_RunFlamechunk( gentity_t *ent ) {
+	vec3_t	vel, add, neworg;
+	trace_t	tr;
+	float	speed, dot, dt;
+
+	dt = (float)( level.time - level.previousTime ) * 0.001f;
+	if ( dt <= 0.0f ) {
+		dt = 0.02f;
+	} else if ( dt > 0.1f ) {
+		dt = 0.1f;
+	}
+
+	VectorCopy( ent->s.pos.trDelta, vel );
+	speed = VectorNormalize( vel );
+	if ( level.time - ent->timestamp > 50 ) {
+		speed -= dt * SV_FLAME_FRICTION_PER_SEC;
+		if ( speed < SV_FLAME_MIN_SPEED ) {
+			speed = SV_FLAME_MIN_SPEED;
+		}
+		VectorScale( vel, speed, ent->s.pos.trDelta );
+	}
+
+	VectorScale( ent->s.pos.trDelta, dt, add );
+	VectorAdd( ent->r.currentOrigin, add, neworg );
+
+	trap_Trace( &tr, ent->r.currentOrigin, ent->r.mins, ent->r.maxs, neworg, ent->r.ownerNum, MASK_SHOT | MASK_WATER );
+
+	if ( tr.contents & MASK_WATER ) {
+		G_FreeEntity( ent );
+		return;
+	}
+
+	if ( tr.startsolid ) {
+		VectorClear( ent->s.pos.trDelta );
+	} else if ( tr.fraction != 1.0f && !( tr.surfaceFlags & SURF_NOIMPACT ) ) {
+		VectorCopy( tr.endpos, ent->r.currentOrigin );
+		if ( tr.entityNum < ENTITYNUM_WORLD && g_entities[tr.entityNum].takedamage && !g_entities[tr.entityNum].client ) {
+			G_Damage( &g_entities[tr.entityNum], ent->parent, ent->parent, vel, tr.endpos, 8, DAMAGE_NO_KNOCKBACK, MOD_FLAMETHROWER );
+		}
+		dot = DotProduct( vel, tr.plane.normal );
+		VectorMA( vel, -1.5f * dot, tr.plane.normal, vel );
+		VectorNormalize( vel );
+		speed *= 0.5f * ( 0.25f + 0.75f * ( ( dot + 1.0f ) * 0.5f ) );
+		VectorScale( vel, speed, ent->s.pos.trDelta );
+	} else {
+		VectorCopy( neworg, ent->r.currentOrigin );
+	}
+
+	if ( ent->flameQuotaTime <= level.time ) {
+		ent->flameQuotaTime = level.time + 100;
+		G_FlameDamage( ent );
+	}
+
+	if ( ent->speed < SV_FLAME_START_MAX_SIZE ) {
+		ent->speed += 200.0f * dt;
+		if ( ent->speed > SV_FLAME_START_MAX_SIZE ) {
+			ent->speed = SV_FLAME_START_MAX_SIZE;
+		}
+	}
+
+	if ( level.time - ent->timestamp > SV_FLAME_LIFETIME ) {
+		G_FreeEntity( ent );
+		return;
+	}
+
+	G_RunThink( ent );
+}
+
+gentity_t *fire_flamechunk( gentity_t *self, vec3_t start, vec3_t dir ) {
+	gentity_t *bolt;
+
+	if ( self->count2 > 0 ) {
+		self->count2--;
+		return NULL;
+	}
+	self->count2 = 1;
+
+	VectorNormalize( dir );
+
+	bolt = G_Spawn();
+	bolt->classname = "flamechunk";
+	bolt->timestamp = level.time;
+	bolt->flameQuotaTime = level.time + 50;
+	bolt->s.eType = ET_FLAMETHROWER_CHUNK;
+	bolt->r.svFlags = SVF_USE_CURRENT_ORIGIN | SVF_NOCLIENT;
+	bolt->s.weapon = self->s.weapon;
+	bolt->r.ownerNum = self->s.number;
+	bolt->parent = self;
+	bolt->methodOfDeath = MOD_FLAMETHROWER;
+	bolt->clipmask = MASK_SHOT;
+
+	bolt->speed = SV_FLAME_START_SIZE;
+	VectorSet( bolt->r.mins, -4.0f, -4.0f, -4.0f );
+	VectorSet( bolt->r.maxs,  4.0f,  4.0f,  4.0f );
+	VectorCopy( start, bolt->s.pos.trBase );
+	VectorScale( dir, SV_FLAME_START_SPEED, bolt->s.pos.trDelta );
+	SnapVector( bolt->s.pos.trDelta );
+	VectorCopy( start, bolt->r.currentOrigin );
+
+	return bolt;
+}
+
+
 #ifdef MISSIONPACK
 /*
 =================

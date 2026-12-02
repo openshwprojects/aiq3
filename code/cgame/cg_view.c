@@ -1032,10 +1032,15 @@ void CG_DrawActiveFrame( int serverTime, stereoFrame_t stereoView, qboolean demo
 		CG_AddPacketEntities();			// adter calcViewValues, so predicted player state is correct
 		CG_AddMarks();
 		CG_AddParticles ();
-		CG_AddTrails();
 		CG_AddLocalEntities();
 	}
 	CG_AddViewWeapon( &cg.predictedPlayerState );
+
+	if ( !cg.hyperspace ) {
+		CG_AddFlameChunks();
+		CG_UpdateFlamethrowerSounds();
+		CG_AddTrails();
+	}
 
 	// add buffered sounds
 	CG_PlayBufferedSounds();

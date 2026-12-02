@@ -1103,6 +1103,13 @@ typedef struct {
 	sfxHandle_t	sfx_dynamiteexp;
 	sfxHandle_t	sfx_dynamiteexpDist;
 
+	// RTCW Flamethrower & Tesla media
+	qhandle_t	flamethrowerFireStream;
+	sfxHandle_t	flameSound;
+	sfxHandle_t	flameBlowSound;
+	sfxHandle_t	flameStartSound;
+	sfxHandle_t	flameStreamSound;
+
 } cgMedia_t;
 
 #define MAX_INLINE_MODELS 512
@@ -1806,6 +1813,12 @@ void	CG_ClearParticles (void);
 void	CG_AddParticles (void);
 void	CG_ClearTrails (void);
 void	CG_AddTrails (void);
+void	CG_InitFlameChunks (void);
+void	CG_ClearFlameChunks (void);
+void	CG_FireFlameChunks (centity_t *cent, vec3_t origin, vec3_t angles, float speedScale, qboolean firing, int flags);
+void	CG_FlamethrowerFlame (centity_t *cent, vec3_t origin, const vec3_t viewAngles);
+void	CG_AddFlameChunks (void);
+void	CG_UpdateFlamethrowerSounds (void);
 int		CG_AddTrailJunc (int headJuncIndex, qhandle_t shader, int spawnTime, int sType, vec3_t pos, int trailLife, float alphaStart, float alphaEnd, float startWidth, float endWidth, int flags, vec3_t colorStart, vec3_t colorEnd, float sRatio, float animSpeed);
 void	CG_DynamicLightningBolt (qhandle_t shader, vec3_t start, vec3_t pend, int numBolts, float maxWidth, qboolean fade, float startAlpha, int recursion, int randseed);
 void	CG_ParticleSnow (qhandle_t pshader, vec3_t origin, vec3_t origin2, int turb, float range, int snum);

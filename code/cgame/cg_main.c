@@ -773,6 +773,10 @@ static void CG_RegisterSounds( void ) {
 		cgs.media.debBounce2Sound = trap_S_RegisterSound( "sound/world/stonefall.wav", qfalse );
 		cgs.media.sfx_dynamiteexp = trap_S_RegisterSound( "sound/weapons/dynamite/dynamite_exp.wav", qfalse );
 		cgs.media.sfx_dynamiteexpDist = trap_S_RegisterSound( "sound/weapons/dynamite/dynamite_exp_dist.wav", qfalse );
+		cgs.media.flameSound = trap_S_RegisterSound( "sound/weapons/flamethrower/fl_fire.wav", qfalse );
+		cgs.media.flameBlowSound = trap_S_RegisterSound( "sound/weapons/flamethrower/fl_blow.wav", qfalse );
+		cgs.media.flameStartSound = trap_S_RegisterSound( "sound/weapons/flamethrower/fl_start.wav", qfalse );
+		cgs.media.flameStreamSound = trap_S_RegisterSound( "sound/weapons/flamethrower/fl_stream.wav", qfalse );
 	}
 
 #ifdef MISSIONPACK
@@ -1155,6 +1159,8 @@ static void CG_RegisterGraphics( void ) {
 		cgs.media.smokePuffShaderb4 = trap_R_RegisterShader( "smokePuffblack4" );
 		cgs.media.smokePuffShaderb5 = trap_R_RegisterShader( "smokePuffblack5" );
 		cgs.media.rocketExplosionShader = trap_R_RegisterShader( "rocketExplosion" );
+		cgs.media.flamethrowerFireStream = trap_R_RegisterShader( "flamethrowerFireStream" );
+		CG_InitFlameChunks();
 
 		cgs.media.debBlock[0] = trap_R_RegisterModel( "models/mapobjects/debris/brick1.md3" );
 		cgs.media.debBlock[1] = trap_R_RegisterModel( "models/mapobjects/debris/brick2.md3" );

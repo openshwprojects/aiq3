@@ -41,6 +41,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define	ITEM_RADIUS			15		// item sizes are needed for client side pickup detection
 
 #define	LIGHTNING_RANGE		768
+#define	FLAMETHROWER_RANGE	850
+#define	TESLA_RANGE			800
 
 #define	SCORE_NOT_PRESENT	-9999	// for the CS_SCORES[12] when only one player is present
 
@@ -692,7 +694,9 @@ typedef enum {
 	MOD_KAMIKAZE,
 	MOD_JUICED,
 #endif
-	MOD_GRAPPLE
+	MOD_GRAPPLE,
+	MOD_FLAMETHROWER,
+	MOD_TESLA
 } meansOfDeath_t;
 
 
@@ -797,6 +801,7 @@ typedef enum {
 	ET_TESLA_EF,			// RTCW shooter_tesla branching lightning coil
 	ET_DLIGHT,				// RTCW dlight animated dynamic lightstyle
 	ET_PROP,				// RTCW carried interactive prop (chair)
+	ET_FLAMETHROWER_CHUNK,	// RTCW server-side flame damage chunk
 
 	ET_EVENTS				// any of the EV_* events can be added freestanding
 							// by setting eType to ET_EVENTS + eventNum
