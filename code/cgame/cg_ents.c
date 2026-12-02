@@ -258,6 +258,73 @@ static void CG_Item( centity_t *cent ) {
 		return;
 	}
 
+	if ( BG_IsRtcwItem( es->modelindex ) ) {
+		itemInfo_t *itemInfo = &cg_items[es->modelindex];
+		vec3_t itemAngles;
+
+		memset( &ent, 0, sizeof( ent ) );
+		if ( es->generic1 & 1 ) {
+			VectorCopy( cg.autoAngles, itemAngles );
+		} else {
+			VectorCopy( cent->lerpAngles, itemAngles );
+		}
+
+		if ( item->giType == IT_WEAPON ) {
+			if ( itemInfo->standModel ) {
+				refEntity_t stand;
+				char *tagName = es->frame ? va( "tag_stand%d", es->frame ) : "tag_stand";
+
+				memset( &stand, 0, sizeof( stand ) );
+				stand.hModel = itemInfo->standModel;
+				AnglesToAxis( itemAngles, stand.axis );
+				VectorCopy( cent->lerpOrigin, stand.origin );
+				VectorScale( stand.axis[0], 1.5f, stand.axis[0] );
+				VectorScale( stand.axis[1], 1.5f, stand.axis[1] );
+				VectorScale( stand.axis[2], 1.5f, stand.axis[2] );
+
+				CG_PositionEntityOnTag( &ent, &stand, itemInfo->standModel, tagName );
+				VectorCopy( ent.origin, ent.oldorigin );
+				ent.nonNormalizedAxes = qtrue;
+			} else {
+				if ( !itemInfo->models[2] ) {
+					itemAngles[2] += 90.0f;
+				}
+				AnglesToAxis( itemAngles, ent.axis );
+				VectorScale( ent.axis[0], 1.5f, ent.axis[0] );
+				VectorScale( ent.axis[1], 1.5f, ent.axis[1] );
+				VectorScale( ent.axis[2], 1.5f, ent.axis[2] );
+				ent.nonNormalizedAxes = qtrue;
+				VectorCopy( cent->lerpOrigin, ent.origin );
+				VectorCopy( cent->lerpOrigin, ent.oldorigin );
+			}
+
+			ent.hModel = itemInfo->models[2] ? itemInfo->models[2] : itemInfo->models[0];
+			ent.renderfx |= RF_MINLIGHT;
+			trap_R_AddRefEntityToScene( &ent );
+
+			if ( !itemInfo->models[2] && itemInfo->barrelModel && itemInfo->models[0] ) {
+				refEntity_t barrel;
+				memset( &barrel, 0, sizeof( barrel ) );
+				barrel.hModel = itemInfo->barrelModel;
+				VectorCopy( ent.lightingOrigin, barrel.lightingOrigin );
+				barrel.shadowPlane = ent.shadowPlane;
+				barrel.renderfx = ent.renderfx;
+				AxisClear( barrel.axis );
+				CG_PositionRotatedEntityOnTag( &barrel, &ent, itemInfo->models[0], "tag_barrel" );
+				barrel.nonNormalizedAxes = ent.nonNormalizedAxes;
+				trap_R_AddRefEntityToScene( &barrel );
+			}
+		} else {
+			AnglesToAxis( itemAngles, ent.axis );
+			VectorCopy( cent->lerpOrigin, ent.origin );
+			VectorCopy( cent->lerpOrigin, ent.oldorigin );
+			ent.hModel = itemInfo->models[0];
+			ent.renderfx |= RF_MINLIGHT;
+			trap_R_AddRefEntityToScene( &ent );
+		}
+		return;
+	}
+
 	// items bob up and down continuously
 	scale = 0.005 + cent->currentState.number * 0.00001;
 	cent->lerpOrigin[2] += 4 + cos( ( cg.time + 1000 ) *  scale ) * 4;

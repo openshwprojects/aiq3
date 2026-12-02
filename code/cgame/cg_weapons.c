@@ -843,11 +843,58 @@ void CG_RegisterItemVisuals( int itemNum ) {
 	itemInfo->registered = qtrue;
 
 	itemInfo->models[0] = trap_R_RegisterModel( item->world_model[0] );
+	if ( item->world_model[2] ) {
+		itemInfo->models[2] = trap_R_RegisterModel( item->world_model[2] );
+	}
 
 	itemInfo->icon = trap_R_RegisterShader( item->icon );
 
 	if ( item->giType == IT_WEAPON ) {
 		CG_RegisterWeapon( item->giTag );
+
+		if ( BG_IsRtcwItem( itemNum ) && item->world_model[0] ) {
+			char path[MAX_QPATH];
+			weaponInfo_t *wi = &cg_weapons[item->giTag];
+
+			COM_StripExtension( item->world_model[0], path, sizeof( path ) );
+			Q_strcat( path, sizeof( path ), "_stand.md3" );
+			itemInfo->standModel = trap_R_RegisterModel( path );
+
+			COM_StripExtension( item->world_model[0], path, sizeof( path ) );
+			Q_strcat( path, sizeof( path ), "_barrel.md3" );
+			itemInfo->barrelModel = trap_R_RegisterModel( path );
+
+			// If Q3 base weapon assets are absent (RTCW mode), populate the held weapon slot too
+			if ( !wi->weaponModel && itemInfo->models[0] ) {
+				vec3_t mins, maxs;
+				int i;
+
+				wi->item = item;
+				wi->weaponModel = itemInfo->models[0];
+				wi->barrelModel = itemInfo->barrelModel;
+				wi->weaponIcon = itemInfo->icon;
+				wi->ammoIcon = itemInfo->icon;
+
+				COM_StripExtension( item->world_model[0], path, sizeof( path ) );
+				Q_strcat( path, sizeof( path ), "_flash.md3" );
+				wi->flashModel = trap_R_RegisterModel( path );
+
+				if ( item->world_model[1] ) {
+					COM_StripExtension( item->world_model[1], path, sizeof( path ) );
+					Q_strcat( path, sizeof( path ), "_hand.md3" );
+					wi->handsModel = trap_R_RegisterModel( path );
+				}
+				if ( wi->weaponModel ) {
+					trap_R_ModelBounds( wi->weaponModel, mins, maxs );
+					for ( i = 0; i < 3; i++ ) {
+						wi->weaponMidpoint[i] = mins[i] + 0.5f * ( maxs[i] - mins[i] );
+					}
+				}
+				if ( item->sounds && item->sounds[0] ) {
+					wi->flashSound[0] = trap_S_RegisterSound( item->sounds, qfalse );
+				}
+			}
+		}
 	}
 
 	//

@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // tr_models.c -- model loading and caching
 
 #include "tr_local.h"
+#include "../renderercommon/tr_mdc_decompress.h"
 
 #define	LL(x) x=LittleLong(x)
 
@@ -67,14 +68,21 @@ qhandle_t R_RegisterMD3(const char *name, model_t *mod)
 		else
 			Com_sprintf(namebuf, sizeof(namebuf), "%s.%s", filename, fext);
 
-		size = ri.FS_ReadFile( namebuf, &buf.v );
+		size = R_ReadMD3OrMDCFile( namebuf, &buf.v );
 		if(!buf.u)
 			continue;
 		
 		ident = LittleLong(* (unsigned *) buf.u);
 		if (ident == MD3_IDENT)
 			loaded = R_LoadMD3(mod, lod, buf.u, size, name);
-		else
+		else if (ident == MDC_IDENT) {
+			int md3Size = 0;
+			void *md3Buf = R_DecompressMDCToMD3(buf.u, size, name, &md3Size);
+			if (md3Buf) {
+				loaded = R_LoadMD3(mod, lod, md3Buf, md3Size, name);
+				ri.Hunk_FreeTempMemory(md3Buf);
+			}
+		} else
 			ri.Printf(PRINT_WARNING,"R_RegisterMD3: unknown fileid for %s\n", name);
 		
 		ri.FS_FreeFile(buf.v);
@@ -195,7 +203,8 @@ static modelExtToLoaderMap_t modelLoaders[ ] =
 {
 	{ "iqm", R_RegisterIQM },
 	{ "mdr", R_RegisterMDR },
-	{ "md3", R_RegisterMD3 }
+	{ "md3", R_RegisterMD3 },
+	{ "mdc", R_RegisterMD3 }
 };
 
 static int numModelLoaders = ARRAY_LEN(modelLoaders);

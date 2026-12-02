@@ -658,12 +658,34 @@ free fall from their spawn points
 void FinishSpawningItem( gentity_t *ent ) {
 	trace_t		tr;
 	vec3_t		dest;
+	vec3_t		maxs;
+	int			itemNum;
+	qboolean	isRtcw;
 
-	VectorSet( ent->r.mins, -ITEM_RADIUS, -ITEM_RADIUS, -ITEM_RADIUS );
-	VectorSet( ent->r.maxs, ITEM_RADIUS, ITEM_RADIUS, ITEM_RADIUS );
+	itemNum = ent->item - bg_itemlist;
+	isRtcw = BG_IsRtcwItem( itemNum );
+
+	if ( isRtcw ) {
+		// RTCW (Gray Matter / Rafael) reduced ITEM_RADIUS from 15 to 10 so weapons fit inside wooden gun racks
+		const float rtcwRadius = 10.0f;
+		if ( ent->spawnflags & 1 ) {
+			VectorSet( ent->r.mins, -rtcwRadius, -rtcwRadius, -rtcwRadius );
+			VectorSet( ent->r.maxs, rtcwRadius, rtcwRadius, rtcwRadius );
+			VectorCopy( ent->r.maxs, maxs );
+		} else {
+			VectorSet( ent->r.mins, -rtcwRadius, -rtcwRadius, 0 );
+			VectorSet( ent->r.maxs, rtcwRadius, rtcwRadius, rtcwRadius );
+			VectorCopy( ent->r.maxs, maxs );
+			maxs[2] *= 0.5f;
+		}
+	} else {
+		VectorSet( ent->r.mins, -ITEM_RADIUS, -ITEM_RADIUS, -ITEM_RADIUS );
+		VectorSet( ent->r.maxs, ITEM_RADIUS, ITEM_RADIUS, ITEM_RADIUS );
+		VectorCopy( ent->r.maxs, maxs );
+	}
 
 	ent->s.eType = ET_ITEM;
-	ent->s.modelindex = ent->item - bg_itemlist;		// store item number in modelindex
+	ent->s.modelindex = itemNum;		// store item number in modelindex
 	ent->s.modelindex2 = 0; // zero indicates this isn't a dropped item
 
 	ent->r.contents = CONTENTS_TRIGGER;
@@ -671,13 +693,26 @@ void FinishSpawningItem( gentity_t *ent ) {
 	// using an item causes it to respawn
 	ent->use = Use_Item;
 
+	if ( isRtcw ) {
+		G_SetAngle( ent, ent->s.angles );
+		if ( ent->spawnflags & 2 ) {
+			ent->s.generic1 |= 1; // RTCW explicit SPIN spawnflag
+		}
+	}
+
 	if ( ent->spawnflags & 1 ) {
 		// suspended
 		G_SetOrigin( ent, ent->s.origin );
 	} else {
 		// drop to floor
 		VectorSet( dest, ent->s.origin[0], ent->s.origin[1], ent->s.origin[2] - 4096 );
-		trap_Trace( &tr, ent->s.origin, ent->r.mins, ent->r.maxs, dest, ent->s.number, MASK_SOLID );
+		trap_Trace( &tr, ent->s.origin, ent->r.mins, maxs, dest, ent->s.number, MASK_SOLID );
+		if ( tr.startsolid && isRtcw ) {
+			vec3_t temp;
+			VectorCopy( ent->s.origin, temp );
+			temp[2] -= ITEM_RADIUS;
+			trap_Trace( &tr, temp, ent->r.mins, maxs, dest, ent->s.number, MASK_SOLID );
+		}
 		if ( tr.startsolid ) {
 			G_Printf ("FinishSpawningItem: %s startsolid at %s\n", ent->classname, vtos(ent->s.origin));
 			G_FreeEntity( ent );

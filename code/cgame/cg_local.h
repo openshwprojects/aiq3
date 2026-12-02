@@ -421,6 +421,8 @@ typedef struct weaponInfo_s {
 typedef struct {
 	qboolean		registered;
 	qhandle_t		models[MAX_ITEM_MODELS];
+	qhandle_t		standModel;
+	qhandle_t		barrelModel;
 	qhandle_t		icon;
 } itemInfo_t;
 

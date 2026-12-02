@@ -635,6 +635,21 @@ void G_SetOrigin( gentity_t *ent, vec3_t origin ) {
 
 /*
 ================
+G_SetAngle
+================
+*/
+void G_SetAngle( gentity_t *ent, vec3_t angle ) {
+	VectorCopy( angle, ent->s.apos.trBase );
+	ent->s.apos.trType = TR_STATIONARY;
+	ent->s.apos.trTime = 0;
+	ent->s.apos.trDuration = 0;
+	VectorClear( ent->s.apos.trDelta );
+
+	VectorCopy( angle, ent->r.currentAngles );
+}
+
+/*
+================
 DebugLine
 
   debug polygons only work when running a local game
