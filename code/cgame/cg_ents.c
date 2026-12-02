@@ -501,6 +501,9 @@ static void CG_Missile( centity_t *cent ) {
 	if ( s1->weapon >= WP_NUM_WEAPONS ) {
 		s1->weapon = 0;
 	}
+	if ( s1->weapon > WP_NONE ) {
+		CG_RegisterWeapon( s1->weapon );
+	}
 	weapon = &cg_weapons[s1->weapon];
 
 	// calculate the axis
@@ -609,6 +612,9 @@ static void CG_Grapple( centity_t *cent ) {
 	s1 = &cent->currentState;
 	if ( s1->weapon >= WP_NUM_WEAPONS ) {
 		s1->weapon = 0;
+	}
+	if ( s1->weapon > WP_NONE ) {
+		CG_RegisterWeapon( s1->weapon );
 	}
 	weapon = &cg_weapons[s1->weapon];
 

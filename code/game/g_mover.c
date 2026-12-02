@@ -1205,12 +1205,44 @@ int G_SoundIndexIfExists( const char *path ) {
 	return G_SoundIndex( (char *)path );
 }
 
-qboolean G_IsRtcwArchive( void ) {
-	static int cached = -1;
-	if ( cached < 0 ) {
-		cached = ( trap_FS_FOpenFile( "models/weapons2/mp40/mp40.mdc", NULL, FS_READ ) > 0 ) ? 1 : 0;
+assetGame_t G_DetectActiveVfsGame( void ) {
+	static char cachedMap[MAX_QPATH] = { 0 };
+	static assetGame_t cachedGame = ASSET_GAME_UNKNOWN;
+	char mapName[MAX_QPATH];
+	char bspQuery[MAX_QPATH];
+	char originPath[MAX_OSPATH];
+	assetGame_t detected = ASSET_GAME_UNKNOWN;
+
+	trap_Cvar_VariableStringBuffer( "mapname", mapName, sizeof( mapName ) );
+	if ( mapName[0] && cachedGame != ASSET_GAME_UNKNOWN && !Q_stricmp( cachedMap, mapName ) ) {
+		return cachedGame;
 	}
-	return cached ? qtrue : qfalse;
+
+	if ( mapName[0] ) {
+		Com_sprintf( bspQuery, sizeof( bspQuery ), "maps/%s.bsp", mapName );
+		if ( trap_FS_GetOriginPath( bspQuery, originPath, sizeof( originPath ) ) ) {
+			detected = COM_DetectAssetGameFromPath( originPath );
+		}
+	}
+	if ( detected == ASSET_GAME_UNKNOWN &&
+		 trap_FS_GetOriginPath( "default.cfg", originPath, sizeof( originPath ) ) ) {
+		detected = COM_DetectAssetGameFromPath( originPath );
+	}
+	if ( detected == ASSET_GAME_UNKNOWN ) {
+		detected = ( trap_FS_FOpenFile( "models/weapons2/mp40/mp40.mdc", NULL, FS_READ ) > 0 )
+			? ASSET_GAME_RTCW
+			: ASSET_GAME_Q3;
+	}
+
+	if ( mapName[0] ) {
+		Q_strncpyz( cachedMap, mapName, sizeof( cachedMap ) );
+		cachedGame = detected;
+	}
+	return detected;
+}
+
+qboolean G_IsRtcwArchive( void ) {
+	return ( G_DetectActiveVfsGame() == ASSET_GAME_RTCW ) ? qtrue : qfalse;
 }
 
 static int G_DoorSoundIndex( int doortype, const char *suffix ) {

@@ -357,6 +357,14 @@ qboolean G_CallSpawn( gentity_t *ent ) {
 		return qfalse;
 	}
 
+	// check cross-game weapon aliases (wp_*_q3, wp_*_rtcw, wp_*, weapon_*) with DRY VFS remapping
+	item = BG_FindItemForWeaponAlias( ent->classname, G_DetectActiveVfsGame(), qtrue );
+	if ( item ) {
+		ent->classname = item->classname;
+		G_SpawnItem( ent, item );
+		return qtrue;
+	}
+
 	// check item spawn functions
 	for ( item=bg_itemlist+1 ; item->classname ; item++ ) {
 		if ( !Q_stricmp(item->classname, ent->classname) ) {

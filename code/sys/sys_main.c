@@ -125,6 +125,24 @@ const char *Sys_SelectedHomeName(void)
 	return entry ? entry->homeName : NULL;
 }
 
+int Sys_ExtraMountCount(void)
+{
+	int count = Sys_GetSelectedGameEntryCount();
+	return ( count > 1 ) ? ( count - 1 ) : 0;
+}
+
+const char *Sys_ExtraMountBasePath(int index)
+{
+	const gameSelectorEntry_t *entry = Sys_GetSelectedGameEntryAt( index + 1 );
+	return entry ? entry->basePath : NULL;
+}
+
+const char *Sys_ExtraMountBaseGame(int index)
+{
+	const gameSelectorEntry_t *entry = Sys_GetSelectedGameEntryAt( index + 1 );
+	return entry ? entry->baseGame : NULL;
+}
+
 qboolean Sys_IsAutomatedRun(void)
 {
 	return sys_automatedRun;
@@ -691,6 +709,11 @@ void Sys_ParseArgs( int argc, char **argv )
 			Sys_PrintGameSelectorEntries( );
 			Sys_Exit( 0 );
 		}
+		else if( !strcmp( argv[i], "--capture-selector" ) && i + 1 < argc )
+		{
+			qboolean ok = Sys_CaptureGameSelectorPreviewBmp( argv[++i] );
+			Sys_Exit( ok ? 0 : 1 );
+		}
 		else if( !strcmp( argv[i], "--select-game" ) )
 		{
 			sys_forceSelector = qtrue;
@@ -907,13 +930,13 @@ int main( int argc, char **argv )
 
 		if( sys_cliGameId[0] )
 		{
-			chosenEntry = Sys_FindGameSelectorEntryById( sys_cliGameId );
-			if( !chosenEntry )
+			if( !Sys_ParseGameSelectorSpec( sys_cliGameId ) )
 			{
 				fprintf( stderr, "Unknown --game '%s'.\n", sys_cliGameId );
 				Sys_PrintGameSelectorEntries( );
 				Sys_Exit( 1 );
 			}
+			chosenEntry = Sys_GetSelectedGameEntry( );
 		}
 		else if( sys_forceSelector )
 		{
@@ -927,10 +950,12 @@ int main( int argc, char **argv )
 		{
 #ifdef DEDICATED
 			chosenEntry = Sys_GetGameSelectorEntry( 0 );
+			Sys_SetSelectedGameEntry( chosenEntry );
 #else
 			if( sys_automatedRun )
 			{
 				chosenEntry = Sys_GetGameSelectorEntry( 0 );
+				Sys_SetSelectedGameEntry( chosenEntry );
 			}
 			else
 			{
@@ -945,10 +970,19 @@ int main( int argc, char **argv )
 
 		if( chosenEntry )
 		{
-			Sys_SetSelectedGameEntry( chosenEntry );
+			int m;
 			Sys_SetDefaultInstallPath( chosenEntry->basePath );
-			fprintf( stderr, "aiq3 selected game: %s (%s\\%s)\n",
+			fprintf( stderr, "aiq3 selected primary game: %s (%s\\%s)\n",
 				chosenEntry->title, chosenEntry->basePath, chosenEntry->baseGame );
+			for( m = 1; m < Sys_GetSelectedGameEntryCount( ); m++ )
+			{
+				const gameSelectorEntry_t *extra = Sys_GetSelectedGameEntryAt( m );
+				if( extra )
+				{
+					fprintf( stderr, "aiq3 mounted extra game:    %s (%s\\%s)\n",
+						extra->title, extra->basePath, extra->baseGame );
+				}
+			}
 		}
 	}
 

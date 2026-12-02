@@ -257,7 +257,7 @@ void Bullet_Fire (gentity_t *ent, float spread, int damage, int mod ) {
 #endif
 				G_Damage( traceEnt, ent, ent, forward, tr.endpos,
 					damage, 0, mod);
-				if ( G_IsRtcwArchive() && traceEnt->health <= 0 && traceEnt->classname &&
+				if ( traceEnt->health <= 0 && traceEnt->classname &&
 				     !Q_stricmp( traceEnt->classname, "func_explosive" ) ) {
 					VectorCopy( tr.endpos, muzzle );
 					passent = traceEnt->s.number;
@@ -1055,7 +1055,7 @@ void FireWeapon( gentity_t *ent ) {
 			Bullet_Fire( ent, 150.0f * spreadScale, 30, MOD_RAILGUN );
 			return;
 		case WP_VENOM:
-			Bullet_Fire( ent, 800.0f * spreadScale, 20, MOD_MACHINEGUN );
+			Bullet_Fire( ent, 800.0f * spreadScale, 20, MOD_VENOM );
 			return;
 		case WP_PANZERFAUST:
 			CalcMuzzlePointOrigin( ent, ent->client->oldOrigin, forward, right, up, muzzle );

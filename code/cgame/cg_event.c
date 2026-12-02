@@ -289,6 +289,18 @@ static void CG_Obituary( entityState_t *ent ) {
 		case MOD_LIGHTNING:
 			message = "was electrocuted by";
 			break;
+		case MOD_FLAMETHROWER:
+			message = "was roasted by";
+			message2 = "'s Flamethrower";
+			break;
+		case MOD_TESLA:
+			message = "was electrocuted by";
+			message2 = "'s Tesla gun";
+			break;
+		case MOD_VENOM:
+			message = "was shredded by";
+			message2 = "'s Venom gun";
+			break;
 		case MOD_BFG:
 		case MOD_BFG_SPLASH:
 			message = "was blasted by";
@@ -404,6 +416,9 @@ A new item was picked up this frame
 ================
 */
 static void CG_ItemPickup( int itemNum ) {
+	if ( itemNum > 0 && itemNum < bg_numItems ) {
+		CG_RegisterItemVisuals( itemNum );
+	}
 	cg.itemPickup = itemNum;
 	cg.itemPickupTime = cg.time;
 	cg.itemPickupBlendTime = cg.time;
@@ -414,7 +429,7 @@ static void CG_ItemPickup( int itemNum ) {
 			weap = WP_AKIMBO;
 		}
 		// select it immediately
-		if ( cg_autoswitch.integer && weap != WP_MACHINEGUN && weap != WP_RTCW_KNIFE ) {
+		if ( cg_autoswitch.integer && ( cgs.isRtcw || weap != WP_MACHINEGUN ) && weap != WP_RTCW_KNIFE ) {
 			cg.weaponSelectTime = cg.time;
 			cg.weaponSelect = weap;
 		}

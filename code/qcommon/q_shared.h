@@ -1442,4 +1442,12 @@ typedef enum _flag_status {
 #define LERP( a, b, w ) ( ( a ) * ( 1.0f - ( w ) ) + ( b ) * ( w ) )
 #define LUMA( red, green, blue ) ( 0.2126f * ( red ) + 0.7152f * ( green ) + 0.0722f * ( blue ) )
 
+typedef enum {
+	ASSET_GAME_UNKNOWN = 0,
+	ASSET_GAME_Q3      = 1,
+	ASSET_GAME_RTCW    = 2
+} assetGame_t;
+
+assetGame_t COM_DetectAssetGameFromPath( const char *vfsOriginPath );
+
 #endif	// __Q_SHARED_H

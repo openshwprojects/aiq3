@@ -2165,10 +2165,18 @@ Generates weapon events and modifes the weapon counter
 static void PM_Weapon( void ) {
 	int		addTime;
 
-	if ( BG_IsRtcwWeapon( pm->ps->weapon ) || BG_IsRtcwWeapon( pm->cmd.weapon ) ) {
+	if ( BG_IsRtcwWeapon( pm->ps->weapon ) ) {
 		PM_WeaponRtcw();
 		return;
 	}
+
+	if ( pm->ps->venomTime > 0 ) {
+		pm->ps->venomTime -= pml.msec;
+		if ( pm->ps->venomTime < 0 ) {
+			pm->ps->venomTime = 0;
+		}
+	}
+	PM_CoolWeapons();
 
 	// don't allow attack until all buttons are up
 	if ( pm->ps->pm_flags & PMF_RESPAWNED ) {
@@ -2252,8 +2260,8 @@ static void PM_Weapon( void ) {
 
 	// start the animation even if out of ammo
 	if ( pm->ps->weapon == WP_GAUNTLET ) {
-		// in Quake 3 the gauntlet only fires on contact; in RTCW the knife slashes on attack
-		if ( !pm->gauntletHit && !pm->ps->stats[STAT_RTCW_MODE] ) {
+		// the Q3 gauntlet only fires on contact
+		if ( !pm->gauntletHit ) {
 			pm->ps->weaponTime = 0;
 			pm->ps->weaponstate = WEAPON_READY;
 			return;
@@ -2280,21 +2288,7 @@ static void PM_Weapon( void ) {
 	// fire weapon
 	PM_AddEvent( EV_FIRE_WEAPON );
 
-	if ( pm->ps->stats[STAT_RTCW_MODE] ) {
-		switch ( pm->ps->weapon ) {
-		default:
-		case WP_GAUNTLET:          addTime = 350; break; // Knife
-		case WP_MACHINEGUN:        addTime = 220; break; // Luger / Colt
-		case WP_SHOTGUN:           addTime = 100; break; // MP40 (600 RPM)
-		case WP_GRENADE_LAUNCHER:  addTime = 800; break; // Stick / Pineapple Grenade
-		case WP_ROCKET_LAUNCHER:   addTime = 900; break; // Panzerfaust
-		case WP_LIGHTNING:         addTime = 50;  break; // Tesla / Flamethrower
-		case WP_RAILGUN:           addTime = 900; break; // Mauser Rifle
-		case WP_PLASMAGUN:         addTime = 110; break; // Thompson
-		case WP_BFG:               addTime = 60;  break; // Venom
-		case WP_GRAPPLING_HOOK:    addTime = 100; break; // Sten
-		}
-	} else switch( pm->ps->weapon ) {
+	switch( pm->ps->weapon ) {
 	default:
 	case WP_GAUNTLET:
 		addTime = 400;

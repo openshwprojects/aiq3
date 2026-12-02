@@ -1470,3 +1470,66 @@ char *Com_SkipTokens( char *s, int numTokens, char *sep )
 	else
 		return s;
 }
+
+/*
+==================
+COM_DetectAssetGameFromPath
+
+Inspects a VFS archive or directory path from leaf to root to classify
+whether an asset originates from Quake III Arena or Return to Castle Wolfenstein.
+==================
+*/
+assetGame_t COM_DetectAssetGameFromPath( const char *vfsOriginPath )
+{
+	char	norm[MAX_OSPATH * 2];
+	int		len, i, segEnd;
+
+	if ( !vfsOriginPath || !vfsOriginPath[0] ) {
+		return ASSET_GAME_UNKNOWN;
+	}
+
+	Q_strncpyz( norm, vfsOriginPath, sizeof( norm ) );
+	len = (int)strlen( norm );
+	for ( i = 0; i < len; i++ ) {
+		if ( norm[i] == '\\' ) {
+			norm[i] = '/';
+		}
+	}
+
+	segEnd = len;
+	for ( i = len - 1; i >= -1; i-- ) {
+		if ( i == -1 || norm[i] == '/' ) {
+			int segLen = segEnd - ( i + 1 );
+			if ( segLen > 0 && segLen < 256 ) {
+				char seg[256];
+				Com_Memcpy( seg, norm + i + 1, segLen );
+				seg[segLen] = '\0';
+
+				if ( !Q_stricmp( seg, "aiq3" ) ) {
+					segEnd = i;
+					continue;
+				}
+				if ( Q_stristr( seg, "rtcw" ) ||
+					 Q_stristr( seg, "wolf" ) ||
+					 !Q_stricmp( seg, "main" ) ||
+					 !Q_stricmpn( seg, "sp_pak", 6 ) ||
+					 !Q_stricmpn( seg, "mp_pak", 6 ) ) {
+					return ASSET_GAME_RTCW;
+				}
+				if ( !Q_stricmp( seg, "baseq3" ) ||
+					 !Q_stricmp( seg, "missionpack" ) ||
+					 !Q_stricmp( seg, "demoq3" ) ||
+					 !Q_stricmp( seg, "q3" ) ||
+					 !Q_stricmp( seg, "aiq3_q3" ) ||
+					 Q_stristr( seg, "quake3" ) ||
+					 Q_stristr( seg, "quake iii" ) ||
+					 Q_stristr( seg, "quake_3" ) ) {
+					return ASSET_GAME_Q3;
+				}
+			}
+			segEnd = i;
+		}
+	}
+
+	return ASSET_GAME_UNKNOWN;
+}

@@ -727,6 +727,57 @@ static qboolean CG_ParseRtcwWeaponConfig( const char *filename, weaponInfo_t *wi
 	return ( i > 0 ) ? qtrue : qfalse;
 }
 
+static void CG_EnsureRtcwSharedWeaponMedia( int weaponNum ) {
+	static qboolean sharedRtcwLoaded = qfalse;
+	static qboolean flameRtcwLoaded = qfalse;
+	static qboolean teslaRtcwLoaded = qfalse;
+
+	if ( !sharedRtcwLoaded && !cgs.isRtcw ) {
+		sharedRtcwLoaded = qtrue;
+		cgs.media.smallgunBrassModel = trap_R_RegisterModel( "models/weapons2/shells/sm_shell.md3" );
+		cgs.media.smokeParticleShader = trap_R_RegisterShader( "smokeParticle" );
+		cgs.media.sparkParticleShader = trap_R_RegisterShader( "sparkParticle" );
+		cgs.media.sparkFlareShader = trap_R_RegisterShader( "sparkFlareParticle" );
+		cgs.media.bulletMarkShaderWood = trap_R_RegisterShader( "gfx/damage/wood_mrk" );
+		cgs.media.bulletMarkShaderMetal = trap_R_RegisterShader( "gfx/damage/metal_mrk" );
+		cgs.media.sfx_knifehitwall = trap_S_RegisterSound( "sound/weapons/knife/knife_hitwall1.wav", qfalse );
+		cgs.media.sfx_bullet_woodhit[0] = trap_S_RegisterSound( "sound/weapons/bullethit_wood1.wav", qfalse );
+		cgs.media.sfx_bullet_woodhit[1] = trap_S_RegisterSound( "sound/weapons/bullethit_wood2.wav", qfalse );
+		cgs.media.sfx_bullet_woodhit[2] = trap_S_RegisterSound( "sound/weapons/bullethit_wood3.wav", qfalse );
+		cgs.media.sfx_bullet_metalhit[0] = trap_S_RegisterSound( "sound/weapons/bullethit_metal1.wav", qfalse );
+		cgs.media.sfx_bullet_metalhit[1] = trap_S_RegisterSound( "sound/weapons/bullethit_metal2.wav", qfalse );
+		cgs.media.sfx_bullet_metalhit[2] = trap_S_RegisterSound( "sound/weapons/bullethit_metal3.wav", qfalse );
+	}
+
+	if ( ( weaponNum == WP_SNIPERRIFLE || weaponNum == WP_FG42SCOPE ) && !cgs.media.reticleShaderSimpleQ ) {
+		cgs.media.reticleShaderSimpleQ = trap_R_RegisterShader( "gfx/misc/reticlesimple_quarter" );
+	}
+	if ( weaponNum == WP_SNOOPERSCOPE && !cgs.media.snooperShaderSimple ) {
+		cgs.media.snooperShaderSimple = trap_R_RegisterShader( "gfx/misc/snoopersimple" );
+	}
+
+	if ( weaponNum == WP_FLAMETHROWER && !flameRtcwLoaded && !cgs.isRtcw ) {
+		flameRtcwLoaded = qtrue;
+		cgs.media.flamethrowerFireStream = trap_R_RegisterShader( "flamethrowerFireStream" );
+		cgs.media.flameSound = trap_S_RegisterSound( "sound/weapons/flamethrower/fl_fire.wav", qfalse );
+		cgs.media.flameBlowSound = trap_S_RegisterSound( "sound/weapons/flamethrower/fl_blow.wav", qfalse );
+		cgs.media.flameStartSound = trap_S_RegisterSound( "sound/weapons/flamethrower/fl_start.wav", qfalse );
+		cgs.media.flameStreamSound = trap_S_RegisterSound( "sound/weapons/flamethrower/fl_stream.wav", qfalse );
+		CG_InitFlameChunks();
+	}
+
+	if ( weaponNum == WP_TESLA && !teslaRtcwLoaded && !cgs.isRtcw ) {
+		teslaRtcwLoaded = qtrue;
+		cgs.media.lightningBoltShader = trap_R_RegisterShader( "lightningBolt" );
+		cgs.media.lightningHitWallShader = trap_R_RegisterShader( "lightningHitWall" );
+		cgs.media.teslaZapSounds[0] = trap_S_RegisterSound( "sound/weapons/tesla/zap2.wav", qfalse );
+		cgs.media.teslaZapSounds[1] = trap_S_RegisterSound( "sound/weapons/tesla/zap3.wav", qfalse );
+		cgs.media.teslaZapSounds[2] = trap_S_RegisterSound( "sound/world/electzap1.wav", qfalse );
+		cgs.media.teslaZapSounds[3] = trap_S_RegisterSound( "sound/world/electzap2.wav", qfalse );
+		cgs.media.teslaZapSounds[4] = trap_S_RegisterSound( "sound/world/electzap3.wav", qfalse );
+	}
+}
+
 static void CG_RegisterRtcwWeapon( int weaponNum, weaponInfo_t *weaponInfo ) {
 	gitem_t		*item = NULL;
 	gitem_t		*it, *ammo;
@@ -738,6 +789,8 @@ static void CG_RegisterRtcwWeapon( int weaponNum, weaponInfo_t *weaponInfo ) {
 	vec3_t		mins, maxs;
 	int			i, p;
 	int			ammoWeap;
+
+	CG_EnsureRtcwSharedWeaponMedia( weaponNum );
 
 	// Prefer an RTCW weapon item registered in CS_ITEMS, then any RTCW weapon item for this slot
 	for ( it = bg_itemlist + 1; it->classname; it++ ) {
@@ -1025,6 +1078,30 @@ void CG_RegisterWeapon( int weaponNum ) {
 	if ( BG_IsRtcwWeapon( weaponNum ) ) {
 		CG_RegisterRtcwWeapon( weaponNum, weaponInfo );
 		return;
+	}
+
+	if ( cgs.isRtcw ) {
+		if ( !cgs.media.bulletFlashModel ) {
+			cgs.media.bulletFlashModel = trap_R_RegisterModel( "models/weaphits/bullet.md3" );
+		}
+		if ( !cgs.media.ringFlashModel ) {
+			cgs.media.ringFlashModel = trap_R_RegisterModel( "models/weaphits/ring02.md3" );
+		}
+		if ( !cgs.media.dishFlashModel ) {
+			cgs.media.dishFlashModel = trap_R_RegisterModel( "models/weaphits/boom01.md3" );
+		}
+		if ( !cgs.media.plasmaBallShader ) {
+			cgs.media.plasmaBallShader = trap_R_RegisterShader( "sprites/plasma1" );
+		}
+		if ( !cgs.media.energyMarkShader ) {
+			cgs.media.energyMarkShader = trap_R_RegisterShader( "gfx/damage/plasma_mrk" );
+		}
+		if ( !cgs.media.sfx_plasmaexp ) {
+			cgs.media.sfx_plasmaexp = trap_S_RegisterSound( "sound/weapons/plasma/plasmx1a.wav", qfalse );
+		}
+		if ( !cgs.media.sfx_rockexp ) {
+			cgs.media.sfx_rockexp = trap_S_RegisterSound( "sound/weapons/rocket/rocklx1a.wav", qfalse );
+		}
 	}
 
 	for ( item = bg_itemlist + 1 ; item->classname ; item++ ) {
@@ -1341,6 +1418,10 @@ CG_MapTorsoToWeaponFrame
 =================
 */
 static int CG_MapTorsoToWeaponFrame( clientInfo_t *ci, int frame ) {
+
+	if ( !ci || ci->animations[TORSO_DROP].numFrames <= 0 ) {
+		return 0;
+	}
 
 	// change weapon
 	if ( frame >= ci->animations[TORSO_DROP].firstFrame 
@@ -2890,7 +2971,8 @@ CG_Weapon_f
 ===============
 */
 void CG_Weapon_f( void ) {
-	int		num;
+	const char	*arg;
+	int			num;
 
 	if ( !cg.snap ) {
 		return;
@@ -2902,7 +2984,16 @@ void CG_Weapon_f( void ) {
 		return;
 	}
 
-	num = atoi( CG_Argv( 1 ) );
+	arg = CG_Argv( 1 );
+	if ( !arg || !arg[0] ) {
+		return;
+	}
+
+	if ( arg[0] >= '0' && arg[0] <= '9' ) {
+		num = atoi( arg );
+	} else {
+		num = (int)BG_ResolveWeaponAlias( arg, cgs.isRtcw ? ASSET_GAME_RTCW : ASSET_GAME_Q3, qfalse );
+	}
 
 	if ( num < 1 || num >= WP_NUM_WEAPONS ) {
 		return;
@@ -2921,21 +3012,21 @@ void CG_Weapon_f( void ) {
 ===============
 CG_WeaponBank_f
 
-RTCW weapon bank selector (weaponbank 1..10)
+RTCW weapon bank selector (weaponbank 1..10), including cross-mounted Q3 slots
 ===============
 */
 void CG_WeaponBank_f( void ) {
-	static const int rtcwBanks[10][4] = {
-		{ WP_RTCW_KNIFE, 0, 0, 0 },
-		{ WP_LUGER, WP_SILENCER, WP_COLT, WP_AKIMBO },
-		{ WP_MP40, WP_THOMPSON, WP_STEN, 0 },
-		{ WP_MAUSER, WP_SNIPERRIFLE, WP_GARAND, WP_SNOOPERSCOPE },
-		{ WP_FG42, WP_FG42SCOPE, 0, 0 },
-		{ WP_RTCW_GRENADE, WP_RTCW_PINEAPPLE, WP_RTCW_DYNAMITE, 0 },
-		{ WP_PANZERFAUST, 0, 0, 0 },
-		{ WP_VENOM, 0, 0, 0 },
-		{ WP_FLAMETHROWER, 0, 0, 0 },
-		{ WP_TESLA, 0, 0, 0 }
+	static const int rtcwBanks[10][6] = {
+		{ WP_RTCW_KNIFE, WP_GAUNTLET, 0, 0, 0, 0 },
+		{ WP_LUGER, WP_SILENCER, WP_COLT, WP_AKIMBO, 0, 0 },
+		{ WP_MP40, WP_THOMPSON, WP_STEN, WP_MACHINEGUN, WP_SHOTGUN, 0 },
+		{ WP_MAUSER, WP_SNIPERRIFLE, WP_GARAND, WP_SNOOPERSCOPE, WP_RAILGUN, 0 },
+		{ WP_FG42, WP_FG42SCOPE, 0, 0, 0, 0 },
+		{ WP_RTCW_GRENADE, WP_RTCW_PINEAPPLE, WP_RTCW_DYNAMITE, WP_GRENADE_LAUNCHER, 0, 0 },
+		{ WP_PANZERFAUST, WP_ROCKET_LAUNCHER, 0, 0, 0, 0 },
+		{ WP_VENOM, WP_PLASMAGUN, 0, 0, 0, 0 },
+		{ WP_FLAMETHROWER, WP_BFG, 0, 0, 0, 0 },
+		{ WP_TESLA, WP_LIGHTNING, 0, 0, 0, 0 }
 	};
 	int bank, i, startIdx;
 
@@ -2952,15 +3043,15 @@ void CG_WeaponBank_f( void ) {
 	}
 
 	startIdx = 0;
-	for ( i = 0; i < 4; i++ ) {
+	for ( i = 0; i < 6; i++ ) {
 		if ( rtcwBanks[bank][i] == cg.weaponSelect ) {
-			startIdx = ( i + 1 ) % 4;
+			startIdx = ( i + 1 ) % 6;
 			break;
 		}
 	}
 
-	for ( i = 0; i < 4; i++ ) {
-		int cand = rtcwBanks[bank][( startIdx + i ) % 4];
+	for ( i = 0; i < 6; i++ ) {
+		int cand = rtcwBanks[bank][( startIdx + i ) % 6];
 		if ( cand && CG_WeaponSelectable( cand ) ) {
 			cg.weaponSelectTime = cg.time;
 			cg.weaponSelect = cand;

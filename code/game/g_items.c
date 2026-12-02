@@ -1080,14 +1080,6 @@ be on an entity that hasn't spawned yet.
 ============
 */
 void G_SpawnItem (gentity_t *ent, gitem_t *item) {
-	if ( G_IsRtcwArchive() && item && !Q_stricmp( item->classname, "weapon_grenadelauncher" ) ) {
-		gitem_t *rtcwGren = BG_FindItemForWeapon( WP_RTCW_GRENADE );
-		if ( rtcwGren ) {
-			item = rtcwGren;
-			ent->classname = item->classname;
-		}
-	}
-
 	G_SpawnFloat( "random", "0", &ent->random );
 	G_SpawnFloat( "wait", "0", &ent->wait );
 

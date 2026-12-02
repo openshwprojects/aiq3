@@ -67,5 +67,6 @@ qboolean R_IsRtcwDepthFuncDisable( const char *token );
 
 void R_NormalizeShaderPath( const char *in, char *out, int outSize );
 qboolean R_ResolveRtcwFallbackImagePath( const char *normalizedPath, char *outFallback, int outSize );
+char *R_SelectBestShaderDefinition( char **bucket, const char *shaderName );
 
 #endif

@@ -649,6 +649,7 @@ void Use_BinaryMover( gentity_t *ent, gentity_t *other, gentity_t *activator );
 void G_TryDoor( gentity_t *ent, gentity_t *other, gentity_t *activator );
 int G_SoundIndexIfExists( const char *path );
 qboolean G_IsRtcwArchive( void );
+assetGame_t G_DetectActiveVfsGame( void );
 
 //
 // g_script.c
@@ -894,6 +895,7 @@ void	trap_FS_Write( const void *buffer, int len, fileHandle_t f );
 void	trap_FS_FCloseFile( fileHandle_t f );
 int		trap_FS_GetFileList( const char *path, const char *extension, char *listbuf, int bufsize );
 int		trap_FS_Seek( fileHandle_t f, long offset, int origin ); // fsOrigin_t
+qboolean trap_FS_GetOriginPath( const char *qpath, char *outPath, int outSize );
 void	trap_SendConsoleCommand( int exec_when, const char *text );
 void	trap_Cvar_Register( vmCvar_t *cvar, const char *var_name, const char *value, int flags );
 void	trap_Cvar_Update( vmCvar_t *cvar );

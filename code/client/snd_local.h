@@ -59,6 +59,7 @@ typedef struct sfx_s {
 	int			soundChannels;
 	char 			soundName[MAX_QPATH];
 	int				lastTimeUsed;
+	assetGame_t		assetGame;
 	struct sfx_s	*next;
 } sfx_t;
 

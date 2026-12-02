@@ -275,16 +275,17 @@ void Cmd_Give_f (gentity_t *ent)
 			return;
 	}
 
-	if (give_all || Q_stricmp(name, "weapons") == 0)
+	if (give_all || Q_stricmp(name, "weapons") == 0 ||
+		Q_stricmp(name, "weapons_q3") == 0 || Q_stricmp(name, "weapons_rtcw") == 0)
 	{
-		if ( G_IsRtcwArchive() ) {
-			for ( i = WP_RTCW_KNIFE ; i < WP_NUM_WEAPONS ; i++ ) {
-				BG_GivePlayerWeapon( &ent->client->ps, i );
-				if ( ammoTable[i].maxclip > 0 ) {
-					ent->client->ps.ammoclip[BG_FindClipForWeapon( i )] = ammoTable[i].maxclip;
-				}
-			}
-		} else {
+		qboolean wantQ3 = !Q_stricmp( name, "weapons_q3" ) ||
+			( Q_stricmp( name, "weapons_rtcw" ) != 0 &&
+			  ( !G_IsRtcwArchive() || trap_FS_FOpenFile( "models/weapons2/plasma/plasma.md3", NULL, FS_READ ) > 0 ) );
+		qboolean wantRtcw = !Q_stricmp( name, "weapons_rtcw" ) ||
+			( Q_stricmp( name, "weapons_q3" ) != 0 &&
+			  ( G_IsRtcwArchive() || trap_FS_FOpenFile( "models/weapons2/mp40/mp40.mdc", NULL, FS_READ ) > 0 ) );
+
+		if ( wantQ3 ) {
 #ifdef MISSIONPACK
 			int maxQ3Weap = WP_CHAINGUN;
 #else
@@ -292,10 +293,36 @@ void Cmd_Give_f (gentity_t *ent)
 #endif
 			for ( i = WP_GAUNTLET ; i <= maxQ3Weap ; i++ ) {
 				if ( i != WP_GRAPPLING_HOOK ) {
+					gitem_t *wItem = BG_FindItemForWeapon( (weapon_t)i );
+					if ( wItem ) {
+						RegisterItem( wItem );
+					}
 					BG_GivePlayerWeapon( &ent->client->ps, i );
+					if ( ent->client->ps.ammo[i] < 100 ) {
+						ent->client->ps.ammo[i] = 100;
+					}
 				}
 			}
 		}
+		if ( wantRtcw ) {
+			for ( i = WP_RTCW_KNIFE ; i < WP_NUM_WEAPONS ; i++ ) {
+				gitem_t *wItem = BG_FindItemForWeapon( (weapon_t)i );
+				if ( wItem ) {
+					RegisterItem( wItem );
+				}
+				BG_GivePlayerWeapon( &ent->client->ps, i );
+				if ( ammoTable[i].maxclip > 0 ) {
+					ent->client->ps.ammoclip[BG_FindClipForWeapon( i )] = ammoTable[i].maxclip;
+				}
+				if ( ammoTable[i].maxammo > 0 && !BG_IsClipOnlyWeapon( i ) ) {
+					int ammoSlot = BG_FindAmmoForWeapon( i );
+					if ( ent->client->ps.ammo[ammoSlot] < ammoTable[ammoSlot].maxammo ) {
+						ent->client->ps.ammo[ammoSlot] = ammoTable[ammoSlot].maxammo;
+					}
+				}
+			}
+		}
+		SaveRegisteredItems();
 		if (!give_all)
 			return;
 	}
@@ -343,7 +370,10 @@ void Cmd_Give_f (gentity_t *ent)
 
 	// spawn a specific item right on the player
 	if ( !give_all ) {
-		it = BG_FindItem (name);
+		it = BG_FindItemForWeaponAlias( name, G_DetectActiveVfsGame(), qfalse );
+		if ( !it ) {
+			it = BG_FindItem (name);
+		}
 		if ( !it ) {
 			for ( i = 1; i < bg_numItems; i++ ) {
 				if ( bg_itemlist[i].classname && !Q_stricmp( bg_itemlist[i].classname, name ) ) {
@@ -360,6 +390,7 @@ void Cmd_Give_f (gentity_t *ent)
 		VectorCopy( ent->r.currentOrigin, it_ent->s.origin );
 		it_ent->classname = it->classname;
 		G_SpawnItem (it_ent, it);
+		SaveRegisteredItems();
 		FinishSpawningItem(it_ent );
 		memset( &trace, 0, sizeof( trace ) );
 		Touch_Item (it_ent, ent, &trace);

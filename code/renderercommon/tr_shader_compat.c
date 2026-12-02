@@ -437,3 +437,111 @@ qboolean R_ResolveRtcwFallbackImagePath( const char *normalizedPath, char *outFa
 
 	return qfalse;
 }
+
+static qboolean R_ShaderImageExistsInVfs( const char *rawImg )
+{
+	static const char *const exts[] = { ".tga", ".jpg", ".png", ".pcx", ".bmp" };
+	char norm[MAX_QPATH];
+	char candidate[MAX_QPATH];
+	char noExt[MAX_QPATH];
+	size_t e;
+
+	if ( !rawImg || !rawImg[0] || rawImg[0] == '$' || rawImg[0] == '*' ) {
+		return qtrue;
+	}
+
+	R_NormalizeShaderPath( rawImg, norm, sizeof( norm ) );
+	if ( ri.FS_ReadFile( norm, NULL ) > 0 ) {
+		return qtrue;
+	}
+
+	COM_StripExtension( norm, noExt, sizeof( noExt ) );
+	for ( e = 0; e < ARRAY_LEN( exts ); e++ ) {
+		Com_sprintf( candidate, sizeof( candidate ), "%s%s", noExt, exts[e] );
+		if ( ri.FS_ReadFile( candidate, NULL ) > 0 ) {
+			return qtrue;
+		}
+	}
+
+	if ( R_ResolveRtcwFallbackImagePath( norm, candidate, sizeof( candidate ) ) ) {
+		if ( ri.FS_ReadFile( candidate, NULL ) > 0 ) {
+			return qtrue;
+		}
+		COM_StripExtension( candidate, noExt, sizeof( noExt ) );
+		for ( e = 0; e < ARRAY_LEN( exts ); e++ ) {
+			char fbExt[MAX_QPATH];
+			Com_sprintf( fbExt, sizeof( fbExt ), "%s%s", noExt, exts[e] );
+			if ( ri.FS_ReadFile( fbExt, NULL ) > 0 ) {
+				return qtrue;
+			}
+		}
+	}
+
+	return qfalse;
+}
+
+static qboolean R_ShaderBodyHasMissingStageMap( const char *bodyStart )
+{
+	char *p = (char *)bodyStart;
+	char *tok;
+	int depth = 0;
+
+	tok = COM_ParseExt( &p, qtrue );
+	if ( strcmp( tok, "{" ) != 0 ) {
+		return qtrue;
+	}
+	depth = 1;
+
+	while ( depth > 0 ) {
+		tok = COM_ParseExt( &p, qtrue );
+		if ( !tok[0] ) {
+			break;
+		}
+		if ( !strcmp( tok, "{" ) ) {
+			depth++;
+		} else if ( !strcmp( tok, "}" ) ) {
+			depth--;
+		} else if ( depth == 2 && ( !Q_stricmp( tok, "map" ) || !Q_stricmp( tok, "clampmap" ) ) ) {
+			tok = COM_ParseExt( &p, qfalse );
+			if ( tok[0] && !R_ShaderImageExistsInVfs( tok ) ) {
+				return qtrue;
+			}
+		}
+	}
+
+	return qfalse;
+}
+
+char *R_SelectBestShaderDefinition( char **bucket, const char *shaderName )
+{
+	char *matches[8];
+	int numMatches = 0;
+	int i;
+
+	if ( !bucket || !shaderName || !shaderName[0] ) {
+		return NULL;
+	}
+
+	for ( i = 0; bucket[i] && numMatches < 8; i++ ) {
+		char *p = bucket[i];
+		char *token = COM_ParseExt( &p, qtrue );
+		if ( !Q_stricmp( token, shaderName ) ) {
+			matches[numMatches++] = p;
+		}
+	}
+
+	if ( numMatches == 0 ) {
+		return NULL;
+	}
+	if ( numMatches == 1 ) {
+		return matches[0];
+	}
+
+	for ( i = 0; i < numMatches; i++ ) {
+		if ( !R_ShaderBodyHasMissingStageMap( matches[i] ) ) {
+			return matches[i];
+		}
+	}
+
+	return matches[0];
+}

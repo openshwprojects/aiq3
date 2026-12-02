@@ -2141,7 +2141,23 @@ void CG_Init( int serverMessageNum, int serverCommandSequence, int clientNum ) {
 #endif
 
 	cg.loading = qtrue;		// force players to load instead of defer
-	cgs.isRtcw = ( trap_FS_FOpenFile( "models/weapons2/mp40/v_mp40.mdc", NULL, FS_READ ) > 0 ) ? qtrue : qfalse;
+	{
+		char originPath[MAX_OSPATH];
+		assetGame_t detected = ASSET_GAME_UNKNOWN;
+		if ( cgs.mapname[0] && trap_FS_GetOriginPath( cgs.mapname, originPath, sizeof( originPath ) ) ) {
+			detected = COM_DetectAssetGameFromPath( originPath );
+		}
+		if ( detected == ASSET_GAME_UNKNOWN &&
+			 trap_FS_GetOriginPath( "default.cfg", originPath, sizeof( originPath ) ) ) {
+			detected = COM_DetectAssetGameFromPath( originPath );
+		}
+		if ( detected == ASSET_GAME_UNKNOWN ) {
+			detected = ( trap_FS_FOpenFile( "models/weapons2/mp40/v_mp40.mdc", NULL, FS_READ ) > 0 )
+				? ASSET_GAME_RTCW
+				: ASSET_GAME_Q3;
+		}
+		cgs.isRtcw = ( detected == ASSET_GAME_RTCW ) ? qtrue : qfalse;
+	}
 
 	CG_LoadingString( "sounds" );
 

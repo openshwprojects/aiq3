@@ -1923,6 +1923,145 @@ long FS_ReadFile(const char *qpath, void **buffer)
 }
 
 /*
+============
+FS_ReadMergedShaderFile
+
+Loads a .shader/.mtr text file across all distinct mounted game directories
+in search-path priority order (primary game first, secondary mounted games
+afterward) so primary shader definitions win while secondary unique shaders
+(e.g. Q3 plasmaExplosion in RTCW or RTCW Venom icons in Q3) remain available.
+============
+*/
+long FS_ReadMergedShaderFile(const char *qpath, void **buffer)
+{
+	searchpath_t	*search;
+	searchpath_t	*matches[16];
+	long			lengths[16];
+	char			seenRoots[16][MAX_OSPATH];
+	int				numMatches = 0;
+	long			totalLen = 0;
+	int				i;
+
+	if ( !fs_searchpaths ) {
+		Com_Error( ERR_FATAL, "Filesystem call made without initialization" );
+	}
+	if ( !qpath || !qpath[0] ) {
+		if ( buffer ) {
+			*buffer = NULL;
+		}
+		return -1;
+	}
+
+	for ( search = fs_searchpaths; search && numMatches < 16; search = search->next ) {
+		const char *rootPath = search->pack ? search->pack->pakPathname : ( search->dir ? search->dir->fullpath : NULL );
+		qboolean alreadySeen = qfalse;
+		long partLen;
+
+		if ( !rootPath || !rootPath[0] ) {
+			continue;
+		}
+		for ( i = 0; i < numMatches; i++ ) {
+			if ( !FS_FilenameCompare( seenRoots[i], rootPath ) ) {
+				alreadySeen = qtrue;
+				break;
+			}
+		}
+		if ( alreadySeen ) {
+			continue;
+		}
+
+		partLen = FS_FOpenFileReadDir( qpath, search, NULL, qfalse, qfalse );
+		if ( partLen > 0 ) {
+			Q_strncpyz( seenRoots[numMatches], rootPath, sizeof( seenRoots[numMatches] ) );
+			matches[numMatches] = search;
+			lengths[numMatches] = partLen;
+			totalLen += partLen;
+			numMatches++;
+		}
+	}
+
+	if ( numMatches <= 0 ) {
+		if ( buffer ) {
+			*buffer = NULL;
+		}
+		return -1;
+	}
+
+	if ( numMatches == 1 ) {
+		return FS_ReadFileDir( qpath, matches[0], qfalse, buffer );
+	}
+
+	if ( !buffer ) {
+		return totalLen + ( numMatches - 1 );
+	}
+
+	{
+		byte *merged;
+		long offset = 0;
+
+		fs_loadCount++;
+		fs_loadStack++;
+
+		merged = Hunk_AllocateTempMemory( totalLen + numMatches + 1 );
+		*buffer = merged;
+
+		for ( i = 0; i < numMatches; i++ ) {
+			fileHandle_t h = 0;
+			long partLen = FS_FOpenFileReadDir( qpath, matches[i], &h, qfalse, qfalse );
+			if ( h && partLen > 0 ) {
+				FS_Read( merged + offset, partLen, h );
+				offset += partLen;
+				if ( i + 1 < numMatches ) {
+					merged[offset++] = '\n';
+				}
+				FS_FCloseFile( h );
+			}
+		}
+
+		merged[offset] = 0;
+		return offset;
+	}
+}
+
+/*
+============
+FS_GetFileOriginPath
+
+Resolves the winning archive (.pk3) or OS directory path for qpath without
+keeping a file handle open.
+============
+*/
+qboolean FS_GetFileOriginPath(const char *qpath, char *outPath, int outSize)
+{
+	searchpath_t *search;
+
+	if ( outPath && outSize > 0 ) {
+		outPath[0] = '\0';
+	}
+	if ( !fs_searchpaths || !qpath || !qpath[0] ) {
+		return qfalse;
+	}
+	if ( qpath[0] == '/' || qpath[0] == '\\' ) {
+		qpath++;
+	}
+
+	for ( search = fs_searchpaths; search; search = search->next ) {
+		if ( FS_FOpenFileReadDir( qpath, search, NULL, qfalse, qfalse ) > 0 ) {
+			if ( outPath && outSize > 0 ) {
+				if ( search->pack ) {
+					Q_strncpyz( outPath, search->pack->pakFilename, outSize );
+				} else if ( search->dir ) {
+					Q_strncpyz( outPath, search->dir->fullpath, outSize );
+				}
+			}
+			return qtrue;
+		}
+	}
+
+	return qfalse;
+}
+
+/*
 =============
 FS_FreeFile
 =============
@@ -3427,6 +3566,20 @@ static void FS_Startup( const char *gameName )
 	FS_CreatePath(fs_homeconfigpath->string);
 	FS_CreatePath(fs_homedatapath->string);
 	FS_CreatePath(fs_homestatepath->string);
+
+	// Mount any extra game installations chosen in the Multi-Mount Game Selector / --game list
+	// at lowest priority so primary game assets and fs_apppath compiled x64 VMs/DLLs take precedence.
+	{
+		int extraCount = Sys_ExtraMountCount();
+		int m;
+		for ( m = extraCount - 1; m >= 0; m-- ) {
+			const char *extraBasePath = Sys_ExtraMountBasePath( m );
+			const char *extraBaseGame = Sys_ExtraMountBaseGame( m );
+			if ( extraBasePath && extraBasePath[0] && extraBaseGame && extraBaseGame[0] ) {
+				FS_AddGameDirectory( extraBasePath, extraBaseGame );
+			}
+		}
+	}
 
 	// Fallback to engine binary's missionpack/baseq3 directories for compiled x64 VMs/DLLs when mounting non-baseq3 games
 	if ( Q_stricmp( gameName, BASEGAME ) && fs_apppath && fs_apppath->string[0] ) {

@@ -87,6 +87,10 @@ int trap_FS_Seek( fileHandle_t f, long offset, int origin ) {
 	return syscall( G_FS_SEEK, f, offset, origin );
 }
 
+qboolean trap_FS_GetOriginPath( const char *qpath, char *outPath, int outSize ) {
+	return syscall( G_FS_GETORIGINPATH, qpath, outPath, outSize );
+}
+
 void	trap_SendConsoleCommand( int exec_when, const char *text ) {
 	syscall( G_SEND_CONSOLE_COMMAND, exec_when, text );
 }

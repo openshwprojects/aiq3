@@ -3178,7 +3178,12 @@ void CL_InitRenderer( void ) {
 	// load character sets
 	cls.charSetShader = re.RegisterShader( "gfx/2d/bigchars" );
 	cls.whiteShader = re.RegisterShader( "white" );
-	cls.consoleShader = re.RegisterShader( "console" );
+	{
+		char defaultCfgOrigin[MAX_OSPATH];
+		qboolean preferRtcwConsole = ( FS_GetFileOriginPath( "default.cfg", defaultCfgOrigin, sizeof( defaultCfgOrigin ) ) &&
+			COM_DetectAssetGameFromPath( defaultCfgOrigin ) == ASSET_GAME_RTCW ) ? qtrue : qfalse;
+		cls.consoleShader = preferRtcwConsole ? 0 : re.RegisterShader( "console" );
+	}
 	if ( !cls.consoleShader ) {
 		static const char *const s_consoleFallbacks[] = {
 			"console-16bit",
@@ -3329,6 +3334,7 @@ void CL_InitRef( void ) {
 	ri.CM_DrawDebugSurface = CM_DrawDebugSurface;
 
 	ri.FS_ReadFile = FS_ReadFile;
+	ri.FS_ReadShaderFile = FS_ReadMergedShaderFile;
 	ri.FS_FreeFile = FS_FreeFile;
 	ri.FS_WriteFile = FS_WriteFile;
 	ri.FS_FreeFileList = FS_FreeFileList;

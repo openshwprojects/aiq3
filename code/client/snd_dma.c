@@ -597,9 +597,18 @@ static void S_Base_StartSoundEx( vec3_t origin, int entityNum, int entchannel, s
 	}
 
 	sfx->lastTimeUsed = time;
+	if ( sfx->assetGame == ASSET_GAME_UNKNOWN ) {
+		char sfxOrigin[MAX_OSPATH];
+		if ( FS_GetFileOriginPath( sfx->soundName, sfxOrigin, sizeof( sfxOrigin ) ) ) {
+			sfx->assetGame = COM_DetectAssetGameFromPath( sfxOrigin );
+		}
+		if ( sfx->assetGame == ASSET_GAME_UNKNOWN ) {
+			sfx->assetGame = ( com_basegame && !Q_stricmp( com_basegame->string, "Main" ) ) ? ASSET_GAME_RTCW : ASSET_GAME_Q3;
+		}
+	}
 
 	ch = NULL;
-	if ( entchannel != CHAN_AUTO && com_basegame && !Q_stricmp( com_basegame->string, "Main" ) ) {
+	if ( entchannel != CHAN_AUTO && sfx->assetGame == ASSET_GAME_RTCW ) {
 		for ( i = 0; i < MAX_CHANNELS; i++ ) {
 			if ( s_channels[i].entnum == entityNum && s_channels[i].entchannel == entchannel && s_channels[i].thesfx == sfx ) {
 				ch = &s_channels[i];

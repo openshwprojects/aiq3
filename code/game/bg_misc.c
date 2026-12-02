@@ -60,7 +60,7 @@ const ammotable_t ammoTable[MAX_WEAPONS] = {
 	{  200,  1,  20, 2000, 100,  200,    0,   0, MOD_RAILGUN },    // 28 WP_FG42
 	{  200,  1,  20, 2000, 100,  200,    0,   0, MOD_RAILGUN },    // 29 WP_FG42SCOPE
 	{    5,  1,   1, 1000,  50, 2000,    0,   0, MOD_ROCKET },     // 30 WP_PANZERFAUST
-	{ 1000,  1, 500, 3000, 750,   45, 5000, 200, MOD_MACHINEGUN }, // 31 WP_VENOM
+	{ 1000,  1, 500, 3000, 750,   45, 5000, 200, MOD_VENOM },      // 31 WP_VENOM
 	{  150,  1, 150, 1000, 100,   50,    0,   0, MOD_FLAMETHROWER }, // 32 WP_FLAMETHROWER
 	{  300,  1, 300, 1000, 100,  150,    0,   0, MOD_TESLA },        // 33 WP_TESLA
 	{   15,  1,  15, 1000, 250, 1600,    0,   0, MOD_GRENADE },    // 34 WP_RTCW_GRENADE
@@ -1930,6 +1930,176 @@ gitem_t	*BG_FindItemForWeapon( weapon_t weapon ) {
 	}
 
 	Com_Error( ERR_DROP, "Couldn't find item for weapon %i", weapon);
+	return NULL;
+}
+
+typedef struct {
+	const char	*stem;
+	weapon_t	q3Weapon;
+	weapon_t	rtcwWeapon;
+	weapon_t	defaultUniqueWeapon;
+	qboolean	sharedArchetype;
+} weaponAliasEntry_t;
+
+static const weaponAliasEntry_t s_weaponAliasTable[] = {
+	// Shared cross-game weapon archetypes (dry-remapped by VFS location when unsuffixed)
+	{ "machinegun",       WP_MACHINEGUN,       WP_MP40,           WP_MACHINEGUN,       qtrue  },
+	{ "grenadelauncher",  WP_GRENADE_LAUNCHER, WP_RTCW_GRENADE,   WP_GRENADE_LAUNCHER, qtrue  },
+	{ "grenade",          WP_GRENADE_LAUNCHER, WP_RTCW_GRENADE,   WP_GRENADE_LAUNCHER, qtrue  },
+	{ "rocketlauncher",   WP_ROCKET_LAUNCHER,  WP_PANZERFAUST,    WP_ROCKET_LAUNCHER,  qtrue  },
+	{ "rocket",           WP_ROCKET_LAUNCHER,  WP_PANZERFAUST,    WP_ROCKET_LAUNCHER,  qtrue  },
+	{ "melee",            WP_GAUNTLET,         WP_RTCW_KNIFE,     WP_GAUNTLET,         qtrue  },
+
+	// Quake III Arena weapons (with optional _rtcw cross-mapping where applicable)
+	{ "gauntlet",         WP_GAUNTLET,         WP_RTCW_KNIFE,     WP_GAUNTLET,         qfalse },
+	{ "shotgun",          WP_SHOTGUN,          WP_NONE,           WP_SHOTGUN,          qfalse },
+	{ "lightning",        WP_LIGHTNING,        WP_TESLA,          WP_LIGHTNING,        qfalse },
+	{ "lightninggun",     WP_LIGHTNING,        WP_TESLA,          WP_LIGHTNING,        qfalse },
+	{ "railgun",          WP_RAILGUN,          WP_SNIPERRIFLE,    WP_RAILGUN,          qfalse },
+	{ "plasmagun",        WP_PLASMAGUN,        WP_FLAMETHROWER,   WP_PLASMAGUN,        qfalse },
+	{ "plasma",           WP_PLASMAGUN,        WP_FLAMETHROWER,   WP_PLASMAGUN,        qfalse },
+	{ "bfg",              WP_BFG,              WP_PANZERFAUST,    WP_BFG,              qfalse },
+	{ "bfg10k",           WP_BFG,              WP_PANZERFAUST,    WP_BFG,              qfalse },
+	{ "grapplinghook",    WP_GRAPPLING_HOOK,   WP_NONE,           WP_GRAPPLING_HOOK,   qfalse },
+#ifdef MISSIONPACK
+	{ "nailgun",          WP_NAILGUN,          WP_NONE,           WP_NAILGUN,          qfalse },
+	{ "proxlauncher",     WP_PROX_LAUNCHER,    WP_RTCW_DYNAMITE,  WP_PROX_LAUNCHER,    qfalse },
+	{ "chaingun",         WP_CHAINGUN,         WP_VENOM,          WP_CHAINGUN,         qfalse },
+#else
+	{ "chaingun",         WP_MACHINEGUN,       WP_VENOM,          WP_VENOM,            qfalse },
+#endif
+
+	// Return to Castle Wolfenstein weapons (with optional _q3 cross-mapping where applicable)
+	{ "knife",            WP_GAUNTLET,         WP_RTCW_KNIFE,     WP_RTCW_KNIFE,       qfalse },
+	{ "luger",            WP_MACHINEGUN,       WP_LUGER,          WP_LUGER,            qfalse },
+	{ "silencer",         WP_MACHINEGUN,       WP_SILENCER,       WP_SILENCER,         qfalse },
+	{ "colt",             WP_MACHINEGUN,       WP_COLT,           WP_COLT,             qfalse },
+	{ "akimbo",           WP_MACHINEGUN,       WP_AKIMBO,         WP_AKIMBO,           qfalse },
+	{ "dualcolts",        WP_MACHINEGUN,       WP_AKIMBO,         WP_AKIMBO,           qfalse },
+	{ "mp40",             WP_MACHINEGUN,       WP_MP40,           WP_MP40,             qfalse },
+	{ "thompson",         WP_MACHINEGUN,       WP_THOMPSON,       WP_THOMPSON,         qfalse },
+	{ "sten",             WP_MACHINEGUN,       WP_STEN,           WP_STEN,             qfalse },
+	{ "mauser",           WP_RAILGUN,          WP_MAUSER,         WP_MAUSER,           qfalse },
+	{ "mauserrifle",      WP_RAILGUN,          WP_MAUSER,         WP_MAUSER,           qfalse },
+	{ "sniperrifle",      WP_RAILGUN,          WP_SNIPERRIFLE,    WP_SNIPERRIFLE,      qfalse },
+	{ "sniperscope",      WP_RAILGUN,          WP_SNIPERRIFLE,    WP_SNIPERRIFLE,      qfalse },
+	{ "sniper",           WP_RAILGUN,          WP_SNIPERRIFLE,    WP_SNIPERRIFLE,      qfalse },
+	{ "garand",           WP_RAILGUN,          WP_GARAND,         WP_GARAND,           qfalse },
+	{ "snooperscope",     WP_RAILGUN,          WP_SNOOPERSCOPE,   WP_SNOOPERSCOPE,     qfalse },
+	{ "snooperrifle",     WP_RAILGUN,          WP_SNOOPERSCOPE,   WP_SNOOPERSCOPE,     qfalse },
+	{ "snooper",          WP_RAILGUN,          WP_SNOOPERSCOPE,   WP_SNOOPERSCOPE,     qfalse },
+	{ "fg42",             WP_MACHINEGUN,       WP_FG42,           WP_FG42,             qfalse },
+	{ "fg42scope",        WP_RAILGUN,          WP_FG42SCOPE,      WP_FG42SCOPE,        qfalse },
+	{ "panzerfaust",      WP_ROCKET_LAUNCHER,  WP_PANZERFAUST,    WP_PANZERFAUST,      qfalse },
+	{ "panzer",           WP_ROCKET_LAUNCHER,  WP_PANZERFAUST,    WP_PANZERFAUST,      qfalse },
+	{ "venom",            WP_PLASMAGUN,        WP_VENOM,          WP_VENOM,            qfalse },
+	{ "venomgun",         WP_PLASMAGUN,        WP_VENOM,          WP_VENOM,            qfalse },
+	{ "flamethrower",     WP_PLASMAGUN,        WP_FLAMETHROWER,   WP_FLAMETHROWER,     qfalse },
+	{ "flamer",           WP_PLASMAGUN,        WP_FLAMETHROWER,   WP_FLAMETHROWER,     qfalse },
+	{ "tesla",            WP_LIGHTNING,        WP_TESLA,          WP_TESLA,            qfalse },
+	{ "teslagun",         WP_LIGHTNING,        WP_TESLA,          WP_TESLA,            qfalse },
+	{ "pineapple",        WP_GRENADE_LAUNCHER, WP_RTCW_PINEAPPLE, WP_RTCW_PINEAPPLE,   qfalse },
+	{ "grenadepineapple", WP_GRENADE_LAUNCHER, WP_RTCW_PINEAPPLE, WP_RTCW_PINEAPPLE,   qfalse },
+	{ "dynamite",         WP_GRENADE_LAUNCHER, WP_RTCW_DYNAMITE,  WP_RTCW_DYNAMITE,    qfalse }
+};
+
+weapon_t BG_ResolveWeaponAlias( const char *name, assetGame_t vfsContextGame, qboolean requireWeaponPrefix ) {
+	char		raw[128];
+	char		stem[128];
+	const char	*p;
+	int			rawLen, outLen, i;
+	qboolean	hasPrefix = qfalse;
+	assetGame_t	forcedGame = ASSET_GAME_UNKNOWN;
+
+	if ( !name || !name[0] ) {
+		return WP_NONE;
+	}
+
+	Q_strncpyz( raw, name, sizeof( raw ) );
+	p = raw;
+	while ( *p == ' ' || *p == '\t' ) {
+		p++;
+	}
+
+	if ( !Q_stricmpn( p, "wp_", 3 ) ) {
+		p += 3;
+		hasPrefix = qtrue;
+	} else if ( !Q_stricmpn( p, "weapon_", 7 ) ) {
+		p += 7;
+		hasPrefix = qtrue;
+	}
+
+	if ( requireWeaponPrefix && !hasPrefix ) {
+		return WP_NONE;
+	}
+
+	rawLen = (int)strlen( p );
+	while ( rawLen > 0 && ( p[rawLen - 1] == ' ' || p[rawLen - 1] == '\t' ) ) {
+		rawLen--;
+	}
+
+	if ( rawLen > 3 && !Q_stricmpn( p + rawLen - 3, "_q3", 3 ) ) {
+		forcedGame = ASSET_GAME_Q3;
+		rawLen -= 3;
+	} else if ( rawLen > 7 && !Q_stricmpn( p + rawLen - 7, "_quake3", 7 ) ) {
+		forcedGame = ASSET_GAME_Q3;
+		rawLen -= 7;
+	} else if ( rawLen > 5 && !Q_stricmpn( p + rawLen - 5, "_rtcw", 5 ) ) {
+		forcedGame = ASSET_GAME_RTCW;
+		rawLen -= 5;
+	} else if ( rawLen > 5 && !Q_stricmpn( p + rawLen - 5, "_wolf", 5 ) ) {
+		forcedGame = ASSET_GAME_RTCW;
+		rawLen -= 5;
+	}
+
+	outLen = 0;
+	for ( i = 0; i < rawLen && outLen < (int)sizeof( stem ) - 1; i++ ) {
+		char c = p[i];
+		if ( c == ' ' || c == '-' || c == '_' ) {
+			continue;
+		}
+		if ( c >= 'A' && c <= 'Z' ) {
+			c = (char)( c - 'A' + 'a' );
+		}
+		stem[outLen++] = c;
+	}
+	stem[outLen] = '\0';
+
+	if ( !stem[0] ) {
+		return WP_NONE;
+	}
+
+	for ( i = 0; i < (int)ARRAY_LEN( s_weaponAliasTable ); i++ ) {
+		const weaponAliasEntry_t *e = &s_weaponAliasTable[i];
+		if ( !strcmp( stem, e->stem ) ) {
+			if ( forcedGame == ASSET_GAME_Q3 ) {
+				return e->q3Weapon;
+			}
+			if ( forcedGame == ASSET_GAME_RTCW ) {
+				return e->rtcwWeapon;
+			}
+			if ( e->sharedArchetype ) {
+				return ( vfsContextGame == ASSET_GAME_RTCW ) ? e->rtcwWeapon : e->q3Weapon;
+			}
+			return e->defaultUniqueWeapon;
+		}
+	}
+
+	return WP_NONE;
+}
+
+gitem_t *BG_FindItemForWeaponAlias( const char *name, assetGame_t vfsContextGame, qboolean requireWeaponPrefix ) {
+	weapon_t weap = BG_ResolveWeaponAlias( name, vfsContextGame, requireWeaponPrefix );
+	gitem_t *it;
+
+	if ( weap <= WP_NONE || weap >= WP_NUM_WEAPONS ) {
+		return NULL;
+	}
+	for ( it = bg_itemlist + 1; it->classname; it++ ) {
+		if ( it->giType == IT_WEAPON && it->giTag == weap ) {
+			return it;
+		}
+	}
 	return NULL;
 }
 

@@ -665,6 +665,8 @@ void	FS_FCloseFile( fileHandle_t f );
 
 long	FS_ReadFileDir(const char *qpath, void *searchPath, qboolean unpure, void **buffer);
 long	FS_ReadFile(const char *qpath, void **buffer);
+long	FS_ReadMergedShaderFile(const char *qpath, void **buffer);
+qboolean FS_GetFileOriginPath(const char *qpath, char *outPath, int outSize);
 // returns the length of the file
 // a null buffer will just return the file length without loading
 // as a quick check for existence. -1 length == not present
@@ -1121,6 +1123,9 @@ char	*Sys_DefaultInstallPath(void);
 char	*Sys_DefaultAppPath(void);
 const char *Sys_SelectedBaseGame(void);
 const char *Sys_SelectedHomeName(void);
+int		Sys_ExtraMountCount(void);
+const char *Sys_ExtraMountBasePath(int index);
+const char *Sys_ExtraMountBaseGame(int index);
 qboolean Sys_IsAutomatedRun(void);
 char	*Sys_SteamPath(void);
 char	*Sys_GogPath(void);

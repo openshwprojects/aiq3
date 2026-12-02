@@ -696,7 +696,8 @@ typedef enum {
 #endif
 	MOD_GRAPPLE,
 	MOD_FLAMETHROWER,
-	MOD_TESLA
+	MOD_TESLA,
+	MOD_VENOM
 } meansOfDeath_t;
 
 
@@ -749,6 +750,8 @@ extern	int		bg_numItems;
 
 gitem_t	*BG_FindItem( const char *pickupName );
 gitem_t	*BG_FindItemForWeapon( weapon_t weapon );
+weapon_t	BG_ResolveWeaponAlias( const char *name, assetGame_t vfsContextGame, qboolean requireWeaponPrefix );
+gitem_t	*BG_FindItemForWeaponAlias( const char *name, assetGame_t vfsContextGame, qboolean requireWeaponPrefix );
 gitem_t	*BG_FindItemForPowerup( powerup_t pw );
 gitem_t	*BG_FindItemForHoldable( holdable_t pw );
 qboolean	BG_IsRtcwItem( int itemIndex );
