@@ -186,6 +186,11 @@ static void CG_General( centity_t *cent ) {
 		return;
 	}
 
+	if ( s1->generic1 == RTCW_ZOMBIE_SPIRIT_MARKER ) {
+		CG_RtcwZombieSpirit( cent );
+		return;
+	}
+
 	memset (&ent, 0, sizeof(ent));
 
 	// set frame

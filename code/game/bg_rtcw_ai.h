@@ -13,6 +13,7 @@ and multi-part character metadata used by both qagame and cgame.
 
 /* entityState_t->generic1 marker for raw /spawn <modelpath> preview entities */
 #define RTCW_SPAWNMODEL_PREVIEW		0x41
+#define RTCW_ZOMBIE_SPIRIT_MARKER	0x42
 
 /* entityState_t->generic1 bitflags for ET_AI_CHARACTER */
 #define RTCW_AIFLAG_FRIENDLY		0x01

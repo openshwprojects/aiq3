@@ -1590,6 +1590,7 @@ void CG_Bleed( vec3_t origin, int entityNum );
 qhandle_t CG_RtcwGetPreviewModelSkin( int modelIndex );
 void CG_RtcwResetPreviewSkins( void );
 void CG_RtcwAiCharacter( centity_t *cent );
+void CG_RtcwZombieSpirit( centity_t *cent );
 
 localEntity_t *CG_MakeExplosion( vec3_t origin, vec3_t dir,
 								qhandle_t hModel, qhandle_t shader, int msec,

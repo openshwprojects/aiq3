@@ -3,12 +3,13 @@
 Copyright (C) 1999-2010 id Software LLC, a ZeniMax Media company.
 
 Server-side smart /spawn command, DRY RTCW monster step-slide physics,
-wolfanim.cfg state/animation controller, damage/death/corpse handling,
-and live combat AI (ai_loper melee, leaping pounce, and ground shock slam).
+wolfanim.cfg + wolfanim.script state/event animation controller, hit-location
+pain/death/corpse handling, and live combat AI (Loper, Zombie, WarZombie, Soldier).
 ===========================================================================
 */
 #include "g_local.h"
 #include "bg_rtcw_ai.h"
+#include "g_rtcw_animscript.h"
 
 #define RTCW_AI_STEPSIZE		18.0f
 #define RTCW_AI_MIN_WALK_NORMAL	0.7f
@@ -22,6 +23,8 @@ typedef enum {
 
 typedef enum {
 	AI_ACT_NONE = 0,
+	AI_ACT_MELEE_STRIKE,
+	AI_ACT_ZOMBIE_SPIRIT,
 	AI_ACT_LOPER_MELEE,
 	AI_ACT_LOPER_LEAP_PREP,
 	AI_ACT_LOPER_LEAP_AIR,
@@ -32,6 +35,7 @@ typedef enum {
 typedef struct {
 	qboolean			loaded;
 	rtcwWolfAnimTable_t	animTable;
+	rtcwAnimScript_t	*animScript;
 	int					animLegsIdle;
 	int					animLegsWalk;
 	int					animLegsRun;
@@ -42,15 +46,27 @@ typedef struct {
 	int					animTorsoStand;
 	int					animTorsoMove;
 	int					animTorsoAttack[5];
-	int					animDeaths[3];
+	int					animMeleeAttacks[7];
+	int					numMeleeAttacks;
+	int					animZombieSpirit;
+	int					animSoldierKick;
+	int					animDeaths[4];
 	int					numDeaths;
 	int					animPains[4];
 	int					numPains;
-	int					sfxSight;
+	int					sfxSight[4];
+	int					numSfxSight;
 	int					sfxAttack[4];
-	int					sfxDeath[3];
+	int					numSfxAttack;
+	int					sfxPain[4];
+	int					numSfxPain;
+	int					sfxDeath[4];
+	int					numSfxDeath;
 	int					sfxZap[3];
 	int					sfxElectrocute;
+	int					sfxSpiritStart;
+	int					sfxSpiritLoop;
+	int					modelSpiritSkull;
 } svRtcwCharCache_t;
 
 typedef struct {
@@ -59,9 +75,14 @@ typedef struct {
 	qboolean			friendly;
 	qboolean			passive;
 	rtcwAiBrainState_t	brainState;
+	rtcwAnimState_t		scriptState;
+	rtcwAnimMoveType_t	scriptMoveType;
 	rtcwAiAction_t		action;
 	int					actionStartTime;
 	int					actionEndTime;
+	int					actionHitDelayMs;
+	int					actionDamage;
+	int					actionMod;
 	qboolean			actionHitDone;
 	int					lastGroundPulseTime;
 	vec3_t				velocity;
@@ -78,13 +99,19 @@ typedef struct {
 	int					torsoToggle;
 	int					torsoLockEndTime;
 	int					nextMeleeTime;
+	int					nextSpecialTime;
 	int					nextLeapTime;
 	int					nextGroundSlamTime;
 	int					nextPainTime;
+	int					nextVoiceTime;
+	int					nextTacticTime;
+	int					tacticMode;
 	int					electricZapEndTime;
 	int					groundZapEndTime;
 	int					blockedTime;
 	float				strafeSign;
+	int					lastHitMod;
+	rtcwImpactPoint_t	lastImpactPoint;
 } svRtcwAiState_t;
 
 static svRtcwCharCache_t	s_svCharCache[RTCW_AICHAR_COUNT];
@@ -142,11 +169,23 @@ static int G_RtcwFindNonEmptyAnim( const rtcwWolfAnimTable_t *table, const char 
 	return -1;
 }
 
+static void G_RtcwAddCachedSfx( int *arr, int *count, int maxCount, const char *path ) {
+	int sfx;
+
+	if ( *count >= maxCount ) {
+		return;
+	}
+	sfx = G_SoundIndexIfExists( path );
+	if ( sfx > 0 ) {
+		arr[( *count )++] = sfx;
+	}
+}
+
 static const svRtcwCharCache_t *G_RtcwEnsureCharCache( rtcwAiChar_t charId ) {
 	const rtcwAiCharDef_t *def;
 	svRtcwCharCache_t *cc;
-	static char s_animBuf[24576];
-	char cfgPath[MAX_QPATH];
+	static char s_textBuf[24576];
+	char path[MAX_QPATH];
 	int i;
 
 	def = BG_RtcwGetAiCharDef( (int)charId );
@@ -167,31 +206,42 @@ static const svRtcwCharCache_t *G_RtcwEnsureCharCache( rtcwAiChar_t charId ) {
 	cc->animLegsLand = -1;
 	cc->animTorsoStand = -1;
 	cc->animTorsoMove = -1;
+	cc->animZombieSpirit = -1;
+	cc->animSoldierKick = -1;
 	for ( i = 0; i < 5; i++ ) {
 		cc->animLegsExtra[i] = -1;
 		cc->animTorsoAttack[i] = -1;
 	}
 
 	if ( def->isSkeletal ) {
-		Com_sprintf( cfgPath, sizeof( cfgPath ), "models/players/%s/wolfanim.cfg", def->modelDir );
-		if ( G_RtcwReadTextFile( cfgPath, s_animBuf, sizeof( s_animBuf ) )
-			&& BG_RtcwParseWolfAnimText( s_animBuf, &cc->animTable ) ) {
+		Com_sprintf( path, sizeof( path ), "models/players/%s/wolfanim.cfg", def->modelDir );
+		if ( G_RtcwReadTextFile( path, s_textBuf, sizeof( s_textBuf ) )
+			&& BG_RtcwParseWolfAnimText( s_textBuf, &cc->animTable ) ) {
 			static const char *const legExtras[5] = {
 				"legs_extra", "legs_extra2", "legs_extra3", "legs_extra4", "legs_extra5"
 			};
 			static const char *const torsoAttacks[5] = {
 				"torso_attack", "torso_attack2", "torso_attack3", "torso_attack4", "torso_attack5"
 			};
-			static const char *const deaths[3] = {
-				"both_death1", "both_death2", "both_death3"
+			static const char *const meleeNames[7] = {
+				"attack1", "attack2", "attack3", "attack4", "attack5", "attack6", "attack7"
 			};
-			static const char *const pains[4] = {
-				"both_pain1", "both_pain2", "both_pain3", "both_pain4"
+			static const char *const fallbackDeaths[4] = {
+				"both_death1", "both_death2", "both_death3", "death_1"
+			};
+			static const char *const fallbackPains[4] = {
+				"both_pain1", "pain1", "pain_chest", "pain_shoulderL"
 			};
 
 			cc->animLegsIdle = G_RtcwFindNonEmptyAnim( &cc->animTable, "legs_idle" );
+			if ( cc->animLegsIdle < 0 ) {
+				cc->animLegsIdle = G_RtcwFindNonEmptyAnim( &cc->animTable, "alert_idle" );
+			}
 			cc->animLegsWalk = G_RtcwFindNonEmptyAnim( &cc->animTable, "legs_walk" );
 			cc->animLegsRun = G_RtcwFindNonEmptyAnim( &cc->animTable, "legs_run" );
+			if ( cc->animLegsRun < 0 ) {
+				cc->animLegsRun = G_RtcwFindNonEmptyAnim( &cc->animTable, "run" );
+			}
 			cc->animLegsBack = G_RtcwFindNonEmptyAnim( &cc->animTable, "legs_back" );
 			cc->animLegsJump = G_RtcwFindNonEmptyAnim( &cc->animTable, "legs_jump" );
 			cc->animLegsLand = G_RtcwFindNonEmptyAnim( &cc->animTable, "legs_land" );
@@ -201,38 +251,97 @@ static const svRtcwCharCache_t *G_RtcwEnsureCharCache( rtcwAiChar_t charId ) {
 				cc->animTorsoMove = cc->animTorsoStand;
 			}
 
+			cc->animZombieSpirit = G_RtcwFindNonEmptyAnim( &cc->animTable, "both_attack1" );
+			cc->animSoldierKick = G_RtcwFindNonEmptyAnim( &cc->animTable, "kick" );
+
 			for ( i = 0; i < 5; i++ ) {
 				cc->animLegsExtra[i] = G_RtcwFindNonEmptyAnim( &cc->animTable, legExtras[i] );
 				cc->animTorsoAttack[i] = G_RtcwFindNonEmptyAnim( &cc->animTable, torsoAttacks[i] );
 			}
-			for ( i = 0; i < 3; i++ ) {
-				int dIdx = G_RtcwFindNonEmptyAnim( &cc->animTable, deaths[i] );
-				if ( dIdx >= 0 ) {
-					cc->animDeaths[cc->numDeaths++] = dIdx;
+			for ( i = 0; i < 7; i++ ) {
+				int mIdx = G_RtcwFindNonEmptyAnim( &cc->animTable, meleeNames[i] );
+				if ( mIdx >= 0 ) {
+					cc->animMeleeAttacks[cc->numMeleeAttacks++] = mIdx;
 				}
 			}
 			for ( i = 0; i < 4; i++ ) {
-				int pIdx = G_RtcwFindNonEmptyAnim( &cc->animTable, pains[i] );
-				if ( pIdx >= 0 ) {
-					cc->animPains[cc->numPains++] = pIdx;
+				int dIdx = G_RtcwFindNonEmptyAnim( &cc->animTable, fallbackDeaths[i] );
+				if ( dIdx >= 0 ) {
+					cc->animDeaths[cc->numDeaths++] = dIdx;
+				}
+				{
+					int pIdx = G_RtcwFindNonEmptyAnim( &cc->animTable, fallbackPains[i] );
+					if ( pIdx >= 0 ) {
+						cc->animPains[cc->numPains++] = pIdx;
+					}
+				}
+			}
+
+			Com_sprintf( path, sizeof( path ), "models/players/%s/wolfanim.script", def->modelDir );
+			if ( G_RtcwReadTextFile( path, s_textBuf, sizeof( s_textBuf ) ) ) {
+				rtcwAnimScript_t *parsed = (rtcwAnimScript_t *)G_Alloc( sizeof( rtcwAnimScript_t ) );
+				if ( parsed && G_RtcwParseWolfAnimScript( s_textBuf, &cc->animTable, parsed ) ) {
+					cc->animScript = parsed;
 				}
 			}
 		}
 	}
 
 	if ( charId == RTCW_AICHAR_LOPER ) {
-		cc->sfxSight = G_SoundIndexIfExists( "sound/player/loper/growl1.wav" );
-		cc->sfxAttack[0] = G_SoundIndexIfExists( "sound/player/loper/attack/attack1.wav" );
-		cc->sfxAttack[1] = G_SoundIndexIfExists( "sound/player/loper/attack/attack2.wav" );
-		cc->sfxAttack[2] = G_SoundIndexIfExists( "sound/player/loper/attack/attack3.wav" );
-		cc->sfxAttack[3] = G_SoundIndexIfExists( "sound/player/loper/attack/attack4.wav" );
-		cc->sfxDeath[0] = G_SoundIndexIfExists( "sound/player/loper/death/lop_death1.wav" );
-		cc->sfxDeath[1] = G_SoundIndexIfExists( "sound/player/loper/death/lop_death2.wav" );
-		cc->sfxDeath[2] = G_SoundIndexIfExists( "sound/player/loper/death/lop_death3.wav" );
+		G_RtcwAddCachedSfx( cc->sfxSight, &cc->numSfxSight, 4, "sound/player/loper/growl1.wav" );
+		G_RtcwAddCachedSfx( cc->sfxAttack, &cc->numSfxAttack, 4, "sound/player/loper/attack/attack1.wav" );
+		G_RtcwAddCachedSfx( cc->sfxAttack, &cc->numSfxAttack, 4, "sound/player/loper/attack/attack2.wav" );
+		G_RtcwAddCachedSfx( cc->sfxAttack, &cc->numSfxAttack, 4, "sound/player/loper/attack/attack3.wav" );
+		G_RtcwAddCachedSfx( cc->sfxAttack, &cc->numSfxAttack, 4, "sound/player/loper/attack/attack4.wav" );
+		G_RtcwAddCachedSfx( cc->sfxDeath, &cc->numSfxDeath, 4, "sound/player/loper/death/lop_death1.wav" );
+		G_RtcwAddCachedSfx( cc->sfxDeath, &cc->numSfxDeath, 4, "sound/player/loper/death/lop_death2.wav" );
+		G_RtcwAddCachedSfx( cc->sfxDeath, &cc->numSfxDeath, 4, "sound/player/loper/death/lop_death3.wav" );
 		cc->sfxZap[0] = G_SoundIndexIfExists( "sound/world/electzap1.wav" );
 		cc->sfxZap[1] = G_SoundIndexIfExists( "sound/world/electzap2.wav" );
 		cc->sfxZap[2] = G_SoundIndexIfExists( "sound/world/electzap3.wav" );
 		cc->sfxElectrocute = G_SoundIndexIfExists( "sound/world/electrocute.wav" );
+	} else if ( charId == RTCW_AICHAR_ZOMBIE || charId == RTCW_AICHAR_WARZOMBIE ) {
+		for ( i = 1; i <= 4; i++ ) {
+			G_RtcwAddCachedSfx( cc->sfxSight, &cc->numSfxSight, 4, va( "sound/Zombie/firstsight/firstsight%d.wav", i ) );
+			G_RtcwAddCachedSfx( cc->sfxAttack, &cc->numSfxAttack, 4, va( "sound/Zombie/attack/attack%d.wav", i ) );
+		}
+		G_RtcwAddCachedSfx( cc->sfxPain, &cc->numSfxPain, 4, "sound/Zombie/pain/pain25.wav" );
+		G_RtcwAddCachedSfx( cc->sfxPain, &cc->numSfxPain, 4, "sound/Zombie/pain/pain50.wav" );
+		G_RtcwAddCachedSfx( cc->sfxPain, &cc->numSfxPain, 4, "sound/Zombie/pain/pain75.wav" );
+		if ( charId == RTCW_AICHAR_WARZOMBIE ) {
+			G_RtcwAddCachedSfx( cc->sfxDeath, &cc->numSfxDeath, 4, "sound/player/warrior/death/wz_death1.wav" );
+			G_RtcwAddCachedSfx( cc->sfxDeath, &cc->numSfxDeath, 4, "sound/player/warrior/death/wz_death2.wav" );
+			G_RtcwAddCachedSfx( cc->sfxDeath, &cc->numSfxDeath, 4, "sound/player/warrior/death/wz_death3.wav" );
+		} else {
+			for ( i = 1; i <= 4; i++ ) {
+				G_RtcwAddCachedSfx( cc->sfxDeath, &cc->numSfxDeath, 4, va( "sound/Zombie/death/death%d.wav", i ) );
+			}
+			cc->sfxSpiritStart = G_SoundIndexIfExists( "sound/Zombie/attack/spirit_start.wav" );
+			cc->sfxSpiritLoop = G_SoundIndexIfExists( "sound/Zombie/attack/spirit_loop.wav" );
+			if ( G_RtcwFileExists( "models/mapobjects/skull/skul2t.mdc" ) ) {
+				cc->modelSpiritSkull = G_ModelIndex( "models/mapobjects/skull/skul2t.mdc" );
+			}
+		}
+	} else if ( charId == RTCW_AICHAR_ELITEGUARD ) {
+		G_RtcwAddCachedSfx( cc->sfxPain, &cc->numSfxPain, 4, "sound/player/eliteguard/pain/hurt1.wav" );
+		G_RtcwAddCachedSfx( cc->sfxPain, &cc->numSfxPain, 4, "sound/player/eliteguard/pain/hurt2.wav" );
+		G_RtcwAddCachedSfx( cc->sfxPain, &cc->numSfxPain, 4, "sound/player/eliteguard/pain/hurt3.wav" );
+		for ( i = 1; i <= 4; i++ ) {
+			G_RtcwAddCachedSfx( cc->sfxDeath, &cc->numSfxDeath, 4, va( "sound/player/eliteguard/death/death%d.wav", i ) );
+		}
+	} else {
+		G_RtcwAddCachedSfx( cc->sfxSight, &cc->numSfxSight, 4, "sound/player/infantryss/orders/angreif.wav" );
+		G_RtcwAddCachedSfx( cc->sfxSight, &cc->numSfxSight, 4, "sound/player/infantryss/orders/shnell.wav" );
+		G_RtcwAddCachedSfx( cc->sfxSight, &cc->numSfxSight, 4, "sound/player/infantryss/orders/swine.wav" );
+		G_RtcwAddCachedSfx( cc->sfxSight, &cc->numSfxSight, 4, "sound/player/infantryss/orders/kook.wav" );
+		G_RtcwAddCachedSfx( cc->sfxAttack, &cc->numSfxAttack, 4, "sound/player/infantryss/attack/attack2.wav" );
+		G_RtcwAddCachedSfx( cc->sfxAttack, &cc->numSfxAttack, 4, "sound/player/infantryss/attack/attack3.wav" );
+		G_RtcwAddCachedSfx( cc->sfxPain, &cc->numSfxPain, 4, "sound/player/infantryss/pain/hurt25.wav" );
+		G_RtcwAddCachedSfx( cc->sfxPain, &cc->numSfxPain, 4, "sound/player/infantryss/pain/hurt50.wav" );
+		G_RtcwAddCachedSfx( cc->sfxPain, &cc->numSfxPain, 4, "sound/player/infantryss/pain/hurt75.wav" );
+		for ( i = 1; i <= 4; i++ ) {
+			G_RtcwAddCachedSfx( cc->sfxDeath, &cc->numSfxDeath, 4, va( "sound/player/infantryss/death/death%d.wav", i ) );
+		}
 	}
 
 	return cc;
@@ -298,6 +407,136 @@ static void G_RtcwAiPlaySound( gentity_t *ent, int soundIndex ) {
 	}
 }
 
+static void G_RtcwAiPlayRandomSfx( gentity_t *ent, const int *arr, int count ) {
+	if ( count > 0 ) {
+		G_RtcwAiPlaySound( ent, arr[rand() % count] );
+	}
+}
+
+static qboolean G_RtcwAiPlaySoundAlias( gentity_t *ent, const char *alias ) {
+	int sfx;
+
+	if ( !alias || !alias[0] ) {
+		return qfalse;
+	}
+	sfx = G_SoundIndexIfExists( alias );
+	if ( sfx > 0 ) {
+		G_RtcwAiPlaySound( ent, sfx );
+		return qtrue;
+	}
+	return qfalse;
+}
+
+static void G_RtcwAiBuildAnimQuery( const gentity_t *ent, const svRtcwAiState_t *st,
+	rtcwAnimState_t state, rtcwAnimMoveType_t moveType, int extraFlags,
+	rtcwAnimQuery_t *outQuery )
+{
+	const rtcwAiCharDef_t *def = BG_RtcwGetAiCharDef( (int)st->charId );
+
+	Com_Memset( outQuery, 0, sizeof( *outQuery ) );
+	outQuery->state = state;
+	outQuery->moveType = moveType;
+	outQuery->weapon = ent->s.weapon;
+	if ( ( st->charId == RTCW_AICHAR_ZOMBIE || st->charId == RTCW_AICHAR_WARZOMBIE ) && outQuery->weapon == WP_NONE ) {
+		outQuery->weapon = RTCW_MONSTER_WEAP_3;
+	}
+	outQuery->enemyWeaponMod = st->lastHitMod;
+	outQuery->impactPoint = st->lastImpactPoint;
+	outQuery->condFlags = extraFlags;
+	if ( def && ent->health > 0 && ent->health < ( def->defaultHealth * 45 ) / 100 ) {
+		outQuery->condFlags |= RTCW_ACOND_SECONDLIFE;
+	}
+}
+
+static void G_RtcwAiApplyLocomotionAnim( gentity_t *ent, svRtcwAiState_t *st,
+	const svRtcwCharCache_t *cc, rtcwAnimState_t state, rtcwAnimMoveType_t moveType,
+	int extraFlags )
+{
+	rtcwAnimQuery_t q;
+	int legsIdx = -1;
+	int torsoIdx = -1;
+
+	st->scriptState = state;
+	st->scriptMoveType = moveType;
+
+	if ( cc && cc->animScript ) {
+		G_RtcwAiBuildAnimQuery( ent, st, state, moveType, extraFlags, &q );
+		if ( G_RtcwSelectMoveAnim( cc->animScript, &cc->animTable, &q, &legsIdx, &torsoIdx ) ) {
+			if ( legsIdx >= 0 && level.time >= st->legsLockEndTime ) {
+				G_RtcwAiSetLegsAnim( ent, st, cc, legsIdx, qfalse, 0 );
+			}
+			if ( torsoIdx >= 0 && level.time >= st->torsoLockEndTime ) {
+				G_RtcwAiSetTorsoAnim( ent, st, cc, torsoIdx, qfalse, 0 );
+			}
+			return;
+		}
+	}
+
+	if ( cc ) {
+		int fallbackLegs = ( moveType == RTCW_AMOVE_IDLE || moveType == RTCW_AMOVE_IDLECR )
+			? cc->animLegsIdle : ( cc->animLegsRun >= 0 ? cc->animLegsRun : cc->animLegsWalk );
+		if ( fallbackLegs >= 0 && level.time >= st->legsLockEndTime ) {
+			G_RtcwAiSetLegsAnim( ent, st, cc, fallbackLegs, qfalse, 0 );
+		}
+		if ( cc->animTorsoStand >= 0 && level.time >= st->torsoLockEndTime ) {
+			G_RtcwAiSetTorsoAnim( ent, st, cc, cc->animTorsoStand, qfalse, 0 );
+		}
+	}
+}
+
+void G_RtcwAiRecordHitInfo( gentity_t *targ, const vec3_t point, int mod ) {
+	svRtcwAiState_t *st;
+	float relZ, height, fracZ;
+
+	if ( !targ || targ->s.number < 0 || targ->s.number >= MAX_GENTITIES ) {
+		return;
+	}
+	st = &s_svAiStates[targ->s.number];
+	if ( !st->active ) {
+		return;
+	}
+
+	st->lastHitMod = mod;
+	st->lastImpactPoint = RTCW_IMPACT_CHEST;
+
+	if ( !point ) {
+		return;
+	}
+
+	height = targ->r.maxs[2] - targ->r.mins[2];
+	if ( height < 16.0f ) {
+		height = 72.0f;
+	}
+	relZ = point[2] - ( targ->r.currentOrigin[2] + targ->r.mins[2] );
+	fracZ = relZ / height;
+
+	if ( fracZ >= 0.80f ) {
+		st->lastImpactPoint = RTCW_IMPACT_HEAD;
+	} else if ( fracZ < 0.30f ) {
+		vec3_t right, rel;
+		AngleVectors( targ->r.currentAngles, NULL, right, NULL );
+		VectorSubtract( point, targ->r.currentOrigin, rel );
+		st->lastImpactPoint = ( DotProduct( rel, right ) >= 0.0f ) ? RTCW_IMPACT_KNEE_RIGHT : RTCW_IMPACT_KNEE_LEFT;
+	} else if ( fracZ < 0.46f ) {
+		st->lastImpactPoint = RTCW_IMPACT_GROIN;
+	} else if ( fracZ < 0.62f ) {
+		st->lastImpactPoint = RTCW_IMPACT_GUT;
+	} else {
+		vec3_t right, rel;
+		float side;
+		AngleVectors( targ->r.currentAngles, NULL, right, NULL );
+		VectorSubtract( point, targ->r.currentOrigin, rel );
+		side = DotProduct( rel, right );
+		if ( side > 7.0f ) {
+			st->lastImpactPoint = RTCW_IMPACT_SHOULDER_RIGHT;
+		} else if ( side < -7.0f ) {
+			st->lastImpactPoint = RTCW_IMPACT_SHOULDER_LEFT;
+		} else {
+			st->lastImpactPoint = RTCW_IMPACT_CHEST;
+		}
+	}
+}
+
 void G_RtcwAiApplyKnockback( gentity_t *targ, const vec3_t dir, int knockback ) {
 	svRtcwAiState_t *st;
 	const rtcwAiCharDef_t *def;
@@ -333,7 +572,6 @@ static qboolean G_RtcwAiIsEnemy( const gentity_t *aiEnt, const svRtcwAiState_t *
 			return qfalse;
 		}
 		if ( st->friendly ) {
-			/* Friendly AI never attacks the local human player */
 			if ( !( cand->r.svFlags & SVF_BOT ) ) {
 				return qfalse;
 			}
@@ -429,7 +667,7 @@ static void G_RtcwAiPain( gentity_t *self, gentity_t *attacker, int damage ) {
 		return;
 	}
 
-	/* Wake up even if spawned passive when directly attacked */
+	/* Wake up immediately onto attacker */
 	if ( attacker && attacker != self && ( attacker->client || attacker->s.eType == ET_AI_CHARACTER ) ) {
 		if ( !( attacker->flags & FL_NOTARGET ) && !( st->friendly && attacker->client && !( attacker->r.svFlags & SVF_BOT ) ) ) {
 			st->passive = qfalse;
@@ -440,11 +678,44 @@ static void G_RtcwAiPain( gentity_t *self, gentity_t *attacker, int damage ) {
 		}
 	}
 
+	/* Loper intentionally has no pain flinch in RTCW */
+	if ( st->charId == RTCW_AICHAR_LOPER || level.time < st->nextPainTime ) {
+		return;
+	}
+
 	cc = G_RtcwEnsureCharCache( st->charId );
-	if ( cc && cc->numPains > 0 && st->action == AI_ACT_NONE && level.time >= st->nextPainTime ) {
+	if ( !cc ) {
+		return;
+	}
+
+	if ( st->action == AI_ACT_NONE && cc->animScript ) {
+		rtcwAnimQuery_t q;
+		int legsIdx = -1, torsoIdx = -1, durMs = 0;
+		char sndAlias[48];
+
+		G_RtcwAiBuildAnimQuery( self, st, st->scriptState, st->scriptMoveType, 0, &q );
+		if ( G_RtcwSelectEventAnim( cc->animScript, &cc->animTable, RTCW_AEVENT_PAIN, &q,
+			&legsIdx, &torsoIdx, &durMs, sndAlias, sizeof( sndAlias ) ) ) {
+			int clampDur = ( durMs > 650 ) ? 650 : durMs;
+			if ( legsIdx >= 0 ) {
+				G_RtcwAiSetLegsAnim( self, st, cc, legsIdx, qtrue, clampDur );
+			}
+			if ( torsoIdx >= 0 ) {
+				G_RtcwAiSetTorsoAnim( self, st, cc, torsoIdx, qtrue, clampDur );
+			}
+			if ( !G_RtcwAiPlaySoundAlias( self, sndAlias ) ) {
+				G_RtcwAiPlayRandomSfx( self, cc->sfxPain, cc->numSfxPain );
+			}
+			st->nextPainTime = level.time + 1150;
+			return;
+		}
+	}
+
+	if ( st->action == AI_ACT_NONE && cc->numPains > 0 ) {
 		int pAnim = cc->animPains[rand() % cc->numPains];
 		G_RtcwAiSetBothAnim( self, st, cc, pAnim, qtrue );
-		st->nextPainTime = level.time + 1200;
+		G_RtcwAiPlayRandomSfx( self, cc->sfxPain, cc->numSfxPain );
+		st->nextPainTime = level.time + 1150;
 	}
 }
 
@@ -456,7 +727,6 @@ static void G_RtcwAiDie( gentity_t *self, gentity_t *inflictor, gentity_t *attac
 
 	(void)inflictor;
 	(void)damage;
-	(void)mod;
 
 	if ( !self || self->s.number < 0 || self->s.number >= MAX_GENTITIES ) {
 		return;
@@ -487,6 +757,10 @@ static void G_RtcwAiDie( gentity_t *self, gentity_t *inflictor, gentity_t *attac
 	self->takedamage = qtrue;
 
 	if ( st->active ) {
+		qboolean playedDeathAnim = qfalse;
+		qboolean playedDeathSound = qfalse;
+
+		st->lastHitMod = mod;
 		st->brainState = AI_BRAIN_DEAD;
 		st->action = AI_ACT_NONE;
 		st->electricZapEndTime = 0;
@@ -495,16 +769,36 @@ static void G_RtcwAiDie( gentity_t *self, gentity_t *inflictor, gentity_t *attac
 		VectorClear( self->s.angles2 );
 
 		cc = G_RtcwEnsureCharCache( st->charId );
+		if ( cc && cc->animScript ) {
+			rtcwAnimQuery_t q;
+			int legsIdx = -1, torsoIdx = -1, durMs = 0;
+			char sndAlias[48];
+
+			G_RtcwAiBuildAnimQuery( self, st, RTCW_ASTATE_COMBAT, RTCW_AMOVE_IDLE, 0, &q );
+			q.enemyWeaponMod = mod;
+			if ( G_RtcwSelectEventAnim( cc->animScript, &cc->animTable, RTCW_AEVENT_DEATH, &q,
+				&legsIdx, &torsoIdx, &durMs, sndAlias, sizeof( sndAlias ) ) ) {
+				if ( legsIdx >= 0 ) {
+					G_RtcwAiSetLegsAnim( self, st, cc, legsIdx, qtrue, durMs );
+					playedDeathAnim = qtrue;
+				}
+				if ( torsoIdx >= 0 ) {
+					G_RtcwAiSetTorsoAnim( self, st, cc, torsoIdx, qtrue, durMs );
+					playedDeathAnim = qtrue;
+				}
+				if ( G_RtcwAiPlaySoundAlias( self, sndAlias ) ) {
+					playedDeathSound = qtrue;
+				}
+			}
+		}
+
 		if ( cc ) {
-			int r = rand() % 3;
-			if ( cc->numDeaths > 0 ) {
-				int dAnim = cc->animDeaths[r % cc->numDeaths];
+			if ( !playedDeathAnim && cc->numDeaths > 0 ) {
+				int dAnim = cc->animDeaths[rand() % cc->numDeaths];
 				G_RtcwAiSetBothAnim( self, st, cc, dAnim, qtrue );
 			}
-			if ( cc->sfxDeath[r] > 0 ) {
-				G_RtcwAiPlaySound( self, cc->sfxDeath[r] );
-			} else if ( cc->sfxDeath[0] > 0 ) {
-				G_RtcwAiPlaySound( self, cc->sfxDeath[0] );
+			if ( !playedDeathSound ) {
+				G_RtcwAiPlayRandomSfx( self, cc->sfxDeath, cc->numSfxDeath );
 			}
 		}
 	}
@@ -526,7 +820,111 @@ static void G_RtcwAiDie( gentity_t *self, gentity_t *inflictor, gentity_t *attac
 
 /*
 ==================
-G_RtcwAiCheckGround
+G_RtcwZombieSpiritThink & G_RtcwFireZombieSpirit
+
+Ghostly homing skull projectile launched by RTCW Zombies at medium range.
+==================
+*/
+static void G_RtcwZombieSpiritThink( gentity_t *bolt ) {
+	vec3_t curOrg, nextOrg, curDir;
+	trace_t tr;
+	float speed = 320.0f;
+	float dt = 0.05f;
+
+	if ( level.time >= bolt->timestamp ) {
+		G_FreeEntity( bolt );
+		return;
+	}
+
+	VectorCopy( bolt->r.currentOrigin, curOrg );
+	VectorCopy( bolt->movedir, curDir );
+
+	if ( bolt->enemy && bolt->enemy->inuse && bolt->enemy->health > 0 && !( bolt->enemy->flags & FL_NOTARGET ) ) {
+		vec3_t targPos, wantDir;
+		VectorCopy( bolt->enemy->r.currentOrigin, targPos );
+		targPos[2] += 18.0f;
+		VectorSubtract( targPos, curOrg, wantDir );
+		if ( VectorNormalize( wantDir ) > 1.0f ) {
+			VectorMA( curDir, 0.16f, wantDir, curDir );
+			VectorNormalize( curDir );
+			VectorCopy( curDir, bolt->movedir );
+		}
+	}
+
+	VectorMA( curOrg, speed * dt, curDir, nextOrg );
+	trap_Trace( &tr, curOrg, bolt->r.mins, bolt->r.maxs, nextOrg, bolt->r.ownerNum, MASK_SHOT );
+
+	if ( tr.fraction < 1.0f ) {
+		gentity_t *hit = &g_entities[tr.entityNum];
+		gentity_t *owner = ( bolt->r.ownerNum >= 0 && bolt->r.ownerNum < MAX_GENTITIES )
+			? &g_entities[bolt->r.ownerNum] : bolt;
+		if ( hit->takedamage && hit != owner ) {
+			G_Damage( hit, bolt, owner, curDir, tr.endpos, 18, 0, MOD_ZOMBIE_SPIRIT );
+		}
+		G_FreeEntity( bolt );
+		return;
+	}
+
+	VectorCopy( nextOrg, bolt->r.currentOrigin );
+	VectorCopy( nextOrg, bolt->s.origin );
+	bolt->s.pos.trType = TR_LINEAR;
+	bolt->s.pos.trTime = level.time;
+	VectorCopy( nextOrg, bolt->s.pos.trBase );
+	VectorScale( curDir, speed, bolt->s.pos.trDelta );
+	vectoangles( curDir, bolt->s.angles );
+	VectorCopy( bolt->s.angles, bolt->s.apos.trBase );
+	trap_LinkEntity( bolt );
+
+	bolt->nextthink = level.time + 50;
+}
+
+static void G_RtcwFireZombieSpirit( gentity_t *zombie, gentity_t *target, const svRtcwCharCache_t *cc ) {
+	gentity_t *bolt;
+	vec3_t start, targPos, dir;
+
+	if ( !cc || !cc->modelSpiritSkull || !target ) {
+		return;
+	}
+
+	VectorCopy( zombie->r.currentOrigin, start );
+	start[2] += 30.0f;
+	VectorCopy( target->r.currentOrigin, targPos );
+	targPos[2] += 18.0f;
+	VectorSubtract( targPos, start, dir );
+	if ( VectorNormalize( dir ) < 0.1f ) {
+		AngleVectors( zombie->r.currentAngles, dir, NULL, NULL );
+	}
+	VectorMA( start, 24.0f, dir, start );
+
+	bolt = G_Spawn();
+	bolt->classname = "zombie_spirit_skull";
+	bolt->s.eType = ET_GENERAL;
+	bolt->s.generic1 = RTCW_ZOMBIE_SPIRIT_MARKER;
+	bolt->s.modelindex = cc->modelSpiritSkull;
+	bolt->s.loopSound = cc->sfxSpiritLoop;
+	bolt->r.ownerNum = zombie->s.number;
+	bolt->parent = zombie;
+	bolt->enemy = target;
+	VectorSet( bolt->r.mins, -6.0f, -6.0f, -6.0f );
+	VectorSet( bolt->r.maxs, 6.0f, 6.0f, 6.0f );
+	VectorCopy( dir, bolt->movedir );
+	VectorCopy( start, bolt->r.currentOrigin );
+	VectorCopy( start, bolt->s.origin );
+	bolt->s.pos.trType = TR_LINEAR;
+	bolt->s.pos.trTime = level.time;
+	VectorCopy( start, bolt->s.pos.trBase );
+	VectorScale( dir, 320.0f, bolt->s.pos.trDelta );
+	vectoangles( dir, bolt->s.angles );
+	VectorCopy( bolt->s.angles, bolt->s.apos.trBase );
+	bolt->timestamp = level.time + 4200;
+	bolt->think = G_RtcwZombieSpiritThink;
+	bolt->nextthink = level.time + 50;
+	trap_LinkEntity( bolt );
+}
+
+/*
+==================
+G_RtcwAiCheckGround, G_RtcwAiRawSlideMove, G_RtcwAiStepSlideMove
 ==================
 */
 static qboolean G_RtcwAiCheckGround( gentity_t *ent, svRtcwAiState_t *st ) {
@@ -554,13 +952,6 @@ static qboolean G_RtcwAiCheckGround( gentity_t *ent, svRtcwAiState_t *st ) {
 	return qtrue;
 }
 
-/*
-==================
-G_RtcwAiRawSlideMove
-
-Slide origin by velocity * dt along up to 4 clip planes. Returns qtrue if unblocked horizontally.
-==================
-*/
 static qboolean G_RtcwAiRawSlideMove( gentity_t *ent, vec3_t origin, vec3_t velocity, float dt ) {
 	vec3_t planes[RTCW_AI_MAX_CLIP_PLANES];
 	int numplanes = 0;
@@ -621,7 +1012,6 @@ static qboolean G_RtcwAiRawSlideMove( gentity_t *ent, vec3_t origin, vec3_t velo
 			if ( into >= 0.1f ) {
 				continue;
 			}
-			/* Clip velocity against plane */
 			VectorMA( velocity, -into * 1.001f, planes[i], clipVel );
 
 			for ( j = 0; j < numplanes; j++ ) {
@@ -645,13 +1035,6 @@ static qboolean G_RtcwAiRawSlideMove( gentity_t *ent, vec3_t origin, vec3_t velo
 	return !hitHorizontalWall;
 }
 
-/*
-==================
-G_RtcwAiStepSlideMove
-
-Full gravity, ground friction, stair step-up (18 units), and stair step-down monster physics.
-==================
-*/
 static qboolean G_RtcwAiStepSlideMove( gentity_t *ent, svRtcwAiState_t *st, float dt ) {
 	qboolean onGround;
 	vec3_t startOrg, startVel;
@@ -676,7 +1059,6 @@ static qboolean G_RtcwAiStepSlideMove( gentity_t *ent, svRtcwAiState_t *st, floa
 	VectorCopy( startVel, flatVel );
 	cleanMove = G_RtcwAiRawSlideMove( ent, flatOrg, flatVel, dt );
 
-	/* If blocked by a vertical riser while grounded (or low-jumping), try stepping up 18 units */
 	if ( !cleanMove && ( onGround || st->velocity[2] < 120.0f ) ) {
 		vec3_t upEnd, stepOrg, stepVel, downEnd;
 		trace_t tr;
@@ -707,7 +1089,6 @@ static qboolean G_RtcwAiStepSlideMove( gentity_t *ent, svRtcwAiState_t *st, floa
 		}
 	}
 
-	/* Clamp smoothly down stairs/slopes when walking along ground */
 	if ( onGround && st->velocity[2] <= 0.0f ) {
 		vec3_t downEnd;
 		trace_t tr;
@@ -756,15 +1137,15 @@ static void G_RtcwAiTurnTowardYaw( gentity_t *ent, float idealYaw, float yawSpee
 
 /*
 ==================
-G_RtcwRunLoperBrain
+G_RtcwRunZombieBrain
 
-RTCW Loper combat controller:
-- Attack 1: Close-range claw + electric shock (legs_extra / legs_extra2)
-- Attack 2: Long-range leaping lightning pounce + crouch land (legs_extra3 -> legs_extra4)
-- Attack 3: Radial ground electrical coil slam (legs_extra5)
+Combat brain for ai_zombie and ai_warzombie:
+- First-sight shriek, wolfanim.script shambling/charging (walk_damaged when < 45% HP)
+- Multi-swing melee claw / axe strikes (attack1..7)
+- Medium-range ghostly Zombie Spirit skull attack (skul2t.mdc)
 ==================
 */
-static void G_RtcwRunLoperBrain( gentity_t *ent, svRtcwAiState_t *st,
+static void G_RtcwRunZombieBrain( gentity_t *ent, svRtcwAiState_t *st,
 	const rtcwAiCharDef_t *def, const svRtcwCharCache_t *cc, float dt )
 {
 	int foundEnemy;
@@ -775,10 +1156,10 @@ static void G_RtcwRunLoperBrain( gentity_t *ent, svRtcwAiState_t *st,
 	qboolean hasLos = qfalse;
 	qboolean onGround = ( ent->s.groundEntityNum != ENTITYNUM_NONE );
 
-	foundEnemy = G_RtcwAiFindBestEnemy( ent, st, 1250.0f );
+	foundEnemy = G_RtcwAiFindBestEnemy( ent, st, 1200.0f );
 	if ( foundEnemy >= 0 ) {
 		if ( st->enemyNum != foundEnemy && st->brainState == AI_BRAIN_RELAXED ) {
-			G_RtcwAiPlaySound( ent, cc->sfxSight );
+			G_RtcwAiPlayRandomSfx( ent, cc->sfxSight, cc->numSfxSight );
 		}
 		st->enemyNum = foundEnemy;
 		st->brainState = AI_BRAIN_COMBAT;
@@ -797,7 +1178,304 @@ static void G_RtcwRunLoperBrain( gentity_t *ent, svRtcwAiState_t *st,
 		ent->s.otherEntityNum = ENTITYNUM_NONE;
 	}
 
-	/* Handle active special attack state machine */
+	if ( st->action == AI_ACT_MELEE_STRIKE ) {
+		if ( onGround ) {
+			st->velocity[0] *= 0.65f;
+			st->velocity[1] *= 0.65f;
+		}
+		if ( enemy ) {
+			G_RtcwAiTurnTowardYaw( ent, st->idealYaw, def->yawSpeed * 1.25f, dt );
+		}
+		if ( !st->actionHitDone && level.time >= st->actionStartTime + st->actionHitDelayMs ) {
+			st->actionHitDone = qtrue;
+			if ( enemy && dist3d <= 104.0f ) {
+				AngleVectors( ent->r.currentAngles, fwd, NULL, NULL );
+				if ( DotProduct( fwd, flatDir ) > 0.35f ) {
+					G_Damage( enemy, ent, ent, flatDir, ent->r.currentOrigin,
+						st->actionDamage, 0, st->actionMod );
+				}
+			}
+		}
+		if ( level.time >= st->actionEndTime ) {
+			st->action = AI_ACT_NONE;
+			st->nextMeleeTime = level.time + 280;
+		}
+		return;
+	}
+
+	if ( st->action == AI_ACT_ZOMBIE_SPIRIT ) {
+		if ( onGround ) {
+			st->velocity[0] = 0.0f;
+			st->velocity[1] = 0.0f;
+		}
+		if ( enemy ) {
+			G_RtcwAiTurnTowardYaw( ent, st->idealYaw, def->yawSpeed, dt );
+		}
+		if ( !st->actionHitDone && level.time >= st->actionStartTime + 350 ) {
+			st->actionHitDone = qtrue;
+			if ( enemy && hasLos ) {
+				G_RtcwFireZombieSpirit( ent, enemy, cc );
+			}
+		}
+		if ( level.time >= st->actionEndTime ) {
+			st->action = AI_ACT_NONE;
+			st->nextSpecialTime = level.time + 4200;
+		}
+		return;
+	}
+
+	if ( !enemy ) {
+		if ( onGround ) {
+			st->velocity[0] = 0.0f;
+			st->velocity[1] = 0.0f;
+		}
+		G_RtcwAiApplyLocomotionAnim( ent, st, cc, RTCW_ASTATE_RELAXED, RTCW_AMOVE_IDLE, 0 );
+		return;
+	}
+
+	G_RtcwAiTurnTowardYaw( ent, st->idealYaw, def->yawSpeed, dt );
+
+	if ( onGround && hasLos ) {
+		/* Close melee claw / battle-axe swing */
+		if ( dist2d <= 86.0f && fabs( toEnemy[2] ) < 68.0f && level.time >= st->nextMeleeTime
+			&& cc->numMeleeAttacks > 0 ) {
+			int mAnim = cc->animMeleeAttacks[rand() % cc->numMeleeAttacks];
+			int dur = BG_RtcwWolfAnimDurationMs( &cc->animTable.anims[mAnim] );
+			if ( dur < 500 ) dur = 650;
+
+			st->action = AI_ACT_MELEE_STRIKE;
+			st->actionStartTime = level.time;
+			st->actionEndTime = level.time + dur;
+			st->actionHitDelayMs = dur / 3;
+			st->actionDamage = ( st->charId == RTCW_AICHAR_WARZOMBIE ) ? 22 : 18;
+			st->actionMod = MOD_ZOMBIE_HIT;
+			st->actionHitDone = qfalse;
+			G_RtcwAiSetLegsAnim( ent, st, cc, mAnim, qtrue, dur );
+			G_RtcwAiSetTorsoAnim( ent, st, cc, mAnim, qtrue, dur );
+			G_RtcwAiPlayRandomSfx( ent, cc->sfxAttack, cc->numSfxAttack );
+			return;
+		}
+
+		/* Medium-range ghostly Spirit Skull launch (ai_zombie) */
+		if ( st->charId == RTCW_AICHAR_ZOMBIE && cc->modelSpiritSkull > 0 && cc->animZombieSpirit >= 0
+			&& dist2d >= 165.0f && dist2d <= 470.0f && level.time >= st->nextSpecialTime ) {
+			int dur = 950;
+			st->action = AI_ACT_ZOMBIE_SPIRIT;
+			st->actionStartTime = level.time;
+			st->actionEndTime = level.time + dur;
+			st->actionHitDone = qfalse;
+			G_RtcwAiSetLegsAnim( ent, st, cc, cc->animZombieSpirit, qtrue, dur );
+			G_RtcwAiSetTorsoAnim( ent, st, cc, cc->animZombieSpirit, qtrue, dur );
+			G_RtcwAiPlaySound( ent, cc->sfxSpiritStart );
+			return;
+		}
+	}
+
+	if ( onGround ) {
+		qboolean wounded = ( ent->health < ( def->defaultHealth * 45 ) / 100 ) ? qtrue : qfalse;
+		float moveSpeed = wounded ? ( def->walkSpeed * 1.15f ) : def->runSpeed;
+
+		AngleVectors( ent->r.currentAngles, fwd, right, NULL );
+		if ( level.time < st->blockedTime ) {
+			vec3_t steer;
+			VectorMA( fwd, 0.65f * st->strafeSign, right, steer );
+			VectorNormalize( steer );
+			st->velocity[0] = steer[0] * moveSpeed;
+			st->velocity[1] = steer[1] * moveSpeed;
+		} else {
+			st->velocity[0] = fwd[0] * moveSpeed;
+			st->velocity[1] = fwd[1] * moveSpeed;
+		}
+		G_RtcwAiApplyLocomotionAnim( ent, st, cc, RTCW_ASTATE_COMBAT,
+			wounded ? RTCW_AMOVE_WALK : RTCW_AMOVE_RUN,
+			wounded ? RTCW_ACOND_SECONDLIFE : RTCW_ACOND_CHARGING );
+	}
+}
+
+/*
+==================
+G_RtcwRunHumanBrain
+
+wolfanim.script-driven alert/combat locomotion, German callouts, tactical strafe,
+and close-quarters boot-kick for human RTCW soldiers (ranged gunfire lands in part030).
+==================
+*/
+static void G_RtcwRunHumanBrain( gentity_t *ent, svRtcwAiState_t *st,
+	const rtcwAiCharDef_t *def, const svRtcwCharCache_t *cc, float dt )
+{
+	int foundEnemy;
+	gentity_t *enemy = NULL;
+	vec3_t toEnemy, flatDir, fwd, right;
+	float dist2d = 99999.0f;
+	float dist3d = 99999.0f;
+	qboolean hasLos = qfalse;
+	qboolean onGround = ( ent->s.groundEntityNum != ENTITYNUM_NONE );
+
+	foundEnemy = G_RtcwAiFindBestEnemy( ent, st, 1300.0f );
+	if ( foundEnemy >= 0 ) {
+		if ( st->brainState == AI_BRAIN_RELAXED ) {
+			st->brainState = AI_BRAIN_COMBAT;
+			G_RtcwAiPlayRandomSfx( ent, cc->sfxSight, cc->numSfxSight );
+			st->nextVoiceTime = level.time + 5500 + ( rand() % 3000 );
+			if ( cc->animScript ) {
+				rtcwAnimQuery_t sq;
+				int sLegs = -1, sTorso = -1, sDur = 0;
+				char sAlias[48];
+				G_RtcwAiBuildAnimQuery( ent, st, RTCW_ASTATE_COMBAT, RTCW_AMOVE_IDLE, 0, &sq );
+				if ( G_RtcwSelectStateChangeAnim( cc->animScript, RTCW_ASTATE_ALERT, RTCW_ASTATE_COMBAT,
+					&sq, &sLegs, &sTorso, &sDur, sAlias, sizeof( sAlias ) ) ) {
+					int clampDur = ( sDur > 550 ) ? 550 : sDur;
+					if ( sLegs >= 0 ) G_RtcwAiSetLegsAnim( ent, st, cc, sLegs, qtrue, clampDur );
+					if ( sTorso >= 0 ) G_RtcwAiSetTorsoAnim( ent, st, cc, sTorso, qtrue, clampDur );
+				}
+			}
+		}
+		st->enemyNum = foundEnemy;
+		enemy = &g_entities[foundEnemy];
+		ent->s.otherEntityNum = foundEnemy;
+
+		VectorSubtract( enemy->r.currentOrigin, ent->r.currentOrigin, toEnemy );
+		dist3d = VectorLength( toEnemy );
+		VectorSet( flatDir, toEnemy[0], toEnemy[1], 0.0f );
+		dist2d = VectorNormalize( flatDir );
+		if ( dist2d > 1.0f ) {
+			st->idealYaw = vectoyaw( flatDir );
+		}
+		hasLos = G_RtcwAiHasLineOfSight( ent, enemy );
+	} else {
+		ent->s.otherEntityNum = ENTITYNUM_NONE;
+	}
+
+	if ( st->action == AI_ACT_MELEE_STRIKE ) {
+		if ( onGround ) {
+			st->velocity[0] *= 0.6f;
+			st->velocity[1] *= 0.6f;
+		}
+		if ( enemy ) {
+			G_RtcwAiTurnTowardYaw( ent, st->idealYaw, def->yawSpeed * 1.3f, dt );
+		}
+		if ( !st->actionHitDone && level.time >= st->actionStartTime + st->actionHitDelayMs ) {
+			st->actionHitDone = qtrue;
+			if ( enemy && dist3d <= 96.0f ) {
+				AngleVectors( ent->r.currentAngles, fwd, NULL, NULL );
+				if ( DotProduct( fwd, flatDir ) > 0.4f ) {
+					G_Damage( enemy, ent, ent, flatDir, ent->r.currentOrigin,
+						st->actionDamage, 0, st->actionMod );
+				}
+			}
+		}
+		if ( level.time >= st->actionEndTime ) {
+			st->action = AI_ACT_NONE;
+			st->nextMeleeTime = level.time + 900;
+		}
+		return;
+	}
+
+	if ( !enemy ) {
+		if ( onGround ) {
+			st->velocity[0] = 0.0f;
+			st->velocity[1] = 0.0f;
+		}
+		G_RtcwAiApplyLocomotionAnim( ent, st, cc, RTCW_ASTATE_RELAXED, RTCW_AMOVE_IDLE, 0 );
+		return;
+	}
+
+	if ( level.time >= st->nextVoiceTime ) {
+		G_RtcwAiPlayRandomSfx( ent, cc->sfxAttack, cc->numSfxAttack );
+		st->nextVoiceTime = level.time + 6000 + ( rand() % 4000 );
+	}
+
+	G_RtcwAiTurnTowardYaw( ent, st->idealYaw, def->yawSpeed, dt );
+
+	/* Close-quarters boot kick when adjacent to enemy */
+	if ( onGround && hasLos && dist2d <= 78.0f && fabs( toEnemy[2] ) < 56.0f
+		&& level.time >= st->nextMeleeTime && cc->animSoldierKick >= 0 ) {
+		int dur = BG_RtcwWolfAnimDurationMs( &cc->animTable.anims[cc->animSoldierKick] );
+		if ( dur < 500 ) dur = 800;
+
+		st->action = AI_ACT_MELEE_STRIKE;
+		st->actionStartTime = level.time;
+		st->actionEndTime = level.time + dur;
+		st->actionHitDelayMs = dur / 3;
+		st->actionDamage = 16;
+		st->actionMod = MOD_RTCW_KNIFE;
+		st->actionHitDone = qfalse;
+		G_RtcwAiSetLegsAnim( ent, st, cc, cc->animSoldierKick, qtrue, dur );
+		G_RtcwAiSetTorsoAnim( ent, st, cc, cc->animSoldierKick, qtrue, dur );
+		G_RtcwAiPlayRandomSfx( ent, cc->sfxAttack, cc->numSfxAttack );
+		return;
+	}
+
+	if ( onGround ) {
+		AngleVectors( ent->r.currentAngles, fwd, right, NULL );
+		if ( level.time >= st->nextTacticTime ) {
+			st->tacticMode = rand() % 3;
+			st->strafeSign = ( rand() & 1 ) ? 1.0f : -1.0f;
+			st->nextTacticTime = level.time + 1100 + ( rand() % 900 );
+		}
+
+		if ( dist2d > 140.0f || !hasLos ) {
+			vec3_t steer;
+			if ( level.time < st->blockedTime ) {
+				VectorMA( fwd, 0.7f * st->strafeSign, right, steer );
+			} else {
+				VectorMA( fwd, 0.25f * st->strafeSign, right, steer );
+			}
+			VectorNormalize( steer );
+			st->velocity[0] = steer[0] * def->runSpeed;
+			st->velocity[1] = steer[1] * def->runSpeed;
+			G_RtcwAiApplyLocomotionAnim( ent, st, cc, RTCW_ASTATE_COMBAT, RTCW_AMOVE_RUN, 0 );
+		} else if ( st->tacticMode == 0 ) {
+			st->velocity[0] = right[0] * st->strafeSign * ( def->runSpeed * 0.72f );
+			st->velocity[1] = right[1] * st->strafeSign * ( def->runSpeed * 0.72f );
+			G_RtcwAiApplyLocomotionAnim( ent, st, cc, RTCW_ASTATE_ALERT,
+				st->strafeSign > 0.0f ? RTCW_AMOVE_STRAFERIGHT : RTCW_AMOVE_STRAFELEFT, 0 );
+		} else {
+			st->velocity[0] = fwd[0] * ( def->runSpeed * 0.85f );
+			st->velocity[1] = fwd[1] * ( def->runSpeed * 0.85f );
+			G_RtcwAiApplyLocomotionAnim( ent, st, cc, RTCW_ASTATE_COMBAT, RTCW_AMOVE_RUN, 0 );
+		}
+	}
+}
+
+/*
+==================
+G_RtcwRunLoperBrain
+==================
+*/
+static void G_RtcwRunLoperBrain( gentity_t *ent, svRtcwAiState_t *st,
+	const rtcwAiCharDef_t *def, const svRtcwCharCache_t *cc, float dt )
+{
+	int foundEnemy;
+	gentity_t *enemy = NULL;
+	vec3_t toEnemy, flatDir, fwd, right;
+	float dist2d = 99999.0f;
+	float dist3d = 99999.0f;
+	qboolean hasLos = qfalse;
+	qboolean onGround = ( ent->s.groundEntityNum != ENTITYNUM_NONE );
+
+	foundEnemy = G_RtcwAiFindBestEnemy( ent, st, 1250.0f );
+	if ( foundEnemy >= 0 ) {
+		if ( st->enemyNum != foundEnemy && st->brainState == AI_BRAIN_RELAXED ) {
+			G_RtcwAiPlayRandomSfx( ent, cc->sfxSight, cc->numSfxSight );
+		}
+		st->enemyNum = foundEnemy;
+		st->brainState = AI_BRAIN_COMBAT;
+		enemy = &g_entities[foundEnemy];
+		ent->s.otherEntityNum = foundEnemy;
+
+		VectorSubtract( enemy->r.currentOrigin, ent->r.currentOrigin, toEnemy );
+		dist3d = VectorLength( toEnemy );
+		VectorSet( flatDir, toEnemy[0], toEnemy[1], 0.0f );
+		dist2d = VectorNormalize( flatDir );
+		if ( dist2d > 1.0f ) {
+			st->idealYaw = vectoyaw( flatDir );
+		}
+		hasLos = G_RtcwAiHasLineOfSight( ent, enemy );
+	} else {
+		ent->s.otherEntityNum = ENTITYNUM_NONE;
+	}
+
 	if ( st->action == AI_ACT_LOPER_MELEE ) {
 		if ( onGround ) {
 			st->velocity[0] *= 0.75f;
@@ -856,7 +1534,9 @@ static void G_RtcwRunLoperBrain( gentity_t *ent, svRtcwAiState_t *st,
 			if ( cc->animTorsoAttack[2] >= 0 ) {
 				G_RtcwAiSetTorsoAnim( ent, st, cc, cc->animTorsoAttack[2], qtrue, 1200 );
 			}
-			G_RtcwAiPlaySound( ent, cc->sfxAttack[2] );
+			if ( cc->numSfxAttack > 2 ) {
+				G_RtcwAiPlaySound( ent, cc->sfxAttack[2] );
+			}
 		}
 		return;
 	}
@@ -936,7 +1616,6 @@ static void G_RtcwRunLoperBrain( gentity_t *ent, svRtcwAiState_t *st,
 		return;
 	}
 
-	/* No enemy: stand idle in breathing coil stance */
 	if ( !enemy ) {
 		if ( onGround ) {
 			st->velocity[0] = 0.0f;
@@ -949,9 +1628,7 @@ static void G_RtcwRunLoperBrain( gentity_t *ent, svRtcwAiState_t *st,
 
 	G_RtcwAiTurnTowardYaw( ent, st->idealYaw, def->yawSpeed, dt );
 
-	/* Choose between Loper's 3 signature attacks when in range & grounded */
 	if ( onGround && hasLos ) {
-		/* 1. Close-range melee swipe + shock */
 		if ( dist2d <= 98.0f && fabs( toEnemy[2] ) < 72.0f && level.time >= st->nextMeleeTime ) {
 			int pick = rand() & 1;
 			int lAnim = ( cc->animLegsExtra[pick] >= 0 ) ? cc->animLegsExtra[pick] : cc->animLegsExtra[0];
@@ -964,11 +1641,12 @@ static void G_RtcwRunLoperBrain( gentity_t *ent, svRtcwAiState_t *st,
 			st->actionHitDone = qfalse;
 			G_RtcwAiSetLegsAnim( ent, st, cc, lAnim, qtrue, dur );
 			G_RtcwAiSetTorsoAnim( ent, st, cc, tAnim, qtrue, dur );
-			G_RtcwAiPlaySound( ent, cc->sfxAttack[pick] );
+			if ( pick < cc->numSfxAttack ) {
+				G_RtcwAiPlaySound( ent, cc->sfxAttack[pick] );
+			}
 			return;
 		}
 
-		/* 2. Ground electrical coil slam at medium-close range */
 		if ( dist2d > 96.0f && dist2d <= 205.0f && fabs( toEnemy[2] ) < 64.0f
 			&& level.time >= st->nextGroundSlamTime && cc->animLegsExtra[4] >= 0 ) {
 			int dur = 2500;
@@ -980,11 +1658,12 @@ static void G_RtcwRunLoperBrain( gentity_t *ent, svRtcwAiState_t *st,
 			if ( cc->animTorsoAttack[4] >= 0 ) {
 				G_RtcwAiSetTorsoAnim( ent, st, cc, cc->animTorsoAttack[4], qtrue, dur );
 			}
-			G_RtcwAiPlaySound( ent, cc->sfxAttack[3] );
+			if ( cc->numSfxAttack > 3 ) {
+				G_RtcwAiPlaySound( ent, cc->sfxAttack[3] );
+			}
 			return;
 		}
 
-		/* 3. Leaping lightning pounce at mid-to-long range */
 		if ( dist2d >= 185.0f && dist2d <= 430.0f && toEnemy[2] > -96.0f && toEnemy[2] < 96.0f
 			&& level.time >= st->nextLeapTime && cc->animLegsExtra[2] >= 0 ) {
 			vec3_t highStart, highEnd;
@@ -1003,7 +1682,6 @@ static void G_RtcwRunLoperBrain( gentity_t *ent, svRtcwAiState_t *st,
 		}
 	}
 
-	/* Chase toward enemy on foot */
 	if ( onGround ) {
 		AngleVectors( ent->r.currentAngles, fwd, right, NULL );
 		if ( level.time < st->blockedTime ) {
@@ -1022,13 +1700,6 @@ static void G_RtcwRunLoperBrain( gentity_t *ent, svRtcwAiState_t *st,
 	}
 }
 
-/*
-==================
-G_RunRtcwAiCharacter
-
-Called every server frame from G_RunFrame for active ET_AI_CHARACTER entities.
-==================
-*/
 void G_RunRtcwAiCharacter( gentity_t *ent ) {
 	svRtcwAiState_t *st;
 	const rtcwAiCharDef_t *def;
@@ -1071,21 +1742,12 @@ void G_RunRtcwAiCharacter( gentity_t *ent ) {
 	if ( st->brainState != AI_BRAIN_DEAD && !( ent->s.eFlags & EF_DEAD ) ) {
 		if ( st->charId == RTCW_AICHAR_LOPER && cc ) {
 			G_RtcwRunLoperBrain( ent, st, def, cc, dt );
+		} else if ( ( st->charId == RTCW_AICHAR_ZOMBIE || st->charId == RTCW_AICHAR_WARZOMBIE ) && cc ) {
+			G_RtcwRunZombieBrain( ent, st, def, cc, dt );
 		} else if ( cc ) {
-			/* Baseline idle stance for characters whose specialized combat brains land in part029+ */
-			if ( ent->s.groundEntityNum != ENTITYNUM_NONE ) {
-				st->velocity[0] *= 0.7f;
-				st->velocity[1] *= 0.7f;
-			}
-			if ( level.time >= st->legsLockEndTime ) {
-				G_RtcwAiSetLegsAnim( ent, st, cc, cc->animLegsIdle, qfalse, 0 );
-			}
-			if ( level.time >= st->torsoLockEndTime ) {
-				G_RtcwAiSetTorsoAnim( ent, st, cc, cc->animTorsoStand, qfalse, 0 );
-			}
+			G_RtcwRunHumanBrain( ent, st, def, cc, dt );
 		}
 
-		/* Sync electric discharge flags into entityState_t->generic1 */
 		if ( level.time < st->electricZapEndTime ) {
 			ent->s.generic1 |= RTCW_AIFLAG_ELECTRIC_ZAP;
 		} else {
@@ -1244,7 +1906,6 @@ static void G_RtcwFindSpawnPointInFront( gentity_t *player, float dist,
 		downEnd, player->s.number, MASK_SOLID );
 	if ( !tr.allsolid && !tr.startsolid ) {
 		if ( mins ) {
-			/* tr.endpos already sits -mins[2] above the floor; add any extra offset beyond -mins[2] */
 			outOrigin[2] = tr.endpos[2] + ( floorOffsetZ + mins[2] );
 		} else {
 			outOrigin[2] = tr.endpos[2] + floorOffsetZ;
@@ -1262,6 +1923,7 @@ gentity_t *G_SpawnRtcwCharacterEntity( const vec3_t origin, const vec3_t angles,
 	const svRtcwCharCache_t *cc;
 	gentity_t *ai;
 	svRtcwAiState_t *st;
+	int chosenWeapon;
 	int baseFrame = 0;
 	int legsAnimIdx = -1;
 	int torsoAnimIdx = -1;
@@ -1271,11 +1933,27 @@ gentity_t *G_SpawnRtcwCharacterEntity( const vec3_t origin, const vec3_t angles,
 		return NULL;
 	}
 
+	chosenWeapon = ( weaponOverride > WP_NONE ) ? weaponOverride : def->defaultWeapon;
 	cc = G_RtcwEnsureCharCache( charId );
 	if ( cc && cc->animTable.valid ) {
 		baseFrame = cc->animTable.baseFrame;
 		legsAnimIdx = cc->animLegsIdle;
 		torsoAnimIdx = cc->animTorsoStand;
+		if ( cc->animScript ) {
+			rtcwAnimQuery_t initQ;
+			int sLegs = -1, sTorso = -1;
+			Com_Memset( &initQ, 0, sizeof( initQ ) );
+			initQ.state = RTCW_ASTATE_RELAXED;
+			initQ.moveType = RTCW_AMOVE_IDLE;
+			initQ.weapon = chosenWeapon;
+			if ( ( charId == RTCW_AICHAR_ZOMBIE || charId == RTCW_AICHAR_WARZOMBIE ) && initQ.weapon == WP_NONE ) {
+				initQ.weapon = RTCW_MONSTER_WEAP_3;
+			}
+			if ( G_RtcwSelectMoveAnim( cc->animScript, &cc->animTable, &initQ, &sLegs, &sTorso ) ) {
+				if ( sLegs >= 0 ) legsAnimIdx = sLegs;
+				if ( sTorso >= 0 ) torsoAnimIdx = sTorso;
+			}
+		}
 	}
 
 	ai = G_Spawn();
@@ -1283,7 +1961,7 @@ gentity_t *G_SpawnRtcwCharacterEntity( const vec3_t origin, const vec3_t angles,
 	ai->s.eType = ET_AI_CHARACTER;
 	ai->s.modelindex = (int)charId;
 	ai->s.modelindex2 = 0;
-	ai->s.weapon = ( weaponOverride > WP_NONE ) ? weaponOverride : def->defaultWeapon;
+	ai->s.weapon = chosenWeapon;
 	ai->s.generic1 = friendly ? RTCW_AIFLAG_FRIENDLY : 0;
 	ai->s.otherEntityNum = ENTITYNUM_NONE;
 	ai->s.groundEntityNum = ENTITYNUM_WORLD;
@@ -1319,6 +1997,8 @@ gentity_t *G_SpawnRtcwCharacterEntity( const vec3_t origin, const vec3_t angles,
 		st->charId = charId;
 		st->friendly = friendly;
 		st->brainState = AI_BRAIN_RELAXED;
+		st->scriptState = RTCW_ASTATE_RELAXED;
+		st->scriptMoveType = RTCW_AMOVE_IDLE;
 		st->idealYaw = angles[YAW];
 		st->enemyNum = -1;
 		st->strafeSign = ( rand() & 1 ) ? 1.0f : -1.0f;
@@ -1395,7 +2075,6 @@ void Cmd_Spawn_f( gentity_t *ent ) {
 		trap_Argv( 2, arg2, sizeof( arg2 ) );
 	}
 
-	/* 1. Raw model path (.mds, .mdc, .md3, .mdr, .iqm) for inspecting individual parts */
 	if ( G_RtcwLooksLikeModelPath( arg1 ) ) {
 		gentity_t *preview;
 		float floorOfsZ = 18.0f;
@@ -1434,13 +2113,12 @@ void Cmd_Spawn_f( gentity_t *ent ) {
 		return;
 	}
 
-	/* 2. Multi-part AI character (e.g. /spawn ai_loper [passive], /spawn ai_soldier [wp_mp40]) */
 	charId = BG_RtcwFindAiCharByName( arg1 );
 	if ( charId != RTCW_AICHAR_NONE ) {
 		const rtcwAiCharDef_t *def = BG_RtcwGetAiCharDef( (int)charId );
 		qboolean passive = ( !Q_stricmp( arg2, "passive" ) || !Q_stricmp( arg2, "idle" ) ) ? qtrue : qfalse;
 		int weapOverride = passive ? WP_NONE : G_RtcwResolveWeaponArg( arg2 );
-		float spawnDist = ( def->maxs[0] > 24.0f ) ? 156.0f : 124.0f;
+		float spawnDist = ( def->maxs[0] > 24.0f ) ? 156.0f : 132.0f;
 		gentity_t *ai;
 
 		G_RtcwFindSpawnPointInFront( ent, spawnDist, def->mins, def->maxs, -def->mins[2], spawnOrigin, spawnAngles );
@@ -1458,7 +2136,6 @@ void Cmd_Spawn_f( gentity_t *ent ) {
 		return;
 	}
 
-	/* 3. Weapon, ammo, health, or armor pickup (e.g. /spawn wp_shotgun, /spawn wp_mp40) */
 	item = G_RtcwFindSpawnableItem( arg1 );
 	if ( item ) {
 		vec3_t iMins = { -15.0f, -15.0f, -15.0f };
@@ -1471,7 +2148,7 @@ void Cmd_Spawn_f( gentity_t *ent ) {
 		G_RtcwFindSpawnPointInFront( ent, 96.0f, iMins, iMaxs, 16.0f, spawnOrigin, spawnAngles );
 		dropped = LaunchItem( item, spawnOrigin, vec3_origin );
 		if ( dropped ) {
-			dropped->nextthink = 0; /* keep spawned test pickup persistent */
+			dropped->nextthink = 0;
 			trap_SendServerCommand( ent - g_entities,
 				va( "print \"Spawned pickup '%s' (%s) at (%.0f %.0f %.0f)\n\"",
 					item->pickup_name ? item->pickup_name : item->classname,
@@ -1480,7 +2157,6 @@ void Cmd_Spawn_f( gentity_t *ent ) {
 		return;
 	}
 
-	/* 4. Map entity / prop classname (e.g. /spawn props_chair_hiback) */
 	{
 		static char s_spawnClassBuf[64][MAX_QPATH];
 		static int s_spawnClassRing = 0;
@@ -1532,7 +2208,8 @@ void Cmd_SpawnClear_f( gentity_t *ent ) {
 			continue;
 		}
 		if ( check->s.eType == ET_AI_CHARACTER
-			|| ( check->classname && !Q_stricmp( check->classname, "spawned_model_preview" ) )
+			|| ( check->classname && ( !Q_stricmp( check->classname, "spawned_model_preview" )
+				|| !Q_stricmp( check->classname, "zombie_spirit_skull" ) ) )
 			|| ( check->s.eType == ET_ITEM && ( check->flags & FL_DROPPED_ITEM ) ) ) {
 			if ( check->s.number >= 0 && check->s.number < MAX_GENTITIES ) {
 				s_svAiStates[check->s.number].active = qfalse;

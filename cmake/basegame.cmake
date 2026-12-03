@@ -73,6 +73,7 @@ set(GAME_SOURCES
     ${SOURCE_DIR}/game/g_trigger.c
     ${SOURCE_DIR}/game/g_utils.c
     ${SOURCE_DIR}/game/g_weapon.c
+    ${SOURCE_DIR}/game/g_rtcw_animscript.c
     ${SOURCE_DIR}/game/g_rtcw_ai.c
 )
 

@@ -72,6 +72,9 @@ static cgRtcwCharMedia_t	s_cgRtcwCharMedia[RTCW_AICHAR_COUNT];
 static cgRtcwAiEntState_t	s_cgRtcwAiEnts[MAX_GENTITIES];
 static byte					s_cgPreviewSkinChecked[MAX_MODELS];
 static qhandle_t			s_cgPreviewSkins[MAX_MODELS];
+static qboolean				s_spiritMediaChecked;
+static qhandle_t			s_spiritSkullShader;
+static qhandle_t			s_spiritTrailShader;
 
 static sfxHandle_t CG_RtcwRegisterSoundIfExists( const char *qpath ) {
 	if ( !qpath || !qpath[0] ) {
@@ -157,6 +160,10 @@ static void CG_RtcwParseSkinAccessories( const char *modelDir, const char *skinP
 			attachTag = "tag_bleft";
 		} else if ( !Q_stricmp( key, "md3_beltr" ) ) {
 			attachTag = "tag_bright";
+		} else if ( !Q_stricmp( key, "md3_weapon" ) ) {
+			attachTag = "tag_weapon";
+		} else if ( !Q_stricmp( key, "md3_weapon2" ) ) {
+			attachTag = "tag_weapon2";
 		}
 
 		if ( attachTag && val[0] && media->numAccs < RTCW_MAX_CHAR_ACCS ) {
@@ -167,6 +174,10 @@ static void CG_RtcwParseSkinAccessories( const char *modelDir, const char *skinP
 
 			Com_sprintf( fullModelPath, sizeof( fullModelPath ), "models/players/%s/%s", modelDir, val );
 			hAccModel = trap_R_RegisterModel( fullModelPath );
+			if ( !hAccModel ) {
+				Com_sprintf( fullModelPath, sizeof( fullModelPath ), "models/players/%s/%s.mdc", modelDir, val );
+				hAccModel = trap_R_RegisterModel( fullModelPath );
+			}
 			if ( !hAccModel ) {
 				Com_sprintf( fullModelPath, sizeof( fullModelPath ), "models/players/%s/%s.md3", modelDir, val );
 				hAccModel = trap_R_RegisterModel( fullModelPath );
@@ -295,6 +306,9 @@ void CG_RtcwResetPreviewSkins( void ) {
 	Com_Memset( s_cgPreviewSkins, 0, sizeof( s_cgPreviewSkins ) );
 	Com_Memset( s_cgRtcwCharMedia, 0, sizeof( s_cgRtcwCharMedia ) );
 	Com_Memset( s_cgRtcwAiEnts, 0, sizeof( s_cgRtcwAiEnts ) );
+	s_spiritMediaChecked = qfalse;
+	s_spiritSkullShader = 0;
+	s_spiritTrailShader = 0;
 }
 
 /*
@@ -400,7 +414,12 @@ static void CG_RtcwCheckFootsteps( centity_t *cent, cgRtcwAiEntState_t *st, cons
 	}
 
 	animIdx = st->legs.animCode & RTCW_AI_ANIM_MASK;
-	if ( animIdx != media->idxLegsWalk && animIdx != media->idxLegsRun && animIdx != media->idxLegsBack ) {
+	if ( animIdx < 0 || animIdx >= media->animTable.numAnims ) {
+		st->lastStepFrame = -1;
+		return;
+	}
+	span = &media->animTable.anims[animIdx];
+	if ( span->numFrames < 4 || span->loopFrames <= 0 || span->moveSpeed == 0 ) {
 		st->lastStepFrame = -1;
 		return;
 	}
@@ -408,11 +427,6 @@ static void CG_RtcwCheckFootsteps( centity_t *cent, cgRtcwAiEntState_t *st, cons
 		return;
 	}
 	st->lastStepFrame = st->legs.frame;
-
-	span = &media->animTable.anims[animIdx];
-	if ( span->numFrames < 4 ) {
-		return;
-	}
 	rel = st->legs.frame - span->firstFrame;
 	strike1 = span->numFrames / 4;
 	strike2 = ( span->numFrames * 3 ) / 4;
@@ -757,5 +771,55 @@ void CG_RtcwAiCharacter( centity_t *cent ) {
 
 	if ( es->modelindex == RTCW_AICHAR_LOPER ) {
 		CG_RtcwAddLoperEffects( cent, st, media, &body );
+	}
+}
+
+void CG_RtcwZombieSpirit( centity_t *cent ) {
+	const entityState_t *s1 = &cent->currentState;
+	refEntity_t ent;
+	vec3_t angles;
+
+	if ( !s_spiritMediaChecked ) {
+		s_spiritMediaChecked = qtrue;
+		if ( trap_FS_FOpenFile( "models/mapobjects/skull/skull_spirit.tga", NULL, FS_READ ) > 0 ) {
+			s_spiritSkullShader = trap_R_RegisterShader( "zombieSpiritSkull" );
+		}
+		if ( trap_FS_FOpenFile( "sprites/spirit_trail.tga", NULL, FS_READ ) > 0 ) {
+			s_spiritTrailShader = trap_R_RegisterShader( "zombieSpiritTrail" );
+		}
+	}
+
+	Com_Memset( &ent, 0, sizeof( ent ) );
+	ent.reType = RT_MODEL;
+	ent.hModel = cgs.gameModels[s1->modelindex];
+	if ( !ent.hModel ) {
+		return;
+	}
+	if ( s_spiritSkullShader ) {
+		ent.customShader = s_spiritSkullShader;
+	}
+	ent.shaderRGBA[0] = 220;
+	ent.shaderRGBA[1] = 240;
+	ent.shaderRGBA[2] = 255;
+	ent.shaderRGBA[3] = 215;
+
+	VectorCopy( cent->lerpOrigin, ent.origin );
+	VectorCopy( cent->lerpOrigin, ent.oldorigin );
+	if ( VectorLengthSquared( s1->pos.trDelta ) > 1.0f ) {
+		vectoangles( s1->pos.trDelta, angles );
+	} else {
+		VectorCopy( cent->lerpAngles, angles );
+	}
+	AnglesToAxis( angles, ent.axis );
+	trap_R_AddRefEntityToScene( &ent );
+
+	trap_R_AddLightToScene( cent->lerpOrigin, 135.0f, 0.55f, 0.72f, 1.0f );
+
+	if ( s_spiritTrailShader && !cg_paused.integer && cent->miscTime < cg.time - 30 ) {
+		vec3_t pVel;
+		cent->miscTime = cg.time;
+		VectorSet( pVel, crandom() * 14.0f, crandom() * 14.0f, 8.0f + crandom() * 10.0f );
+		CG_SmokePuff( cent->lerpOrigin, pVel, 14.0f, 0.70f, 0.85f, 1.0f, 0.65f,
+			340.0f, cg.time, 0, 0, s_spiritTrailShader );
 	}
 }

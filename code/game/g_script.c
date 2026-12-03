@@ -11,11 +11,13 @@ This file is part of Quake III Arena / Return to Castle Wolfenstein GPL source.
 
 #include "g_local.h"
 
-#define MAX_SOUND_SCRIPT_ALIASES	256
+#define MAX_SOUND_SCRIPT_ALIASES	512
+#define MAX_SOUND_SCRIPT_VARIANTS	4
 
 typedef struct {
 	char	alias[MAX_QPATH];
-	char	wavPath[MAX_QPATH];
+	int		numWavs;
+	char	wavPaths[MAX_SOUND_SCRIPT_VARIANTS][MAX_QPATH];
 } soundScriptAlias_t;
 
 static soundScriptAlias_t	g_soundScriptAliases[MAX_SOUND_SCRIPT_ALIASES];
@@ -44,8 +46,10 @@ static void G_ParseSoundScriptFile( const char *filename ) {
 	int				len;
 	char			*p, *token;
 	char			curAlias[MAX_QPATH];
-	char			curWav[MAX_QPATH];
+	char			curWavs[MAX_SOUND_SCRIPT_VARIANTS][MAX_QPATH];
+	int				numCurWavs;
 	int				depth;
+	int				i;
 
 	len = trap_FS_FOpenFile( filename, &f, FS_READ );
 	if ( len <= 0 || !f ) {
@@ -74,7 +78,7 @@ static void G_ParseSoundScriptFile( const char *filename ) {
 			continue;
 		}
 
-		curWav[0] = '\0';
+		numCurWavs = 0;
 		depth = 1;
 		while ( depth > 0 ) {
 			token = COM_ParseExt( &p, qtrue );
@@ -87,15 +91,20 @@ static void G_ParseSoundScriptFile( const char *filename ) {
 				depth--;
 			} else if ( depth == 1 && !Q_stricmp( token, "sound" ) ) {
 				token = COM_ParseExt( &p, qfalse );
-				if ( token[0] && !curWav[0] ) {
-					Q_strncpyz( curWav, token, sizeof( curWav ) );
+				if ( token[0] && numCurWavs < MAX_SOUND_SCRIPT_VARIANTS ) {
+					if ( trap_FS_FOpenFile( token, NULL, FS_READ ) > 0 ) {
+						Q_strncpyz( curWavs[numCurWavs++], token, MAX_QPATH );
+					}
 				}
 			}
 		}
 
-		if ( curAlias[0] && curWav[0] ) {
+		if ( curAlias[0] && numCurWavs > 0 ) {
 			Q_strncpyz( g_soundScriptAliases[g_numSoundScriptAliases].alias, curAlias, MAX_QPATH );
-			Q_strncpyz( g_soundScriptAliases[g_numSoundScriptAliases].wavPath, curWav, MAX_QPATH );
+			g_soundScriptAliases[g_numSoundScriptAliases].numWavs = numCurWavs;
+			for ( i = 0; i < numCurWavs; i++ ) {
+				Q_strncpyz( g_soundScriptAliases[g_numSoundScriptAliases].wavPaths[i], curWavs[i], MAX_QPATH );
+			}
 			g_numSoundScriptAliases++;
 		}
 	}
@@ -109,8 +118,9 @@ qboolean G_ResolveSoundScript( const char *name, char *outBuf, int outSize ) {
 	}
 
 	for ( i = 0; i < g_numSoundScriptAliases; i++ ) {
-		if ( !Q_stricmp( name, g_soundScriptAliases[i].alias ) ) {
-			Q_strncpyz( outBuf, g_soundScriptAliases[i].wavPath, outSize );
+		if ( !Q_stricmp( name, g_soundScriptAliases[i].alias ) && g_soundScriptAliases[i].numWavs > 0 ) {
+			int pick = ( g_soundScriptAliases[i].numWavs > 1 ) ? ( rand() % g_soundScriptAliases[i].numWavs ) : 0;
+			Q_strncpyz( outBuf, g_soundScriptAliases[i].wavPaths[pick], outSize );
 			return qtrue;
 		}
 	}
@@ -223,6 +233,14 @@ void G_Script_ScriptLoad( void ) {
 	level.playerStartFired = qfalse;
 	level.cameraInterruptFired = qfalse;
 
+	if ( trap_FS_FOpenFile( "sound/scripts/ai.sounds", NULL, FS_READ ) > 0
+		|| trap_FS_FOpenFile( "sound/scripts/general.sounds", NULL, FS_READ ) > 0 ) {
+		G_ParseSoundScriptFile( "sound/scripts/ai.sounds" );
+		G_ParseSoundScriptFile( "sound/scripts/combat.sounds" );
+		G_ParseSoundScriptFile( "sound/scripts/general.sounds" );
+		G_ParseSoundScriptFile( "sound/scripts/movers.sounds" );
+	}
+
 	if ( !G_IsRtcwArchive() ) {
 		return;
 	}
@@ -234,7 +252,6 @@ void G_Script_ScriptLoad( void ) {
 
 	Com_sprintf( filename, sizeof( filename ), "sound/scripts/%s.sounds", mapname );
 	G_ParseSoundScriptFile( filename );
-	G_ParseSoundScriptFile( "sound/scripts/general.sounds" );
 
 	Com_sprintf( filename, sizeof( filename ), "maps/%s.script", mapname );
 	len = trap_FS_FOpenFile( filename, &f, FS_READ );

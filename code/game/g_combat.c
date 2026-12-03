@@ -1079,6 +1079,9 @@ void G_Damage( gentity_t *targ, gentity_t *inflictor, gentity_t *attacker,
 
 	// do the damage
 	if (take) {
+		if ( targ->s.eType == ET_AI_CHARACTER ) {
+			G_RtcwAiRecordHitInfo( targ, point, mod );
+		}
 		targ->health = targ->health - take;
 		if ( targ->client ) {
 			targ->client->ps.stats[STAT_HEALTH] = targ->health;
