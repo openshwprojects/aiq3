@@ -16,6 +16,7 @@ or (at your option) any later version.
 #include "../game/bg_rtcw_ai.h"
 
 #define MAX_TOUR_WAYPOINTS 128
+#define MAX_TOUR_WP_CMDS 4
 
 typedef struct {
 	vec3_t pos;
@@ -27,9 +28,10 @@ typedef struct {
 	float fireDelaySec;
 	float fireDurationSec;
 	qboolean hasFire;
-	float cmdDelaySec;
-	char arrivalCmd[128];
-	qboolean cmdExecuted;
+	int numCmds;
+	float cmdDelaySec[MAX_TOUR_WP_CMDS];
+	char arrivalCmd[MAX_TOUR_WP_CMDS][128];
+	qboolean cmdExecuted[MAX_TOUR_WP_CMDS];
 } tourWaypoint_t;
 
 static tourWaypoint_t s_waypoints[MAX_TOUR_WAYPOINTS];
@@ -46,6 +48,7 @@ static float s_elapsedSec = 0.0f;
 static float s_wpTravelSec = 0.0f;
 static float s_bestDist2d = 1e9f;
 static float s_stuckTimer = 0.0f;
+static float s_lastAutoActivateSec = -10.0f;
 static int s_combatMode = 0;
 static float s_combatRange = 210.0f;
 static char s_finishCmd[256] = { 0 };
@@ -149,19 +152,38 @@ static void CL_TourWpFire_f( void )
 static void CL_TourWpCmd_f( void )
 {
 	tourWaypoint_t *wp;
+	int slot;
 
 	if ( s_numWaypoints <= 0 || Cmd_Argc() < 3 ) {
 		Com_Printf( "usage: tour_wp_cmd <delaySec> <cmd>\n" );
 		return;
 	}
 	wp = &s_waypoints[s_numWaypoints - 1];
-	wp->cmdDelaySec = (float)atof( Cmd_Argv( 1 ) );
-	if ( Cmd_Argc() == 3 ) {
-		Q_strncpyz( wp->arrivalCmd, Cmd_Argv( 2 ), sizeof( wp->arrivalCmd ) );
-	} else {
-		Q_strncpyz( wp->arrivalCmd, Cmd_ArgsFrom( 2 ), sizeof( wp->arrivalCmd ) );
+	if ( wp->numCmds >= MAX_TOUR_WP_CMDS ) {
+		Com_Printf( "tour_wp_cmd: MAX_TOUR_WP_CMDS (%d) reached on waypoint %d\n", MAX_TOUR_WP_CMDS, s_numWaypoints );
+		return;
 	}
-	wp->cmdExecuted = qfalse;
+	slot = wp->numCmds++;
+	wp->cmdDelaySec[slot] = (float)atof( Cmd_Argv( 1 ) );
+	if ( Cmd_Argc() == 3 ) {
+		Q_strncpyz( wp->arrivalCmd[slot], Cmd_Argv( 2 ), sizeof( wp->arrivalCmd[slot] ) );
+	} else {
+		Q_strncpyz( wp->arrivalCmd[slot], Cmd_ArgsFrom( 2 ), sizeof( wp->arrivalCmd[slot] ) );
+	}
+	wp->cmdExecuted[slot] = qfalse;
+}
+
+static void CL_TourRunDueWaypointCmds( tourWaypoint_t *wp, float elapsedSec, qboolean runAllRemaining )
+{
+	int k;
+
+	for ( k = 0; k < wp->numCmds; k++ ) {
+		if ( !wp->cmdExecuted[k] && wp->arrivalCmd[k][0]
+			&& ( runAllRemaining || elapsedSec >= wp->cmdDelaySec[k] ) ) {
+			wp->cmdExecuted[k] = qtrue;
+			Cbuf_AddText( va( "%s\n", wp->arrivalCmd[k] ) );
+		}
+	}
 }
 
 static void CL_TourFinishCmd_f( void )
@@ -193,6 +215,7 @@ static void CL_TourStart_f( void )
 	s_pitchVel = 0.0f;
 	s_elapsedSec = 0.0f;
 	s_stuckTimer = 0.0f;
+	s_lastAutoActivateSec = -10.0f;
 	s_bestDist2d = 1e9f;
 	Com_Printf( "Started human tour with %d waypoints\n", s_numWaypoints );
 }
@@ -328,28 +351,34 @@ void CL_TourApplyMove( usercmd_t *cmd, int frameMsec )
 	if ( s_combatMode ) {
 		vec3_t eyePos, targPos;
 		float targDist2d = 0.0f;
+		float wpDist2d;
 
 		VectorCopy( playerPos, eyePos );
 		eyePos[2] += (float)cl.snap.ps.viewheight;
 
-		// Still execute scheduled weapon-switch / arrival commands on the current waypoint timer
 		wp = &s_waypoints[s_curWaypoint];
-		if ( wp->arrivalCmd[0] && !wp->cmdExecuted && s_wpTravelSec >= wp->cmdDelaySec ) {
-			wp->cmdExecuted = qtrue;
-			Cbuf_AddText( va( "%s\n", wp->arrivalCmd ) );
-		}
-		if ( wp->pauseSec > 0.05f && s_wpTravelSec >= wp->pauseSec ) {
-			s_curWaypoint++;
-			s_wpTravelSec = 0.0f;
-			s_stuckTimer = 0.0f;
-			s_bestDist2d = 1e9f;
-			if ( s_curWaypoint >= s_numWaypoints ) {
-				s_tourActive = qfalse;
-				s_combatMode = 0;
-				if ( s_finishCmd[0] ) {
-					Cbuf_AddText( va( "%s\n", s_finishCmd ) );
+		wpDist2d = sqrtf(
+			( wp->pos[0] - playerPos[0] ) * ( wp->pos[0] - playerPos[0] ) +
+			( wp->pos[1] - playerPos[1] ) * ( wp->pos[1] - playerPos[1] ) );
+
+		// Only fire waypoint arrival commands & pause timers once near the waypoint (or in single-anchor arena mode)
+		if ( s_inPause || wpDist2d < 56.0f || s_numWaypoints == 1 ) {
+			CL_TourRunDueWaypointCmds( wp, s_wpTravelSec, qfalse );
+			if ( wp->pauseSec > 0.05f && s_wpTravelSec >= wp->pauseSec ) {
+				CL_TourRunDueWaypointCmds( wp, s_wpTravelSec, qtrue );
+				s_inPause = qfalse;
+				s_curWaypoint++;
+				s_wpTravelSec = 0.0f;
+				s_stuckTimer = 0.0f;
+				s_bestDist2d = 1e9f;
+				if ( s_curWaypoint >= s_numWaypoints ) {
+					s_tourActive = qfalse;
+					s_combatMode = 0;
+					if ( s_finishCmd[0] ) {
+						Cbuf_AddText( va( "%s\n", s_finishCmd ) );
+					}
+					return;
 				}
-				return;
 			}
 		}
 
@@ -361,6 +390,10 @@ void CL_TourApplyMove( usercmd_t *cmd, int frameMsec )
 			float aimErr;
 			float fwd = 0.0f;
 			float strafe;
+
+			if ( !s_inPause && wpDist2d >= 56.0f && s_numWaypoints > 1 ) {
+				s_wpTravelSec -= dt;
+			}
 
 			desiredWorldYaw = (float)( atan2( tdy, tdx ) * 180.0 / M_PI );
 			desiredWorldPitch = (float)( -atan2( tdz, tDist2d > 1.0f ? tDist2d : 1.0f ) * 180.0 / M_PI );
@@ -402,12 +435,8 @@ void CL_TourApplyMove( usercmd_t *cmd, int frameMsec )
 			s_pauseTotal = wp->pauseSec;
 			s_pauseRemaining = wp->pauseSec;
 			s_pauseBaseYaw = wp->hasLookYaw ? wp->lookYaw : curWorldYaw;
-			wp->cmdExecuted = qfalse;
 		} else {
-			if ( wp->arrivalCmd[0] && !wp->cmdExecuted ) {
-				wp->cmdExecuted = qtrue;
-				Cbuf_AddText( va( "%s\n", wp->arrivalCmd ) );
-			}
+			CL_TourRunDueWaypointCmds( wp, s_wpTravelSec, qtrue );
 			Com_Printf( "[skipnotify]tour: reached wp %d/%d at (%.0f, %.0f, %.0f)\n",
 				s_curWaypoint + 1, s_numWaypoints, playerPos[0], playerPos[1], playerPos[2] );
 			s_curWaypoint++;
@@ -433,12 +462,9 @@ void CL_TourApplyMove( usercmd_t *cmd, int frameMsec )
 	if ( s_inPause ) {
 		float progress = 1.0f - ( s_pauseRemaining / ( s_pauseTotal > 0.01f ? s_pauseTotal : 1.0f ) );
 		float pauseElapsed = s_pauseTotal - s_pauseRemaining;
-		qboolean steadyAim = ( wp->hasFire || wp->arrivalCmd[0] ) ? qtrue : qfalse;
+		qboolean steadyAim = ( wp->hasFire || wp->numCmds > 0 ) ? qtrue : qfalse;
 
-		if ( wp->arrivalCmd[0] && !wp->cmdExecuted && pauseElapsed >= wp->cmdDelaySec ) {
-			wp->cmdExecuted = qtrue;
-			Cbuf_AddText( va( "%s\n", wp->arrivalCmd ) );
-		}
+		CL_TourRunDueWaypointCmds( wp, pauseElapsed, qfalse );
 
 		if ( wp->hasLookYaw ) {
 			float swayScale = steadyAim ? 0.25f : 1.0f;
@@ -469,6 +495,7 @@ void CL_TourApplyMove( usercmd_t *cmd, int frameMsec )
 
 		s_pauseRemaining -= dt;
 		if ( s_pauseRemaining <= 0.0f ) {
+			CL_TourRunDueWaypointCmds( wp, s_pauseTotal, qtrue );
 			Com_Printf( "[skipnotify]tour: finished pause wp %d/%d at (%.0f, %.0f, %.0f)\n",
 				s_curWaypoint + 1, s_numWaypoints, playerPos[0], playerPos[1], playerPos[2] );
 			s_inPause = qfalse;
@@ -546,15 +573,14 @@ void CL_TourApplyMove( usercmd_t *cmd, int frameMsec )
 	}
 
 	// Support arrival commands and burst firing while running through non-pause waypoints
-	if ( wp->arrivalCmd[0] && !wp->cmdExecuted && s_wpTravelSec >= wp->cmdDelaySec ) {
-		wp->cmdExecuted = qtrue;
-		Cbuf_AddText( va( "%s\n", wp->arrivalCmd ) );
-	}
-	if ( wp->hasFire ) {
-		if ( s_wpTravelSec >= wp->fireDelaySec && s_wpTravelSec <= ( wp->fireDelaySec + wp->fireDurationSec ) ) {
-			cmd->buttons |= BUTTON_ATTACK;
-		} else {
-			cmd->buttons &= ~BUTTON_ATTACK;
+	if ( wp->pauseSec <= 0.05f ) {
+		CL_TourRunDueWaypointCmds( wp, s_wpTravelSec, qfalse );
+		if ( wp->hasFire ) {
+			if ( s_wpTravelSec >= wp->fireDelaySec && s_wpTravelSec <= ( wp->fireDelaySec + wp->fireDurationSec ) ) {
+				cmd->buttons |= BUTTON_ATTACK;
+			} else {
+				cmd->buttons &= ~BUTTON_ATTACK;
+			}
 		}
 	}
 
@@ -564,7 +590,11 @@ void CL_TourApplyMove( usercmd_t *cmd, int frameMsec )
 		s_stuckTimer = 0.0f;
 	} else {
 		s_stuckTimer += dt;
-		if ( s_stuckTimer > 0.9f && s_stuckTimer < 1.3f ) {
+		if ( s_stuckTimer >= 0.28f && ( s_elapsedSec - s_lastAutoActivateSec ) >= 2.0f ) {
+			s_lastAutoActivateSec = s_elapsedSec;
+			Cbuf_AddText( "activate\n" );
+		}
+		if ( s_stuckTimer > 1.0f && s_stuckTimer < 1.4f ) {
 			cmd->rightmove = ( ( s_curWaypoint & 1 ) ? 80 : -80 );
 			cmd->upmove = 60;
 		} else if ( s_stuckTimer > 2.8f ) {

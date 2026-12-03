@@ -1165,12 +1165,16 @@ void ClientSpawn(gentity_t *ent) {
 	client->ps.clientNum = index;
 
 	if ( G_IsRtcwArchive() ) {
+		qboolean scriptedLoadout = ( level.playerScriptText != NULL
+			&& Q_stristr( level.playerScriptText, "giveweapon weapon_knife" ) != NULL ) ? qtrue : qfalse;
 		client->ps.stats[STAT_RTCW_MODE] = 1;
-		BG_GivePlayerWeapon( &client->ps, WP_RTCW_KNIFE );
-		BG_GivePlayerWeapon( &client->ps, WP_LUGER );
-		client->ps.ammoclip[WP_RTCW_KNIFE] = 1;
-		client->ps.ammoclip[WP_LUGER] = 8;
-		client->ps.ammo[WP_LUGER] = 24;
+		if ( !scriptedLoadout ) {
+			BG_GivePlayerWeapon( &client->ps, WP_RTCW_KNIFE );
+			BG_GivePlayerWeapon( &client->ps, WP_LUGER );
+			client->ps.ammoclip[WP_RTCW_KNIFE] = 1;
+			client->ps.ammoclip[WP_LUGER] = 8;
+			client->ps.ammo[WP_LUGER] = 24;
+		}
 	} else {
 		BG_GivePlayerWeapon( &client->ps, WP_MACHINEGUN );
 		if ( g_gametype.integer == GT_TEAM ) {
@@ -1184,8 +1188,12 @@ void ClientSpawn(gentity_t *ent) {
 		client->ps.ammo[WP_GRAPPLING_HOOK] = -1;
 	}
 
-	// health will count down towards max_health
-	ent->health = client->ps.stats[STAT_HEALTH] = client->ps.stats[STAT_MAX_HEALTH] + 25;
+	// health will count down towards max_health in Q3; RTCW starts at max_health (100)
+	if ( G_IsRtcwArchive() ) {
+		ent->health = client->ps.stats[STAT_HEALTH] = client->ps.stats[STAT_MAX_HEALTH];
+	} else {
+		ent->health = client->ps.stats[STAT_HEALTH] = client->ps.stats[STAT_MAX_HEALTH] + 25;
+	}
 
 	G_SetOrigin( ent, spawn_origin );
 	VectorCopy( spawn_origin, client->ps.origin );
@@ -1211,12 +1219,12 @@ void ClientSpawn(gentity_t *ent) {
 		if (ent->client->sess.sessionTeam != TEAM_SPECTATOR) {
 			G_KillBox(ent);
 			// force the base weapon up
-			client->ps.weapon = G_IsRtcwArchive() ? WP_LUGER : WP_MACHINEGUN;
+			client->ps.weapon = G_IsRtcwArchive() ? WP_NONE : WP_MACHINEGUN;
 			client->ps.weaponstate = WEAPON_READY;
 			// fire the targets of the spawn point
 			G_UseTargets(spawnPoint, ent);
 			// select the highest weapon number available, after any spawn given items have fired
-			client->ps.weapon = G_IsRtcwArchive() ? WP_RTCW_KNIFE : WP_GAUNTLET;
+			client->ps.weapon = G_IsRtcwArchive() ? WP_NONE : WP_GAUNTLET;
 
 			for (i = WP_NUM_WEAPONS - 1 ; i > 0 ; i--) {
 				if ( BG_PlayerHasWeapon( &client->ps, i ) ) {

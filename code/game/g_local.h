@@ -90,8 +90,8 @@ typedef struct gclient_s gclient_t;
 //============================================================================
 // RTCW Entity & Player Brush Scripting
 //============================================================================
-#define G_MAX_SCRIPT_STACK_ITEMS	64
-#define G_MAX_SCRIPT_ACCUM_BUFFERS	8
+#define G_MAX_SCRIPT_STACK_ITEMS	96
+#define G_MAX_SCRIPT_ACCUM_BUFFERS	10
 
 #define SCFL_GOING_TO_MARKER		0x1
 #define SCFL_ANIMATING				0x2
@@ -265,6 +265,8 @@ struct gentity_s {
 	// RTCW scripting, dlights, smoke, and spawner fields
 	char				*scriptName;
 	char				*aiName;
+	char				*aiSkin;
+	char				*aiHead;
 	g_script_event_t	*scriptEvents;
 	int					numScriptEvents;
 	g_script_status_t	scriptStatus;
@@ -277,6 +279,7 @@ struct gentity_s {
 	int					start_size;
 	int					end_size;
 	char				*spawnitem;
+	char				*targetdeath;
 };
 
 
@@ -563,6 +566,7 @@ void Touch_Item (gentity_t *ent, gentity_t *other, trace_t *trace);
 void ClearRegisteredItems( void );
 void RegisterItem( gitem_t *item );
 void SaveRegisteredItems( void );
+void G_EnsureItemRegistered( gitem_t *item );
 
 //
 // g_utils.c
@@ -1101,12 +1105,42 @@ void	trap_SnapVector( float *v );
 // g_props.c interactive prop helpers
 qboolean G_ThrowChair( gentity_t *ent, vec3_t dir, qboolean force );
 
-// g_rtcw_ai.c RTCW AI characters & smart /spawn
+// g_rtcw_ai.c RTCW AI characters, .ai mission scripting & smart /spawn
 void G_InitRtcwAiSystem( void );
 void G_RunRtcwAiCharacter( gentity_t *ent );
 void G_RtcwAiApplyKnockback( gentity_t *targ, const vec3_t dir, int knockback );
 void G_RtcwAiRecordHitInfo( gentity_t *targ, const vec3_t point, int mod );
 qboolean G_IsRtcwFriendlyAi( const gentity_t *ent );
+void G_RtcwNotifyPlayerGunshot( gentity_t *player );
+void G_RtcwAiScriptEventByName( const char *name, const char *eventStr, const char *params );
+gentity_t *G_RtcwFindSpawnedAiByName( const char *aiName );
+void G_RtcwAiApplyScriptAttribute( gentity_t *ent, const char *key, const char *val );
+qboolean G_RtcwAiScriptAction_GotoMarker( gentity_t *ent, char *params, qboolean isWalk );
+qboolean G_RtcwAiScriptAction_FaceTargetAngles( gentity_t *ent, char *params );
+qboolean G_RtcwAiScriptAction_Wait( gentity_t *ent, char *params );
+qboolean G_RtcwAiScriptAction_PlayAnim( gentity_t *ent, char *params );
+qboolean G_RtcwAiScriptAction_ClearAnim( gentity_t *ent, char *params );
+qboolean G_RtcwAiScriptAction_StateType( gentity_t *ent, char *params );
+qboolean G_RtcwAiScriptAction_MoveType( gentity_t *ent, char *params );
+qboolean G_RtcwAiScriptAction_GiveWeapon( gentity_t *ent, char *params );
+qboolean G_RtcwAiScriptAction_TakeWeapon( gentity_t *ent, char *params );
+qboolean G_RtcwAiScriptAction_SelectWeapon( gentity_t *ent, char *params );
+qboolean G_RtcwAiScriptAction_SetAmmo( gentity_t *ent, char *params );
+qboolean G_RtcwAiScriptAction_SetClip( gentity_t *ent, char *params );
+qboolean G_RtcwAiScriptAction_SetArmor( gentity_t *ent, char *params );
+qboolean G_RtcwAiScriptAction_NoSight( gentity_t *ent, char *params );
+qboolean G_RtcwAiScriptAction_Sight( gentity_t *ent, char *params );
+qboolean G_RtcwAiScriptAction_NoAttack( gentity_t *ent, char *params );
+qboolean G_RtcwAiScriptAction_Attack( gentity_t *ent, char *params );
+qboolean G_RtcwAiScriptAction_Teleport( gentity_t *ent, char *params );
+qboolean G_RtcwAiScriptAction_Attrib( gentity_t *ent, char *params );
+qboolean G_RtcwAiScriptAction_Deny( gentity_t *ent, char *params );
+qboolean G_RtcwAiScriptAction_ResetScript( gentity_t *ent );
+void SP_rtcw_ai_character( gentity_t *ent );
+void SP_ai_marker( gentity_t *ent );
+void SP_ai_trigger( gentity_t *ent );
+void SP_trigger_aidoor( gentity_t *ent );
+const char *G_Script_GetAiScriptBuffer( void );
 void Cmd_Spawn_f( gentity_t *ent );
 void Cmd_SpawnFriend_f( gentity_t *ent );
 void Cmd_SpawnClear_f( gentity_t *ent );

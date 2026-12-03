@@ -2522,6 +2522,11 @@ static void CG_DrawAmmoWarning( void ) {
 		return;
 	}
 
+	/* RTCW displays low-ammo color coding in the bottom-right weapon counter rather than a Q3 arena banner */
+	if ( cg.snap->ps.stats[STAT_RTCW_MODE] || cg.snap->ps.weapon == WP_RTCW_KNIFE ) {
+		return;
+	}
+
 	if ( !cg.lowAmmoWarning ) {
 		return;
 	}

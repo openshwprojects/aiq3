@@ -884,6 +884,11 @@ void G_Damage( gentity_t *targ, gentity_t *inflictor, gentity_t *attacker,
 	if ( attacker != targ && G_IsRtcwFriendlyAi( targ ) && attacker->client && !( attacker->r.svFlags & SVF_BOT ) && ( dflags & DAMAGE_RADIUS ) ) {
 		return;
 	}
+	// Same-allegiance RTCW AI characters do not friendly-fire each other unless g_friendlyFire is enabled (matches iortcw)
+	if ( attacker != targ && attacker->s.eType == ET_AI_CHARACTER && targ->s.eType == ET_AI_CHARACTER
+		&& G_IsRtcwFriendlyAi( attacker ) == G_IsRtcwFriendlyAi( targ ) && !g_friendlyFire.integer ) {
+		return;
+	}
 
 	// Authentic RTCW character hazard immunities (Venom asbestos suit, Super/Proto insulated armor)
 	if ( targ->s.eType == ET_AI_CHARACTER ) {

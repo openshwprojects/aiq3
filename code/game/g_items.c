@@ -1052,8 +1052,26 @@ void SaveRegisteredItems( void ) {
 	}
 	string[ bg_numItems ] = 0;
 
-	G_Printf( "%i items registered\n", count );
+	if ( level.spawning ) {
+		G_Printf( "%i items registered\n", count );
+	}
 	trap_SetConfigstring(CS_ITEMS, string);
+}
+
+void G_EnsureItemRegistered( gitem_t *item ) {
+	int idx;
+
+	if ( !item ) {
+		return;
+	}
+	idx = (int)( item - bg_itemlist );
+	if ( idx <= 0 || idx >= bg_numItems ) {
+		return;
+	}
+	if ( !itemRegistered[idx] ) {
+		RegisterItem( item );
+		SaveRegisteredItems();
+	}
 }
 
 /*

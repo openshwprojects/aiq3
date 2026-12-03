@@ -484,6 +484,39 @@ static void CG_UseItem( centity_t *cent ) {
 
 }
 
+static int CG_RtcwWeaponRank( int weap ) {
+	switch ( weap ) {
+	case WP_NONE:
+		return 0;
+	case WP_RTCW_KNIFE:
+	case WP_GAUNTLET:
+		return 1;
+	case WP_LUGER:
+	case WP_SILENCER:
+	case WP_COLT:
+	case WP_AKIMBO:
+		return 2;
+	case WP_MP40:
+	case WP_THOMPSON:
+	case WP_STEN:
+		return 3;
+	case WP_MAUSER:
+	case WP_SNIPERRIFLE:
+	case WP_GARAND:
+	case WP_SNOOPERSCOPE:
+	case WP_FG42:
+	case WP_FG42SCOPE:
+		return 4;
+	case WP_PANZERFAUST:
+	case WP_VENOM:
+	case WP_FLAMETHROWER:
+	case WP_TESLA:
+		return 5;
+	default:
+		return 3;
+	}
+}
+
 /*
 ================
 CG_ItemPickup
@@ -504,10 +537,23 @@ static void CG_ItemPickup( int itemNum ) {
 		if ( weap == WP_COLT && BG_PlayerHasWeapon( &cg.predictedPlayerState, WP_AKIMBO ) ) {
 			weap = WP_AKIMBO;
 		}
-		// select it immediately
-		if ( cg_autoswitch.integer && ( cgs.isRtcw || weap != WP_MACHINEGUN ) && weap != WP_RTCW_KNIFE ) {
-			cg.weaponSelectTime = cg.time;
-			cg.weaponSelect = weap;
+		if ( cg_autoswitch.integer ) {
+			qboolean rtcwMode = ( cgs.isRtcw || ( cg.snap && cg.snap->ps.stats[STAT_RTCW_MODE] ) ) ? qtrue : qfalse;
+			if ( rtcwMode ) {
+				if ( weap != WP_RTCW_KNIFE && weap != WP_RTCW_GRENADE && weap != WP_RTCW_PINEAPPLE && weap != WP_RTCW_DYNAMITE
+					&& weap != WP_SNIPERRIFLE && weap != WP_SNOOPERSCOPE && weap != WP_FG42SCOPE ) {
+					int newRank = CG_RtcwWeaponRank( weap );
+					int curRank = CG_RtcwWeaponRank( cg.weaponSelect );
+					qboolean isNew = ( !cg.snap || !BG_PlayerHasWeapon( &cg.snap->ps, weap ) ) ? qtrue : qfalse;
+					if ( newRank > curRank || ( isNew && newRank >= curRank ) ) {
+						cg.weaponSelectTime = cg.time;
+						cg.weaponSelect = weap;
+					}
+				}
+			} else if ( weap != WP_MACHINEGUN && weap != WP_RTCW_KNIFE ) {
+				cg.weaponSelectTime = cg.time;
+				cg.weaponSelect = weap;
+			}
 		}
 	}
 

@@ -1012,6 +1012,8 @@ void FireWeapon( gentity_t *ent ) {
 
 	CalcMuzzlePointOrigin ( ent, ent->client->oldOrigin, forward, right, up, muzzle );
 
+	G_RtcwNotifyPlayerGunshot( ent );
+
 	// fire the specific weapon
 	if ( BG_IsRtcwWeapon( ent->s.weapon ) ) {
 		float spreadScale = (float)ent->client->ps.aimSpreadScale / 255.0f;

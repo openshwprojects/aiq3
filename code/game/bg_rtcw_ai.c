@@ -67,6 +67,21 @@ static const rtcwAiCharDef_t s_rtcwAiCharDefs[RTCW_AICHAR_COUNT] = {
 		80, WP_LUGER, RTCW_AITEAM_NEUTRAL, 200.0f, 85.0f, 180.0f, qtrue, qfalse, NULL
 	},
 	{
+		RTCW_AICHAR_DRZ, "ai_drz", "drz", "Surgeon", "drz", "default",
+		{ -16.0f, -16.0f, -24.0f }, { 16.0f, 16.0f, 48.0f },
+		60, WP_LUGER, RTCW_AITEAM_NAZI, 205.0f, 85.0f, 190.0f, qtrue, qfalse, NULL
+	},
+	{
+		RTCW_AICHAR_DOC, "ai_doc", "doc", "Doctor", "doc", "default",
+		{ -16.0f, -16.0f, -24.0f }, { 16.0f, 16.0f, 48.0f },
+		60, WP_NONE, RTCW_AITEAM_NAZI, 195.0f, 85.0f, 185.0f, qtrue, qfalse, NULL
+	},
+	{
+		RTCW_AICHAR_OFFICER, "ai_officer", "officer", "SS Officer", "officerss", "default",
+		{ -16.0f, -16.0f, -24.0f }, { 16.0f, 16.0f, 48.0f },
+		110, WP_LUGER, RTCW_AITEAM_NAZI, 220.0f, 90.0f, 205.0f, qtrue, qfalse, NULL
+	},
+	{
 		RTCW_AICHAR_SUPERSOLDIER, "ai_supersoldier", "supersoldier", "Super Soldier", "supersoldier", "default",
 		{ -32.0f, -32.0f, -24.0f }, { 32.0f, 32.0f, 64.0f },
 		450, WP_VENOM, RTCW_AITEAM_NAZI, 170.0f, 90.0f, 160.0f, qtrue, qfalse, NULL
@@ -149,6 +164,9 @@ rtcwAiChar_t BG_RtcwFindAiCharByName( const char *name ) {
 	}
 	if ( !Q_stricmp( name, "infantryss" ) || !Q_stricmp( name, "nazi" ) ) {
 		return RTCW_AICHAR_SOLDIER;
+	}
+	if ( !Q_stricmp( name, "officerss" ) ) {
+		return RTCW_AICHAR_OFFICER;
 	}
 	return RTCW_AICHAR_NONE;
 }

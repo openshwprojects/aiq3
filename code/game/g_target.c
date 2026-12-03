@@ -615,7 +615,7 @@ static void target_script_trigger_use( gentity_t *ent, gentity_t *other, gentity
 	(void)activator;
 
 	if ( ent->aiName && ent->target ) {
-		G_PlayerScript_Event( "trigger", ent->target );
+		G_RtcwAiScriptEventByName( ent->aiName, "trigger", ent->target );
 	}
 
 	if ( ent->scriptName && ent->target ) {

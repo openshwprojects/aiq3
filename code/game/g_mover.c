@@ -1036,8 +1036,8 @@ Blocked_Door
 ================
 */
 void Blocked_Door( gentity_t *ent, gentity_t *other ) {
-	// remove anything other than a client
-	if ( !other->client ) {
+	// remove anything other than a client or AI character
+	if ( !other->client && other->s.eType != ET_AI_CHARACTER ) {
 		// except CTF flags!!!!
 		if( other->s.eType == ET_ITEM && other->item->giType == IT_TEAM ) {
 			Team_DroppedFlagThink( other );
@@ -1296,7 +1296,7 @@ void Blocked_DoorRotate( gentity_t *ent, gentity_t *other ) {
 	int time;
 
 	if ( other ) {
-		if ( !other->client ) {
+		if ( !other->client && other->s.eType != ET_AI_CHARACTER ) {
 			if ( other->s.eType == ET_ITEM && other->item && other->item->giType == IT_TEAM ) {
 				Team_DroppedFlagThink( other );
 				return;
@@ -2010,6 +2010,14 @@ static void FuncExplosive_Explode( gentity_t *self, gentity_t *inflictor, gentit
 	VectorCopy( origin, self->s.origin2 );
 
 	G_UseTargets( self, attacker ? attacker : inflictor );
+	if ( self->targetdeath && self->targetdeath[0] ) {
+		gentity_t *dt = NULL;
+		while ( ( dt = G_Find( dt, FOFS( targetname ), self->targetdeath ) ) != NULL ) {
+			if ( dt != self && dt->use ) {
+				dt->use( dt, self, attacker ? attacker : inflictor );
+			}
+		}
+	}
 
 	if ( self->item ) {
 		Drop_Item( self, self->item, 0 );

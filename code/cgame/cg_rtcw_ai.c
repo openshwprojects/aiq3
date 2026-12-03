@@ -70,7 +70,19 @@ typedef struct {
 	int					groundToggle;
 } cgRtcwAiEntState_t;
 
+typedef struct {
+	qboolean				checked;
+	qboolean				valid;
+	char					spec[MAX_QPATH];
+	qhandle_t				bodySkin;
+	qhandle_t				headModel;
+	qhandle_t				headSkin;
+	int						numAccs;
+	cgRtcwAccAttachment_t	accs[RTCW_MAX_CHAR_ACCS];
+} cgRtcwSkinVariant_t;
+
 static cgRtcwCharMedia_t	s_cgRtcwCharMedia[RTCW_AICHAR_COUNT];
+static cgRtcwSkinVariant_t	s_cgRtcwSkinVariants[MAX_LOCATIONS];
 static cgRtcwAiEntState_t	s_cgRtcwAiEnts[MAX_GENTITIES];
 static byte					s_cgPreviewSkinChecked[MAX_MODELS];
 static qhandle_t			s_cgPreviewSkins[MAX_MODELS];
@@ -113,16 +125,87 @@ static qboolean CG_RtcwReadTextFile( const char *qpath, char *outBuf, int outBuf
 	return qtrue;
 }
 
-static void CG_RtcwParseSkinAccessories( const char *modelDir, const char *skinPath,
-	cgRtcwCharMedia_t *media )
+static qboolean CG_RtcwExtractMd3Part( const char *skinPath, char *outPart, int outPartSize ) {
+	static char s_partBuf[2048];
+	char *p;
+
+	outPart[0] = '\0';
+	if ( !CG_RtcwReadTextFile( skinPath, s_partBuf, sizeof( s_partBuf ) ) ) {
+		return qfalse;
+	}
+	p = s_partBuf;
+	while ( p && *p ) {
+		char *tok = COM_ParseExt( &p, qtrue );
+		char key[MAX_QPATH];
+		char val[MAX_QPATH];
+		char *comma;
+
+		if ( !tok[0] ) {
+			break;
+		}
+		Q_strncpyz( key, tok, sizeof( key ) );
+		val[0] = '\0';
+		comma = strchr( key, ',' );
+		if ( comma ) {
+			*comma = '\0';
+			if ( comma[1] ) {
+				Q_strncpyz( val, comma + 1, sizeof( val ) );
+			} else {
+				tok = COM_ParseExt( &p, qfalse );
+				Q_strncpyz( val, tok, sizeof( val ) );
+			}
+		} else {
+			tok = COM_ParseExt( &p, qfalse );
+			if ( !strcmp( tok, "," ) ) {
+				tok = COM_ParseExt( &p, qfalse );
+			}
+			Q_strncpyz( val, tok, sizeof( val ) );
+		}
+
+		if ( !Q_stricmp( key, "md3_part" ) && val[0] ) {
+			Q_strncpyz( outPart, val, outPartSize );
+			return qtrue;
+		}
+		SkipRestOfLine( &p );
+	}
+	return qfalse;
+}
+
+static qhandle_t CG_RtcwRegisterModelFlex( const char *baseDir, const char *relName ) {
+	char stem[MAX_QPATH];
+	char path[MAX_QPATH];
+	qhandle_t h;
+
+	if ( !relName || !relName[0] ) {
+		return 0;
+	}
+	Com_sprintf( path, sizeof( path ), "%s/%s", baseDir, relName );
+	h = trap_R_RegisterModel( path );
+	if ( h ) {
+		return h;
+	}
+	COM_StripExtension( relName, stem, sizeof( stem ) );
+	Com_sprintf( path, sizeof( path ), "%s/%s.mdc", baseDir, stem );
+	h = trap_R_RegisterModel( path );
+	if ( h ) {
+		return h;
+	}
+	Com_sprintf( path, sizeof( path ), "%s/%s.md3", baseDir, stem );
+	return trap_R_RegisterModel( path );
+}
+
+static void CG_RtcwParseSkinAccessoriesInto( const char *modelDir, const char *skinPath,
+	cgRtcwAccAttachment_t *accs, int *numAccs, qhandle_t *outHeadModel )
 {
 	static char s_skinBuf[4096];
 	char *text_p;
+	char basePlayerDir[MAX_QPATH];
 
 	if ( !CG_RtcwReadTextFile( skinPath, s_skinBuf, sizeof( s_skinBuf ) ) ) {
 		return;
 	}
 
+	Com_sprintf( basePlayerDir, sizeof( basePlayerDir ), "models/players/%s", modelDir );
 	text_p = s_skinBuf;
 	while ( text_p && *text_p ) {
 		char *tok;
@@ -154,7 +237,12 @@ static void CG_RtcwParseSkinAccessories( const char *modelDir, const char *skinP
 			}
 		}
 
-		if ( !Q_stricmp( key, "md3_hat" ) || !Q_stricmp( key, "md3_hat2" ) || !Q_stricmp( key, "md3_hat3" ) ) {
+		if ( outHeadModel && !Q_stricmp( key, "md3_part" ) && val[0] ) {
+			qhandle_t hm = CG_RtcwRegisterModelFlex( basePlayerDir, val );
+			if ( hm ) {
+				*outHeadModel = hm;
+			}
+		} else if ( !Q_stricmp( key, "md3_hat" ) || !Q_stricmp( key, "md3_hat2" ) || !Q_stricmp( key, "md3_hat3" ) ) {
 			attachTag = "tag_mouth";
 		} else if ( !Q_stricmp( key, "md3_back" ) ) {
 			attachTag = "tag_back";
@@ -168,38 +256,137 @@ static void CG_RtcwParseSkinAccessories( const char *modelDir, const char *skinP
 			attachTag = "tag_weapon2";
 		}
 
-		if ( attachTag && val[0] && media->numAccs < RTCW_MAX_CHAR_ACCS ) {
-			char fullModelPath[MAX_QPATH];
+		if ( attachTag && val[0] && *numAccs < RTCW_MAX_CHAR_ACCS ) {
+			char candSkinPath[MAX_QPATH];
+			char partName[MAX_QPATH];
 			char stemPath[MAX_QPATH];
-			char accSkinPath[MAX_QPATH];
-			qhandle_t hAccModel;
+			qhandle_t hAccModel = 0;
+			qhandle_t hAccSkin = 0;
 
-			Com_sprintf( fullModelPath, sizeof( fullModelPath ), "models/players/%s/%s", modelDir, val );
-			hAccModel = trap_R_RegisterModel( fullModelPath );
-			if ( !hAccModel ) {
-				Com_sprintf( fullModelPath, sizeof( fullModelPath ), "models/players/%s/%s.mdc", modelDir, val );
-				hAccModel = trap_R_RegisterModel( fullModelPath );
-			}
-			if ( !hAccModel ) {
-				Com_sprintf( fullModelPath, sizeof( fullModelPath ), "models/players/%s/%s.md3", modelDir, val );
-				hAccModel = trap_R_RegisterModel( fullModelPath );
-			}
-			if ( hAccModel ) {
-				cgRtcwAccAttachment_t *acc = &media->accs[media->numAccs++];
-				acc->model = hAccModel;
-				acc->skin = 0;
-				Q_strncpyz( acc->tagName, attachTag, sizeof( acc->tagName ) );
-
-				COM_StripExtension( fullModelPath, stemPath, sizeof( stemPath ) );
-				Com_sprintf( accSkinPath, sizeof( accSkinPath ), "%s_default.skin", stemPath );
-				if ( trap_FS_FOpenFile( accSkinPath, NULL, FS_READ ) >= 0 ) {
-					acc->skin = trap_R_RegisterSkin( accSkinPath );
+			/* Check if val names an accessory .skin file first (e.g. "acc/escapecap", "acc/radio", "acc/offcap5") */
+			COM_StripExtension( val, stemPath, sizeof( stemPath ) );
+			Com_sprintf( candSkinPath, sizeof( candSkinPath ), "models/players/%s/%s.skin", modelDir, stemPath );
+			if ( trap_FS_FOpenFile( candSkinPath, NULL, FS_READ ) > 0 ) {
+				hAccSkin = trap_R_RegisterSkin( candSkinPath );
+				if ( CG_RtcwExtractMd3Part( candSkinPath, partName, sizeof( partName ) ) ) {
+					char accDir[MAX_QPATH];
+					char *slash;
+					Q_strncpyz( accDir, candSkinPath, sizeof( accDir ) );
+					slash = strrchr( accDir, '/' );
+					if ( slash ) {
+						*slash = '\0';
+					}
+					hAccModel = CG_RtcwRegisterModelFlex( accDir, partName );
 				}
+			}
+
+			if ( !hAccModel ) {
+				hAccModel = CG_RtcwRegisterModelFlex( basePlayerDir, val );
+				if ( hAccModel && !hAccSkin ) {
+					Com_sprintf( candSkinPath, sizeof( candSkinPath ), "models/players/%s/%s_default.skin", modelDir, stemPath );
+					if ( trap_FS_FOpenFile( candSkinPath, NULL, FS_READ ) > 0 ) {
+						hAccSkin = trap_R_RegisterSkin( candSkinPath );
+					}
+				}
+			}
+
+			if ( hAccModel ) {
+				cgRtcwAccAttachment_t *acc = &accs[( *numAccs )++];
+				acc->model = hAccModel;
+				acc->skin = hAccSkin;
+				Q_strncpyz( acc->tagName, attachTag, sizeof( acc->tagName ) );
 			}
 		}
 
 		SkipRestOfLine( &text_p );
 	}
+}
+
+static const cgRtcwSkinVariant_t *CG_RtcwEnsureSkinVariant( int skinIndex ) {
+	const char *spec;
+	cgRtcwSkinVariant_t *var;
+	char modelDir[64];
+	char bodySkinName[64];
+	char headSkinName[64];
+	const char *p1, *p2;
+	char path[MAX_QPATH];
+
+	if ( skinIndex <= 0 || skinIndex >= MAX_LOCATIONS ) {
+		return NULL;
+	}
+	spec = CG_ConfigString( CS_AI_SKINS + skinIndex );
+	if ( !spec || !spec[0] ) {
+		return NULL;
+	}
+
+	var = &s_cgRtcwSkinVariants[skinIndex];
+	if ( var->checked && !strcmp( var->spec, spec ) ) {
+		return var->valid ? var : NULL;
+	}
+
+	Com_Memset( var, 0, sizeof( *var ) );
+	var->checked = qtrue;
+	Q_strncpyz( var->spec, spec, sizeof( var->spec ) );
+
+	p1 = strchr( spec, '|' );
+	if ( !p1 ) {
+		return NULL;
+	}
+	p2 = strchr( p1 + 1, '|' );
+	if ( !p2 ) {
+		return NULL;
+	}
+
+	{
+		int len1 = (int)( p1 - spec );
+		int len2 = (int)( p2 - ( p1 + 1 ) );
+		if ( len1 <= 0 || len1 >= (int)sizeof( modelDir ) || len2 >= (int)sizeof( bodySkinName ) ) {
+			return NULL;
+		}
+		Com_Memcpy( modelDir, spec, len1 );
+		modelDir[len1] = '\0';
+		Com_Memcpy( bodySkinName, p1 + 1, len2 );
+		bodySkinName[len2] = '\0';
+		Q_strncpyz( headSkinName, p2 + 1, sizeof( headSkinName ) );
+	}
+
+	if ( !bodySkinName[0] ) {
+		Q_strncpyz( bodySkinName, "default", sizeof( bodySkinName ) );
+	}
+	if ( !headSkinName[0] ) {
+		Q_strncpyz( headSkinName, "default", sizeof( headSkinName ) );
+	}
+
+	Com_sprintf( path, sizeof( path ), "models/players/%s/body_%s.skin", modelDir, bodySkinName );
+	if ( trap_FS_FOpenFile( path, NULL, FS_READ ) <= 0 ) {
+		Com_sprintf( path, sizeof( path ), "models/players/%s/body_default.skin", modelDir );
+	}
+	if ( trap_FS_FOpenFile( path, NULL, FS_READ ) > 0 ) {
+		var->bodySkin = trap_R_RegisterSkin( path );
+		CG_RtcwParseSkinAccessoriesInto( modelDir, path, var->accs, &var->numAccs, NULL );
+	}
+
+	Com_sprintf( path, sizeof( path ), "models/players/%s/head.mdc", modelDir );
+	if ( trap_FS_FOpenFile( path, NULL, FS_READ ) > 0 ) {
+		var->headModel = trap_R_RegisterModel( path );
+	} else {
+		Com_sprintf( path, sizeof( path ), "models/players/%s/head2.mdc", modelDir );
+		if ( trap_FS_FOpenFile( path, NULL, FS_READ ) > 0 ) {
+			var->headModel = trap_R_RegisterModel( path );
+		}
+	}
+
+	Com_sprintf( path, sizeof( path ), "models/players/%s/head_%s.skin", modelDir, headSkinName );
+	if ( trap_FS_FOpenFile( path, NULL, FS_READ ) <= 0 ) {
+		Com_sprintf( path, sizeof( path ), "models/players/%s/head_default.skin", modelDir );
+	}
+	if ( trap_FS_FOpenFile( path, NULL, FS_READ ) > 0 ) {
+		var->headSkin = trap_R_RegisterSkin( path );
+		CG_RtcwParseSkinAccessoriesInto( modelDir, path, var->accs, &var->numAccs, &var->headModel );
+	}
+
+	var->valid = ( var->bodySkin != 0 || var->headModel != 0 ) ? qtrue : qfalse;
+	return var->valid ? var : NULL;
 }
 
 static const cgRtcwCharMedia_t *CG_RtcwEnsureCharMedia( int charId ) {
@@ -230,16 +417,23 @@ static const cgRtcwCharMedia_t *CG_RtcwEnsureCharMedia( int charId ) {
 		Com_sprintf( path, sizeof( path ), "models/players/%s/body_%s.skin", def->modelDir, def->defaultSkin );
 		if ( trap_FS_FOpenFile( path, NULL, FS_READ ) >= 0 ) {
 			media->bodySkin = trap_R_RegisterSkin( path );
-			CG_RtcwParseSkinAccessories( def->modelDir, path, media );
+			CG_RtcwParseSkinAccessoriesInto( def->modelDir, path, media->accs, &media->numAccs, NULL );
 		}
 
 		Com_sprintf( path, sizeof( path ), "models/players/%s/head.mdc", def->modelDir );
-		media->headModel = trap_R_RegisterModel( path );
+		if ( trap_FS_FOpenFile( path, NULL, FS_READ ) > 0 ) {
+			media->headModel = trap_R_RegisterModel( path );
+		} else {
+			Com_sprintf( path, sizeof( path ), "models/players/%s/head2.mdc", def->modelDir );
+			if ( trap_FS_FOpenFile( path, NULL, FS_READ ) > 0 ) {
+				media->headModel = trap_R_RegisterModel( path );
+			}
+		}
 
 		Com_sprintf( path, sizeof( path ), "models/players/%s/head_%s.skin", def->modelDir, def->defaultSkin );
 		if ( trap_FS_FOpenFile( path, NULL, FS_READ ) >= 0 ) {
 			media->headSkin = trap_R_RegisterSkin( path );
-			CG_RtcwParseSkinAccessories( def->modelDir, path, media );
+			CG_RtcwParseSkinAccessoriesInto( def->modelDir, path, media->accs, &media->numAccs, &media->headModel );
 		}
 
 		if ( def->hasSpinner ) {
@@ -365,6 +559,7 @@ void CG_RtcwResetPreviewSkins( void ) {
 	Com_Memset( s_cgPreviewSkinChecked, 0, sizeof( s_cgPreviewSkinChecked ) );
 	Com_Memset( s_cgPreviewSkins, 0, sizeof( s_cgPreviewSkins ) );
 	Com_Memset( s_cgRtcwCharMedia, 0, sizeof( s_cgRtcwCharMedia ) );
+	Com_Memset( s_cgRtcwSkinVariants, 0, sizeof( s_cgRtcwSkinVariants ) );
 	Com_Memset( s_cgRtcwAiEnts, 0, sizeof( s_cgRtcwAiEnts ) );
 	s_spiritMediaChecked = qfalse;
 	s_spiritSkullShader = 0;
@@ -691,6 +886,12 @@ static void CG_RtcwAddLoperEffects( centity_t *cent, cgRtcwAiEntState_t *st,
 void CG_RtcwAiCharacter( centity_t *cent ) {
 	const entityState_t *es;
 	const cgRtcwCharMedia_t *media;
+	const cgRtcwSkinVariant_t *skinVar = NULL;
+	const cgRtcwAccAttachment_t *activeAccs;
+	int numActiveAccs;
+	qhandle_t activeBodySkin;
+	qhandle_t activeHeadModel;
+	qhandle_t activeHeadSkin;
 	cgRtcwAiEntState_t *st;
 	refEntity_t body;
 	refEntity_t torso;
@@ -717,6 +918,15 @@ void CG_RtcwAiCharacter( centity_t *cent ) {
 		return;
 	}
 
+	if ( es->modelindex2 > 0 ) {
+		skinVar = CG_RtcwEnsureSkinVariant( es->modelindex2 );
+	}
+	activeBodySkin = ( skinVar && skinVar->bodySkin ) ? skinVar->bodySkin : media->bodySkin;
+	activeHeadModel = ( skinVar && skinVar->headModel ) ? skinVar->headModel : media->headModel;
+	activeHeadSkin = ( skinVar && skinVar->headSkin ) ? skinVar->headSkin : media->headSkin;
+	activeAccs = skinVar ? skinVar->accs : media->accs;
+	numActiveAccs = skinVar ? skinVar->numAccs : media->numAccs;
+
 	st = &s_cgRtcwAiEnts[entNum];
 	if ( st->trailMarker != cent->trailTime || st->charId != es->modelindex ) {
 		Com_Memset( st, 0, sizeof( *st ) );
@@ -739,7 +949,7 @@ void CG_RtcwAiCharacter( centity_t *cent ) {
 	Com_Memset( &body, 0, sizeof( body ) );
 	body.reType = RT_MODEL;
 	body.hModel = media->bodyModel;
-	body.customSkin = media->bodySkin;
+	body.customSkin = activeBodySkin;
 	body.renderfx = RF_LIGHTING_ORIGIN;
 	VectorCopy( lightOrigin, body.lightingOrigin );
 	VectorCopy( cent->lerpOrigin, body.origin );
@@ -794,11 +1004,11 @@ void CG_RtcwAiCharacter( centity_t *cent ) {
 		upperRef = &body;
 	}
 
-	if ( media->headModel ) {
+	if ( activeHeadModel ) {
 		Com_Memset( &head, 0, sizeof( head ) );
 		head.reType = RT_MODEL;
-		head.hModel = media->headModel;
-		head.customSkin = media->headSkin;
+		head.hModel = activeHeadModel;
+		head.customSkin = activeHeadSkin;
 		head.renderfx = RF_LIGHTING_ORIGIN;
 		if ( !media->torsoModel ) {
 			if ( es->eFlags & EF_DEAD ) {
@@ -848,9 +1058,9 @@ void CG_RtcwAiCharacter( centity_t *cent ) {
 		qboolean hasSkinWeapon = qfalse;
 		qboolean drawRealWeapon = ( !( es->eFlags & EF_DEAD ) && es->weapon > WP_NONE ) ? qtrue : qfalse;
 
-		for ( i = 0; i < media->numAccs; i++ ) {
-			const refEntity_t *parentRef = !Q_stricmp( media->accs[i].tagName, "tag_mouth" ) ? &head : &body;
-			qboolean isSkinWeap = !Q_stricmp( media->accs[i].tagName, "tag_weapon" ) ? qtrue : qfalse;
+		for ( i = 0; i < numActiveAccs; i++ ) {
+			const refEntity_t *parentRef = !Q_stricmp( activeAccs[i].tagName, "tag_mouth" ) ? &head : upperRef;
+			qboolean isSkinWeap = !Q_stricmp( activeAccs[i].tagName, "tag_weapon" ) ? qtrue : qfalse;
 			orientation_t checkTag;
 
 			if ( isSkinWeap ) {
@@ -860,18 +1070,18 @@ void CG_RtcwAiCharacter( centity_t *cent ) {
 				}
 			}
 
-			if ( trap_R_LerpTagEntity( &checkTag, parentRef, media->accs[i].tagName, 0 ) < 0 ) {
+			if ( trap_R_LerpTagEntity( &checkTag, parentRef, activeAccs[i].tagName, 0 ) < 0 ) {
 				continue;
 			}
 
 			Com_Memset( &acc, 0, sizeof( acc ) );
 			acc.reType = RT_MODEL;
-			acc.hModel = media->accs[i].model;
-			acc.customSkin = media->accs[i].skin;
+			acc.hModel = activeAccs[i].model;
+			acc.customSkin = activeAccs[i].skin;
 			acc.renderfx = RF_LIGHTING_ORIGIN;
 			VectorCopy( lightOrigin, acc.lightingOrigin );
 			AxisClear( acc.axis );
-			CG_PositionEntityOnTag( &acc, parentRef, parentRef->hModel, (char *)media->accs[i].tagName );
+			CG_PositionEntityOnTag( &acc, parentRef, parentRef->hModel, (char *)activeAccs[i].tagName );
 			trap_R_AddRefEntityToScene( &acc );
 
 			/* Built-in cybernetic guns (Super Soldier / Proto-Soldier) brass & muzzle flash on acc */

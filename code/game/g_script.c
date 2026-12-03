@@ -22,7 +22,13 @@ typedef struct {
 
 static soundScriptAlias_t	g_soundScriptAliases[MAX_SOUND_SCRIPT_ALIASES];
 static int					g_numSoundScriptAliases;
+static int					s_scriptChangeDepth;
 static g_script_event_t		g_temp_events[G_MAX_SCRIPT_STACK_ITEMS];
+static char					s_aiScriptFileBuf[131072];
+
+const char *G_Script_GetAiScriptBuffer( void ) {
+	return s_aiScriptFileBuf[0] ? s_aiScriptFileBuf : NULL;
+}
 
 static void G_Script_LinkEntity( gentity_t *ent ) {
 	trap_LinkEntity( ent );
@@ -131,21 +137,18 @@ qboolean G_ResolveSoundScript( const char *name, char *outBuf, int outSize ) {
 
 /*
 ================
-G_ExtractPlayerAiBlock
+G_LoadAiScriptFile
 
-Extracts only the `player { ... }` block from maps/<mapname>.ai so we do not
-keep 50+ KB of AI soldier scripts in G_Alloc pool memory.
+Reads maps/<mapname>.ai into static BSS buffer s_aiScriptFileBuf so both
+the player controller and all map-placed AI characters (nazi1..N, etc.)
+can parse their event/attribute blocks with zero G_Alloc text overhead.
 ================
 */
-static void G_ExtractPlayerAiBlock( const char *filename ) {
-	static char		aiBuf[98304];
+static void G_LoadAiScriptFile( const char *filename ) {
 	fileHandle_t	f;
 	int				len;
-	char			*p, *token;
-	char			*blockStart;
-	int				depth;
-	int				sliceLen;
 
+	s_aiScriptFileBuf[0] = '\0';
 	len = trap_FS_FOpenFile( filename, &f, FS_READ );
 	if ( len <= 0 || !f ) {
 		if ( f ) {
@@ -153,63 +156,15 @@ static void G_ExtractPlayerAiBlock( const char *filename ) {
 		}
 		return;
 	}
-	if ( len >= (int)sizeof( aiBuf ) ) {
-		len = (int)sizeof( aiBuf ) - 1;
+	if ( len >= (int)sizeof( s_aiScriptFileBuf ) ) {
+		len = (int)sizeof( s_aiScriptFileBuf ) - 1;
 	}
-	trap_FS_Read( aiBuf, len, f );
-	aiBuf[len] = '\0';
+	trap_FS_Read( s_aiScriptFileBuf, len, f );
+	s_aiScriptFileBuf[len] = '\0';
 	trap_FS_FCloseFile( f );
 
-	p = aiBuf;
-	while ( 1 ) {
-		blockStart = p;
-		token = COM_ParseExt( &p, qtrue );
-		if ( !token[0] ) {
-			break;
-		}
-		if ( !Q_stricmp( token, "player" ) ) {
-			token = COM_ParseExt( &p, qtrue );
-			if ( token[0] == '{' ) {
-				depth = 1;
-				while ( depth > 0 ) {
-					token = COM_ParseExt( &p, qtrue );
-					if ( !token[0] ) {
-						break;
-					}
-					if ( token[0] == '{' ) {
-						depth++;
-					} else if ( token[0] == '}' ) {
-						depth--;
-					}
-				}
-				while ( *blockStart && *blockStart <= ' ' ) {
-					blockStart++;
-				}
-				sliceLen = (int)( p - blockStart );
-				if ( sliceLen > 0 ) {
-					level.playerScriptText = G_Alloc( sliceLen + 1 );
-					memcpy( level.playerScriptText, blockStart, sliceLen );
-					level.playerScriptText[sliceLen] = '\0';
-				}
-				return;
-			}
-		} else {
-			token = COM_ParseExt( &p, qtrue );
-			if ( token[0] == '{' ) {
-				depth = 1;
-				while ( depth > 0 ) {
-					token = COM_ParseExt( &p, qtrue );
-					if ( !token[0] ) {
-						break;
-					}
-					if ( token[0] == '{' ) {
-						depth++;
-					} else if ( token[0] == '}' ) {
-						depth--;
-					}
-				}
-			}
-		}
+	if ( s_aiScriptFileBuf[0] ) {
+		level.playerScriptText = s_aiScriptFileBuf;
 	}
 }
 
@@ -228,6 +183,8 @@ void G_Script_ScriptLoad( void ) {
 	int				len;
 
 	g_numSoundScriptAliases = 0;
+	s_scriptChangeDepth = 0;
+	s_aiScriptFileBuf[0] = '\0';
 	level.scriptEntity = NULL;
 	level.playerScriptText = NULL;
 	level.playerScriptEnt = NULL;
@@ -266,7 +223,7 @@ void G_Script_ScriptLoad( void ) {
 	}
 
 	Com_sprintf( filename, sizeof( filename ), "maps/%s.ai", mapname );
-	G_ExtractPlayerAiBlock( filename );
+	G_LoadAiScriptFile( filename );
 }
 
 //============================================================================
@@ -290,6 +247,10 @@ static qboolean G_ScriptAction_GotoMarker( gentity_t *ent, char *params ) {
 	int			trType;
 	int			duration, i;
 	vec3_t		diff, angles;
+
+	if ( ent && ent->s.eType == ET_AI_CHARACTER ) {
+		return G_RtcwAiScriptAction_GotoMarker( ent, params, qfalse );
+	}
 
 	if ( params && ( ent->scriptStatus.scriptFlags & SCFL_GOING_TO_MARKER ) ) {
 		return qfalse;
@@ -423,9 +384,27 @@ static qboolean G_ScriptAction_GotoMarker( gentity_t *ent, char *params ) {
 	return qfalse;
 }
 
+static qboolean G_ScriptAction_WalkToMarker( gentity_t *ent, char *params ) {
+	if ( ent && ent->s.eType == ET_AI_CHARACTER ) {
+		return G_RtcwAiScriptAction_GotoMarker( ent, params, qtrue );
+	}
+	return qtrue;
+}
+
+static qboolean G_ScriptAction_RunToMarker( gentity_t *ent, char *params ) {
+	if ( ent && ent->s.eType == ET_AI_CHARACTER ) {
+		return G_RtcwAiScriptAction_GotoMarker( ent, params, qfalse );
+	}
+	return qtrue;
+}
+
 static qboolean G_ScriptAction_Wait( gentity_t *ent, char *params ) {
 	char	*pString, *token;
 	int		duration;
+
+	if ( ent && ent->s.eType == ET_AI_CHARACTER ) {
+		return G_RtcwAiScriptAction_Wait( ent, params );
+	}
 
 	if ( !params ) {
 		return qtrue;
@@ -474,7 +453,14 @@ static qboolean G_ScriptAction_Trigger( gentity_t *ent, char *params ) {
 		return ( ( trent != ent ) || ( oldId == trent->scriptStatus.scriptId ) );
 	}
 
-	// Unspawned AI character script target (e.g. nazi1 / loper1): advance cleanly
+	trent = G_RtcwFindSpawnedAiByName( name );
+	if ( trent ) {
+		oldId = trent->scriptStatus.scriptId;
+		G_Script_ScriptEvent( trent, "trigger", trigger );
+		return ( ( trent != ent ) || ( oldId == trent->scriptStatus.scriptId ) );
+	}
+
+	// Unspawned AI character script target: advance cleanly
 	return qtrue;
 }
 
@@ -494,6 +480,10 @@ static qboolean G_ScriptAction_PlaySound( gentity_t *ent, char *params ) {
 		return qtrue;
 	}
 	Q_strncpyz( sound, token, sizeof( sound ) );
+
+	if ( !Q_stricmp( sound, "Blank" ) || !Q_stricmp( sound, "blank.wav" ) ) {
+		return qtrue;
+	}
 
 	if ( G_ResolveSoundScript( sound, resolved, sizeof( resolved ) ) ) {
 		Q_strncpyz( sound, resolved, sizeof( sound ) );
@@ -533,6 +523,10 @@ static qboolean G_ScriptAction_PlayAnim( gentity_t *ent, char *params ) {
 	qboolean	looping = qfalse, forever = qfalse;
 	int			startframe, endframe, idealframe;
 	int			rate = 20;
+
+	if ( ent && ent->s.eType == ET_AI_CHARACTER ) {
+		return G_RtcwAiScriptAction_PlayAnim( ent, params );
+	}
 
 	if ( !params ) {
 		return qtrue;
@@ -608,6 +602,7 @@ static qboolean G_ScriptAction_PlayAnim( gentity_t *ent, char *params ) {
 static qboolean G_ScriptAction_AlertEntity( gentity_t *ent, char *params ) {
 	char		*pString, *token;
 	gentity_t	*alertent = NULL;
+	int			found = 0;
 
 	if ( !params || !params[0] ) {
 		return qtrue;
@@ -620,8 +615,18 @@ static qboolean G_ScriptAction_AlertEntity( gentity_t *ent, char *params ) {
 	}
 
 	while ( ( alertent = G_Find( alertent, FOFS( targetname ), token ) ) != NULL ) {
+		found++;
 		if ( alertent->use ) {
 			alertent->use( alertent, ent, ent );
+		}
+	}
+
+	if ( !found ) {
+		alertent = NULL;
+		while ( ( alertent = G_Find( alertent, FOFS( aiName ), token ) ) != NULL ) {
+			if ( alertent->use ) {
+				alertent->use( alertent, ent, ent );
+			}
 		}
 	}
 
@@ -787,6 +792,9 @@ static qboolean G_ScriptAction_FaceAngles( gentity_t *ent, char *params ) {
 
 static qboolean G_ScriptAction_ResetScript( gentity_t *ent, char *params ) {
 	(void)params;
+	if ( ent && ent->s.eType == ET_AI_CHARACTER ) {
+		G_RtcwAiScriptAction_ResetScript( ent );
+	}
 	if ( level.time == ent->scriptStatus.scriptStackChangeTime ) {
 		return qfalse;
 	}
@@ -870,10 +878,56 @@ static qboolean G_ScriptAction_StartCam( gentity_t *ent, char *params ) {
 	return qtrue;
 }
 
+static qboolean G_ScriptAction_ObjectiveMet( gentity_t *ent, char *params ) {
+	char *pString, *tok;
+	int num;
+
+	(void)ent;
+	if ( params && params[0] ) {
+		pString = params;
+		tok = COM_ParseExt( &pString, qfalse );
+		num = atoi( tok );
+		if ( num >= 1 && num <= 16 && level.playerScriptEnt ) {
+			int bit = ( 1 << ( num - 1 ) );
+			if ( !( level.playerScriptEnt->count & bit ) ) {
+				level.playerScriptEnt->count |= bit;
+				trap_SendServerCommand( -1, va( "print \"^2Objective #%d Accomplished!\n\"", num ) );
+			}
+		}
+	}
+	return qtrue;
+}
+
+static qboolean G_ScriptAction_FoundSecret( gentity_t *ent, char *params ) {
+	(void)ent;
+	(void)params;
+	trap_SendServerCommand( -1, "cp \"You found a Secret Area!\n\"" );
+	trap_SendServerCommand( -1, "print \"^3You found a Secret Area!\n\"" );
+	return qtrue;
+}
+
+static qboolean G_ScriptAction_ChangeLevel( gentity_t *ent, char *params ) {
+	char *pString, *mapTok;
+	(void)ent;
+	if ( params && params[0] ) {
+		pString = params;
+		mapTok = COM_ParseExt( &pString, qfalse );
+		if ( mapTok[0] ) {
+			trap_SendServerCommand( -1, va( "cp \"Mission Complete! Next Map: %s\n\"", mapTok ) );
+			trap_SendServerCommand( -1, va( "print \"^2Mission Complete! (changelevel %s)\n\"", mapTok ) );
+		}
+	}
+	return qtrue;
+}
+
 static g_script_stack_action_t gScriptActions[] = {
 	{ "gotomarker",				G_ScriptAction_GotoMarker },
+	{ "walktomarker",			G_ScriptAction_WalkToMarker },
+	{ "runtomarker",			G_ScriptAction_RunToMarker },
+	{ "facetargetangles",		G_RtcwAiScriptAction_FaceTargetAngles },
 	{ "playsound",				G_ScriptAction_PlaySound },
 	{ "playanim",				G_ScriptAction_PlayAnim },
+	{ "clearanim",				G_RtcwAiScriptAction_ClearAnim },
 	{ "wait",					G_ScriptAction_Wait },
 	{ "trigger",				G_ScriptAction_Trigger },
 	{ "alertentity",			G_ScriptAction_AlertEntity },
@@ -892,21 +946,37 @@ static g_script_stack_action_t gScriptActions[] = {
 	{ "stopcam",				G_ScriptAction_Noop },
 	{ "attachtotag",			G_ScriptAction_Noop },
 	{ "missionfailed",			G_ScriptAction_Noop },
-	{ "missionsuccess",			G_ScriptAction_Noop },
-	{ "objectivemet",			G_ScriptAction_Noop },
+	{ "missionsuccess",			G_ScriptAction_ObjectiveMet },
+	{ "objectivemet",			G_ScriptAction_ObjectiveMet },
 	{ "objectivesneeded",		G_ScriptAction_Noop },
-	{ "foundsecret",			G_ScriptAction_Noop },
+	{ "foundsecret",			G_ScriptAction_FoundSecret },
 	{ "abort_if_loadgame",		G_ScriptAction_Noop },
 	{ "cvar",					G_ScriptAction_Noop },
-	{ "giveweapon",				G_ScriptAction_Noop },
-	{ "selectweapon",			G_ScriptAction_Noop },
-	{ "suggestweapon",			G_ScriptAction_Noop },
+	{ "giveweapon",				G_RtcwAiScriptAction_GiveWeapon },
+	{ "takeweapon",				G_RtcwAiScriptAction_TakeWeapon },
+	{ "selectweapon",			G_RtcwAiScriptAction_SelectWeapon },
+	{ "suggestweapon",			G_RtcwAiScriptAction_SelectWeapon },
 	{ "giveinventory",			G_ScriptAction_Noop },
-	{ "setammo",				G_ScriptAction_Noop },
-	{ "setclip",				G_ScriptAction_Noop },
-	{ "setarmor",				G_ScriptAction_Noop },
-	{ "changelevel",			G_ScriptAction_Noop },
-	{ "teleport",				G_ScriptAction_Noop },
+	{ "setammo",				G_RtcwAiScriptAction_SetAmmo },
+	{ "setclip",				G_RtcwAiScriptAction_SetClip },
+	{ "setarmor",				G_RtcwAiScriptAction_SetArmor },
+	{ "statetype",				G_RtcwAiScriptAction_StateType },
+	{ "movetype",				G_RtcwAiScriptAction_MoveType },
+	{ "nosight",				G_RtcwAiScriptAction_NoSight },
+	{ "sight",					G_RtcwAiScriptAction_Sight },
+	{ "noattack",				G_RtcwAiScriptAction_NoAttack },
+	{ "attack",					G_RtcwAiScriptAction_Attack },
+	{ "fireattarget",			G_RtcwAiScriptAction_Attack },
+	{ "attrib",					G_RtcwAiScriptAction_Attrib },
+	{ "deny",					G_RtcwAiScriptAction_Deny },
+	{ "explicit_routing",		G_ScriptAction_Noop },
+	{ "noavoid",				G_ScriptAction_Noop },
+	{ "avoid",					G_ScriptAction_Noop },
+	{ "anim_condition",			G_ScriptAction_Noop },
+	{ "headlook",				G_ScriptAction_Noop },
+	{ "zoom",					G_ScriptAction_Noop },
+	{ "changelevel",			G_ScriptAction_ChangeLevel },
+	{ "teleport",				G_RtcwAiScriptAction_Teleport },
 	{ "mu_start",				G_ScriptAction_Noop },
 	{ "mu_play",				G_ScriptAction_Noop },
 	{ "mu_stop",				G_ScriptAction_Noop },
@@ -940,14 +1010,25 @@ static qboolean G_Script_EventMatch_IntInRange( g_script_event_t *event, char *e
 }
 
 static g_script_event_define_t gScriptEvents[] = {
-	{ "spawn",			NULL },
-	{ "playerstart",	NULL },
-	{ "trigger",		G_Script_EventMatch_StringEqual },
-	{ "pain",			G_Script_EventMatch_IntInRange },
-	{ "death",			NULL },
-	{ "activate",		G_Script_EventMatch_StringEqual },
-	{ "stopcam",		NULL },
-	{ NULL,				NULL }
+	{ "spawn",						NULL },
+	{ "playerstart",				NULL },
+	{ "trigger",					G_Script_EventMatch_StringEqual },
+	{ "pain",						G_Script_EventMatch_IntInRange },
+	{ "death",						NULL },
+	{ "activate",					G_Script_EventMatch_StringEqual },
+	{ "stopcam",					NULL },
+	{ "enemysight",					G_Script_EventMatch_StringEqual },
+	{ "sight",						G_Script_EventMatch_StringEqual },
+	{ "bulletimpact",				NULL },
+	{ "inspectsoundstart",			NULL },
+	{ "inspectfriendlycombatstart",	NULL },
+	{ "inspectbodystart",			G_Script_EventMatch_StringEqual },
+	{ "inspectbodyend",				NULL },
+	{ "attacksound",				NULL },
+	{ "avoiddanger",				G_Script_EventMatch_StringEqual },
+	{ "blocked",					G_Script_EventMatch_StringEqual },
+	{ "statechange",				G_Script_EventMatch_StringEqual },
+	{ NULL,							NULL }
 };
 
 static int G_Script_EventForString( const char *string ) {
@@ -976,6 +1057,7 @@ G_Script_ScriptParse
 ================
 */
 void G_Script_ScriptParse( gentity_t *ent ) {
+	const char				*blockName;
 	char					*pScript;
 	char					*token;
 	qboolean				buildScript;
@@ -987,11 +1069,21 @@ void G_Script_ScriptParse( gentity_t *ent ) {
 	g_script_event_t		*curEvent;
 	g_script_stack_action_t	*action;
 
-	if ( !ent || !ent->scriptName ) {
+	if ( !ent ) {
 		return;
 	}
-
-	pScript = ( ent == level.playerScriptEnt ) ? level.playerScriptText : level.scriptEntity;
+	if ( ent == level.playerScriptEnt ) {
+		blockName = "player";
+		pScript = s_aiScriptFileBuf[0] ? s_aiScriptFileBuf : level.playerScriptText;
+	} else if ( ent->s.eType == ET_AI_CHARACTER && ent->aiName && ent->aiName[0] ) {
+		blockName = ent->aiName;
+		pScript = s_aiScriptFileBuf[0] ? s_aiScriptFileBuf : NULL;
+	} else if ( ent->scriptName && ent->scriptName[0] ) {
+		blockName = ent->scriptName;
+		pScript = level.scriptEntity;
+	} else {
+		return;
+	}
 	if ( !pScript ) {
 		return;
 	}
@@ -1013,7 +1105,7 @@ void G_Script_ScriptParse( gentity_t *ent ) {
 			if ( token[0] == '}' ) {
 				continue;
 			}
-			buildScript = ( Q_stricmp( token, ent->scriptName ) == 0 );
+			buildScript = ( Q_stricmp( token, blockName ) == 0 );
 			token = COM_ParseExt( &pScript, qtrue );
 			if ( token[0] != '{' ) {
 				continue;
@@ -1043,6 +1135,26 @@ void G_Script_ScriptParse( gentity_t *ent ) {
 			if ( bracketLevel <= 0 ) {
 				inScript = qfalse;
 				break;
+			}
+			continue;
+		}
+
+		if ( ent->s.eType == ET_AI_CHARACTER && !Q_stricmp( token, "attributes" ) ) {
+			token = COM_ParseExt( &pScript, qtrue );
+			if ( token[0] == '{' ) {
+				while ( 1 ) {
+					char attrKey[MAX_QPATH];
+					char attrVal[MAX_QPATH];
+					token = COM_ParseExt( &pScript, qtrue );
+					if ( !token[0] || token[0] == '}' ) {
+						break;
+					}
+					Q_strncpyz( attrKey, token, sizeof( attrKey ) );
+					token = COM_ParseExt( &pScript, qfalse );
+					Q_strncpyz( attrVal, token, sizeof( attrVal ) );
+					G_RtcwAiApplyScriptAttribute( ent, attrKey, attrVal );
+					SkipRestOfLine( &pScript );
+				}
 			}
 			continue;
 		}
@@ -1174,6 +1286,10 @@ void G_Script_ScriptParse( gentity_t *ent ) {
 static void G_Script_ScriptChange( gentity_t *ent, int newScriptNum ) {
 	g_script_status_t scriptStatusBackup;
 
+	if ( s_scriptChangeDepth >= 16 ) {
+		return;
+	}
+
 	memcpy( &scriptStatusBackup, &ent->scriptStatus, sizeof( g_script_status_t ) );
 
 	ent->scriptStatus.scriptEventIndex = newScriptNum;
@@ -1181,9 +1297,11 @@ static void G_Script_ScriptChange( gentity_t *ent, int newScriptNum ) {
 	ent->scriptStatus.scriptStackChangeTime = level.time;
 	ent->scriptStatus.scriptId = scriptStatusBackup.scriptId + 1;
 
+	s_scriptChangeDepth++;
 	if ( G_Script_ScriptRun( ent ) ) {
 		memcpy( &ent->scriptStatus, &scriptStatusBackup, sizeof( g_script_status_t ) );
 	}
+	s_scriptChangeDepth--;
 }
 
 void G_Script_ScriptEvent( gentity_t *ent, const char *eventStr, const char *params ) {
@@ -1267,7 +1385,6 @@ void G_PlayerScript_Init( void ) {
 
 	level.playerScriptEnt = ent;
 	G_Script_ScriptParse( ent );
-	G_Script_ScriptEvent( ent, "spawn", "" );
 }
 
 void G_PlayerScript_Event( const char *eventStr, const char *params ) {
@@ -1329,7 +1446,7 @@ static void script_mover_use( gentity_t *ent, gentity_t *other, gentity_t *activ
 }
 
 static void script_mover_blocked( gentity_t *ent, gentity_t *other ) {
-	if ( !other->client ) {
+	if ( !other->client && other->s.eType != ET_AI_CHARACTER ) {
 		G_TempEntity( other->s.origin, EV_ITEM_POP );
 		G_FreeEntity( other );
 		return;

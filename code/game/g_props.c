@@ -940,28 +940,88 @@ ALARM BOX & MAP MODEL HELPERS (alarm_box, props_skyportal, misc_gamemodel)
 ===============================================================================
 */
 
+static void AlarmBox_UpdateParts( gentity_t *ent, qboolean propagateTeam, gentity_t *activator ) {
+	gentity_t *t, *mate;
+	qboolean alarming;
+
+	if ( !ent ) {
+		return;
+	}
+	alarming = ( ent->s.frame == 1 && ent->active ) ? qtrue : qfalse;
+	ent->s.loopSound = alarming ? ent->soundLoop : 0;
+
+	if ( propagateTeam && ent->teammaster ) {
+		for ( mate = ent->teammaster; mate; mate = mate->teamchain ) {
+			if ( mate == ent || !mate->active ) {
+				continue;
+			}
+			mate->s.frame = ent->active ? ent->s.frame : 0;
+			AlarmBox_UpdateParts( mate, qfalse, activator );
+		}
+	}
+
+	if ( !ent->target ) {
+		return;
+	}
+
+	t = NULL;
+	while ( ( t = G_Find( t, FOFS( targetname ), ent->target ) ) != NULL ) {
+		if ( t == ent || !t->classname || !t->use ) {
+			continue;
+		}
+		if ( !Q_stricmp( t->classname, "dlight" ) ) {
+			t->soundLoop = ent->soundLoop;
+			t->r.svFlags |= SVF_BROADCAST;
+			if ( alarming && !t->r.linked ) {
+				t->use( t, ent, activator );
+			} else if ( !alarming && t->r.linked ) {
+				t->use( t, ent, activator );
+			}
+		} else if ( !Q_stricmp( t->classname, "target_script_trigger" ) ) {
+			if ( ent->active && propagateTeam ) {
+				t->use( t, ent, activator );
+			}
+		} else if ( ent->active && propagateTeam ) {
+			t->use( t, ent, activator );
+		}
+	}
+}
+
 static void AlarmBox_Use( gentity_t *ent, gentity_t *other, gentity_t *activator ) {
 	if ( !ent->active ) {
 		return;
 	}
 	ent->s.frame = ent->s.frame ? 0 : 1;
-	ent->s.loopSound = ( ent->s.frame == 1 ) ? ent->soundLoop : 0;
+	AlarmBox_UpdateParts( ent, qtrue, activator ? activator : other );
 	if ( other && other->client && ent->soundPos3 ) {
 		G_AddEvent( ent, EV_GENERAL_SOUND, ent->soundPos3 );
 	}
-	G_UseTargets( ent, activator ? activator : other );
 }
 
 static void AlarmBox_Die( gentity_t *ent, gentity_t *inflictor, gentity_t *attacker, int damage, int mod ) {
+	gentity_t *t;
+	(void)inflictor;
+	(void)damage;
+	(void)mod;
+
 	ent->active = qfalse;
 	ent->takedamage = qfalse;
 	ent->s.frame = 2;
 	ent->s.loopSound = 0;
+	AlarmBox_UpdateParts( ent, qtrue, attacker );
 	if ( ent->sound1to2 ) {
 		G_AddEvent( ent, EV_GENERAL_SOUND, ent->sound1to2 );
 	}
 	if ( ent->damage > 0 ) {
 		G_RadiusDamage( ent->r.currentOrigin, attacker ? attacker : ent, ent->damage, ent->damage, ent, MOD_GRENADE_SPLASH );
+	}
+	if ( ent->targetdeath && ent->targetdeath[0] ) {
+		t = NULL;
+		while ( ( t = G_Find( t, FOFS( targetname ), ent->targetdeath ) ) != NULL ) {
+			if ( t != ent && t->use ) {
+				t->use( t, ent, attacker );
+			}
+		}
 	}
 }
 

@@ -1810,9 +1810,13 @@ void G_RunFrame( int levelTime ) {
 	// get any cvar changes
 	G_UpdateCvars();
 
-	// Fire RTCW playerstart script event once all map entities have settled
-	if ( level.framenum >= 2 && !level.playerStartFired && level.playerScriptEnt ) {
+	// Fire RTCW player spawn + playerstart script events once all map entities,
+	// FinishSpawningItem (FRAMETIME*2), and the local client have settled.
+	if ( level.framenum >= 4 && !level.playerStartFired && level.playerScriptEnt
+		&& g_entities[0].inuse && g_entities[0].client
+		&& g_entities[0].client->pers.connected == CON_CONNECTED ) {
 		level.playerStartFired = qtrue;
+		G_PlayerScript_Event( "spawn", "" );
 		G_PlayerScript_Event( "playerstart", "" );
 	}
 

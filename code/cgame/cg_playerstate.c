@@ -40,6 +40,11 @@ void CG_CheckAmmo( void ) {
 	int		previous;
 	int		weapAmmo;
 
+	if ( cg.snap->ps.stats[STAT_RTCW_MODE] || cg.snap->ps.weapon == WP_RTCW_KNIFE ) {
+		cg.lowAmmoWarning = 0;
+		return;
+	}
+
 	// see about how many seconds of ammo we have remaining
 	total = 0;
 	for ( i = WP_MACHINEGUN ; i < WP_NUM_WEAPONS ; i++ ) {
