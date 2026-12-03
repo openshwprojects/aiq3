@@ -1174,9 +1174,18 @@ void FireWeapon( gentity_t *ent ) {
 G_FireAiWeapon
 
 Shared server weapon dispatch for non-client ET_AI_CHARACTER entities.
+
+Hitscan guns share one path at the bottom. With g_rtcwAiBalance 1 they use
+RTCW single-player damage (iortcw G_GetWeaponDamage) and RTCW's accuracy miss
+(Bullet_Endpos); with 0 they keep the earlier aiq3 damage and no extra miss.
 ===============
 */
-void G_FireAiWeapon( gentity_t *ent, const vec3_t muzzleOrg, const vec3_t aimAngles, float spreadScale ) {
+#define RTCW_AI_AIM_SPREAD	2048.0f	/* iortcw AICAST_AIM_SPREAD: worst-case miss on an 8192-unit trace */
+
+void G_FireAiWeapon( gentity_t *ent, const vec3_t muzzleOrg, const vec3_t aimAngles, float spreadScale, float aimAccuracy ) {
+	float	spread;
+	int		damage, rtcwDamage, mod;
+
 	if ( !ent ) {
 		return;
 	}
@@ -1193,46 +1202,23 @@ void G_FireAiWeapon( gentity_t *ent, const vec3_t muzzleOrg, const vec3_t aimAng
 	}
 
 	switch ( ent->s.weapon ) {
-	case WP_LUGER:
-		Bullet_Fire( ent, 550.0f * spreadScale, 10, MOD_LUGER );
-		return;
-	case WP_SILENCER:
-		Bullet_Fire( ent, 650.0f * spreadScale, 10, MOD_SILENCER );
-		return;
-	case WP_COLT:
-		Bullet_Fire( ent, 600.0f * spreadScale, 12, MOD_COLT );
-		return;
-	case WP_AKIMBO:
-		Bullet_Fire( ent, 650.0f * spreadScale, 12, MOD_AKIMBO );
-		return;
-	case WP_MP40:
-		Bullet_Fire( ent, 520.0f * spreadScale, 8, MOD_MP40 );
-		return;
-	case WP_THOMPSON:
-		Bullet_Fire( ent, 560.0f * spreadScale, 10, MOD_THOMPSON );
-		return;
-	case WP_STEN:
-		Bullet_Fire( ent, 380.0f * spreadScale, 9, MOD_STEN );
-		return;
-	case WP_MAUSER:
-		Bullet_Fire( ent, 220.0f * spreadScale, 26, MOD_MAUSER );
-		return;
-	case WP_SNIPERRIFLE:
-		Bullet_Fire( ent, 90.0f * spreadScale, 42, MOD_SNIPERRIFLE );
-		return;
-	case WP_GARAND:
-		Bullet_Fire( ent, 240.0f * spreadScale, 24, MOD_GARAND );
-		return;
-	case WP_SNOOPERSCOPE:
-		Bullet_Fire( ent, 90.0f * spreadScale, 38, MOD_SNOOPERSCOPE );
-		return;
+	/* hitscan:                    spread          aiq3 dmg       RTCW dmg          means of death */
+	case WP_LUGER:			spread = 550.0f;	damage = 10;	rtcwDamage = 6;		mod = MOD_LUGER;		break;
+	case WP_SILENCER:		spread = 650.0f;	damage = 10;	rtcwDamage = 6;		mod = MOD_SILENCER;		break;
+	case WP_COLT:			spread = 600.0f;	damage = 12;	rtcwDamage = 8;		mod = MOD_COLT;			break;
+	case WP_AKIMBO:			spread = 650.0f;	damage = 12;	rtcwDamage = 8;		mod = MOD_AKIMBO;		break;
+	case WP_MP40:			spread = 520.0f;	damage = 8;		rtcwDamage = 6;		mod = MOD_MP40;			break;
+	case WP_THOMPSON:		spread = 560.0f;	damage = 10;	rtcwDamage = 8;		mod = MOD_THOMPSON;		break;
+	case WP_STEN:			spread = 380.0f;	damage = 9;		rtcwDamage = 10;	mod = MOD_STEN;			break;
+	case WP_MAUSER:			spread = 220.0f;	damage = 26;	rtcwDamage = 20;	mod = MOD_MAUSER;		break;
+	case WP_SNIPERRIFLE:	spread = 90.0f;		damage = 42;	rtcwDamage = 55;	mod = MOD_SNIPERRIFLE;	break;
+	case WP_GARAND:			spread = 240.0f;	damage = 24;	rtcwDamage = 25;	mod = MOD_GARAND;		break;
+	case WP_SNOOPERSCOPE:	spread = 90.0f;		damage = 38;	rtcwDamage = 25;	mod = MOD_SNOOPERSCOPE;	break;
 	case WP_FG42:
-	case WP_FG42SCOPE:
-		Bullet_Fire( ent, 420.0f * spreadScale, 12, MOD_FG42 );
-		return;
-	case WP_VENOM:
-		Bullet_Fire( ent, 750.0f * spreadScale, 12, MOD_VENOM );
-		return;
+	case WP_FG42SCOPE:		spread = 420.0f;	damage = 12;	rtcwDamage = 15;	mod = MOD_FG42;			break;
+	case WP_VENOM:			spread = 750.0f;	damage = 12;	rtcwDamage = 12;	mod = MOD_VENOM;		break;
+	case WP_MACHINEGUN:		spread = 360.0f;	damage = 7;		rtcwDamage = 7;		mod = MOD_MACHINEGUN;	break;
+
 	case WP_PANZERFAUST:
 	case WP_ROCKET_LAUNCHER:
 		Weapon_RocketLauncher_Fire( ent );
@@ -1257,9 +1243,6 @@ void G_FireAiWeapon( gentity_t *ent, const vec3_t muzzleOrg, const vec3_t aimAng
 	case WP_SHOTGUN:
 		weapon_supershotgun_fire( ent );
 		return;
-	case WP_MACHINEGUN:
-		Bullet_Fire( ent, 360.0f * spreadScale, 7, MOD_MACHINEGUN );
-		return;
 	case WP_PLASMAGUN:
 		Weapon_Plasmagun_Fire( ent );
 		return;
@@ -1272,6 +1255,20 @@ void G_FireAiWeapon( gentity_t *ent, const vec3_t muzzleOrg, const vec3_t aimAng
 	default:
 		return;
 	}
+
+	if ( g_rtcwAiBalance.integer ) {
+		/* RTCW Bullet_Endpos: a poor shot lands up to ( 1 - accuracy ) * 2048 units off
+		   the 8192-unit trace sideways, 25% more vertically */
+		float	miss = ( 1.0f - Com_Clamp( 0.0f, 1.0f, aimAccuracy ) ) * RTCW_AI_AIM_SPREAD;
+		vec3_t	missAngles;
+
+		VectorCopy( aimAngles, missAngles );
+		missAngles[YAW] += RAD2DEG( atan2( crandom() * miss, 8192.0f ) );
+		missAngles[PITCH] += RAD2DEG( atan2( crandom() * miss * 1.25f, 8192.0f ) );
+		AngleVectors( missAngles, forward, right, up );
+		damage = rtcwDamage;
+	}
+	Bullet_Fire( ent, spread * spreadScale, damage, mod );
 }
 
 

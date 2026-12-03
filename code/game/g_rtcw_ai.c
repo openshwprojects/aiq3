@@ -78,8 +78,9 @@ typedef struct {
 	qboolean			friendly;
 	qboolean			passive;
 	rtcwAiBrainState_t	brainState;
-	rtcwAnimState_t		scriptState;
-	rtcwAnimMoveType_t	scriptMoveType;
+	rtcwAnimState_t		aiState;		/* logical RTCW cs->aiState: driven by statetype / combat wake-up, feeds "statechange <old> <new>" */
+	rtcwAnimState_t		animState;		/* animation state last applied by locomotion (rewritten every frame) */
+	rtcwAnimMoveType_t	animMoveType;
 	rtcwAiAction_t		action;
 	int					actionStartTime;
 	int					actionEndTime;
@@ -95,6 +96,7 @@ typedef struct {
 	int					enemyNum;
 	vec3_t				lastEnemyPos;
 	int					lastEnemySeenTime;
+	int					enemyNotVisibleTime;	/* last time the enemy was out of sight (RTCW accuracy warm-up) */
 	int					legsAnimIdx;
 	int					legsToggle;
 	int					legsLockEndTime;
@@ -566,8 +568,8 @@ static void G_RtcwAiApplyLocomotionAnim( gentity_t *ent, svRtcwAiState_t *st,
 	int legsIdx = -1;
 	int torsoIdx = -1;
 
-	st->scriptState = state;
-	st->scriptMoveType = moveType;
+	st->animState = state;
+	st->animMoveType = moveType;
 
 	if ( cc && cc->animScript ) {
 		G_RtcwAiBuildAnimQuery( ent, st, state, moveType, extraFlags, &q );
@@ -762,7 +764,7 @@ static qboolean G_RtcwCanDropAiWeapon( rtcwAiChar_t charId, int weapon ) {
 static void G_RtcwAiWakeToCombat( gentity_t *ent, svRtcwAiState_t *st,
 	const svRtcwCharCache_t *cc, int enemyNum, qboolean playSightCallout )
 {
-	rtcwAnimState_t prevState = st->scriptState;
+	rtcwAnimState_t prevState = st->aiState;
 	int prevEventTime = ent->eventTime;
 
 	st->passive = qfalse;
@@ -777,7 +779,9 @@ static void G_RtcwAiWakeToCombat( gentity_t *ent, svRtcwAiState_t *st,
 	}
 
 	st->brainState = AI_BRAIN_COMBAT;
-	st->scriptState = RTCW_ASTATE_COMBAT;
+	st->aiState = RTCW_ASTATE_COMBAT;
+	st->animState = RTCW_ASTATE_COMBAT;
+	st->enemyNotVisibleTime = level.time;
 	st->nextBurstTime = level.time + 360;
 	st->scriptWaitForever = qfalse;
 	st->scriptWaitEndTime = 0;
@@ -1003,7 +1007,7 @@ static void G_RtcwAiPain( gentity_t *self, gentity_t *attacker, int damage ) {
 		int legsIdx = -1, torsoIdx = -1, durMs = 0;
 		char sndAlias[48];
 
-		G_RtcwAiBuildAnimQuery( self, st, st->scriptState, st->scriptMoveType, 0, &q );
+		G_RtcwAiBuildAnimQuery( self, st, st->animState, st->animMoveType, 0, &q );
 		if ( G_RtcwSelectEventAnim( cc->animScript, &cc->animTable, RTCW_AEVENT_PAIN, &q,
 			&legsIdx, &torsoIdx, &durMs, sndAlias, sizeof( sndAlias ) ) ) {
 			int clampDur = ( durMs > 650 ) ? 650 : durMs;
@@ -1761,7 +1765,7 @@ static void G_RtcwRunZombieBrain( gentity_t *ent, svRtcwAiState_t *st,
 		}
 		G_RtcwAiTurnTowardYaw( ent, st->idealYaw, def->yawSpeed * 0.8f, dt );
 		G_RtcwAiApplyLocomotionAnim( ent, st, cc,
-			( st->scriptState == RTCW_ASTATE_ALERT ) ? RTCW_ASTATE_ALERT : RTCW_ASTATE_RELAXED,
+			( st->aiState == RTCW_ASTATE_ALERT ) ? RTCW_ASTATE_ALERT : RTCW_ASTATE_RELAXED,
 			RTCW_AMOVE_IDLE, 0 );
 		return;
 	}
@@ -2011,6 +2015,30 @@ static qboolean G_RtcwGetAiWeaponProfile( int weapon, rtcwAiWeaponProfile_t *p )
 
 /*
 ==================
+G_RtcwAiCurrentAccuracy
+
+RTCW AICast_GetAccuracy: accuracy starts 0.2 below the aim_accuracy attribute
+when the enemy comes into view and climbs to 0.2 above it after a moment of
+continuous sight (1667 ms = RTCW's default g_gameskill 2 of GSKILL_MAX 3).
+==================
+*/
+#define RTCW_AI_ACC_VISTIME	1667.0f
+#define RTCW_AI_ACC_SCALE	0.4f
+
+static float G_RtcwAiCurrentAccuracy( const svRtcwAiState_t *st ) {
+	float seenMs = (float)( level.time - st->enemyNotVisibleTime );
+	float acc = st->aimAccuracy;
+
+	if ( seenMs > RTCW_AI_ACC_VISTIME ) {
+		acc += 0.5f * RTCW_AI_ACC_SCALE;
+	} else {
+		acc += RTCW_AI_ACC_SCALE * ( seenMs - 0.5f * RTCW_AI_ACC_VISTIME ) / RTCW_AI_ACC_VISTIME;
+	}
+	return Com_Clamp( 0.0f, 1.0f, acc );
+}
+
+/*
+==================
 G_RtcwRunHumanBrain
 
 wolfanim.script-driven alert/combat locomotion, German callouts, 3rd-person ranged
@@ -2029,6 +2057,7 @@ static void G_RtcwRunHumanBrain( gentity_t *ent, svRtcwAiState_t *st,
 	qboolean onGround = ( ent->s.groundEntityNum != ENTITYNUM_NONE );
 	rtcwAiWeaponProfile_t wprof;
 	qboolean hasGun = G_RtcwGetAiWeaponProfile( ent->s.weapon, &wprof );
+	int prevEnemy = st->enemyNum;
 
 	foundEnemy = G_RtcwAiFindBestEnemy( ent, st, 1450.0f );
 	if ( foundEnemy >= 0 ) {
@@ -2051,6 +2080,9 @@ static void G_RtcwRunHumanBrain( gentity_t *ent, svRtcwAiState_t *st,
 		hasLos = G_RtcwAiHasLineOfSight( ent, enemy );
 	} else {
 		ent->s.otherEntityNum = ENTITYNUM_NONE;
+	}
+	if ( !hasLos || foundEnemy != prevEnemy ) {
+		st->enemyNotVisibleTime = level.time;
 	}
 
 	if ( st->action == AI_ACT_MELEE_STRIKE ) {
@@ -2126,7 +2158,7 @@ static void G_RtcwRunHumanBrain( gentity_t *ent, svRtcwAiState_t *st,
 		}
 		G_RtcwAiTurnTowardYaw( ent, st->idealYaw, def->yawSpeed * 0.8f, dt );
 		G_RtcwAiApplyLocomotionAnim( ent, st, cc,
-			( st->scriptState == RTCW_ASTATE_ALERT ) ? RTCW_ASTATE_ALERT : RTCW_ASTATE_RELAXED,
+			( st->aiState == RTCW_ASTATE_ALERT ) ? RTCW_ASTATE_ALERT : RTCW_ASTATE_RELAXED,
 			RTCW_AMOVE_IDLE, 0 );
 		return;
 	}
@@ -2332,7 +2364,7 @@ static void G_RtcwRunHumanBrain( gentity_t *ent, svRtcwAiState_t *st,
 
 				if ( cc->animScript ) {
 					rtcwAnimQuery_t fq;
-					G_RtcwAiBuildAnimQuery( ent, st, RTCW_ASTATE_COMBAT, st->scriptMoveType, RTCW_ACOND_FIRING, &fq );
+					G_RtcwAiBuildAnimQuery( ent, st, RTCW_ASTATE_COMBAT, st->animMoveType, RTCW_ACOND_FIRING, &fq );
 					if ( G_RtcwSelectEventAnim( cc->animScript, &cc->animTable, RTCW_AEVENT_FIREWEAPON, &fq,
 						&fLegs, &fTorso, &fDur, fSnd, sizeof( fSnd ) ) ) {
 						if ( fLegs >= 0 && fLegs < cc->animTable.numAnims ) {
@@ -2368,10 +2400,18 @@ static void G_RtcwRunHumanBrain( gentity_t *ent, svRtcwAiState_t *st,
 				}
 
 				{
-					float accScale = 1.55f - 1.10f * st->aimAccuracy;
-					if ( accScale < 0.45f ) accScale = 0.45f;
-					else if ( accScale > 1.65f ) accScale = 1.65f;
-					G_FireAiWeapon( ent, muzzleOrg, aimAngles, wprof.spreadScale * accScale );
+					float acc, accScale;
+					if ( g_rtcwAiBalance.integer ) {
+						/* RTCW: weapon spread scales by ( 1 - accuracy ) * 2 on top of the aim miss */
+						acc = G_RtcwAiCurrentAccuracy( st );
+						accScale = ( 1.0f - acc ) * 2.0f;
+					} else {
+						acc = st->aimAccuracy;
+						accScale = 1.55f - 1.10f * st->aimAccuracy;
+						if ( accScale < 0.45f ) accScale = 0.45f;
+						else if ( accScale > 1.65f ) accScale = 1.65f;
+					}
+					G_FireAiWeapon( ent, muzzleOrg, aimAngles, wprof.spreadScale * accScale, acc );
 				}
 
 				if ( wprof.usesClips && st->clipAmmo > 0 ) {
@@ -2757,7 +2797,7 @@ static qboolean G_RtcwRunScriptedOverride( gentity_t *ent, svRtcwAiState_t *st,
 				}
 				if ( cc ) {
 					G_RtcwAiApplyLocomotionAnim( ent, st, cc,
-						st->scriptGoalWalk ? st->scriptState : RTCW_ASTATE_ALERT,
+						st->scriptGoalWalk ? st->aiState : RTCW_ASTATE_ALERT,
 						st->scriptGoalWalk ? RTCW_AMOVE_WALK : RTCW_AMOVE_RUN, 0 );
 				}
 			} else if ( onGround ) {
@@ -2821,7 +2861,7 @@ static qboolean G_RtcwRunScriptedOverride( gentity_t *ent, svRtcwAiState_t *st,
 		G_RtcwAiTurnTowardYaw( ent, st->idealYaw, def->yawSpeed, dt );
 		if ( cc ) {
 			G_RtcwAiApplyLocomotionAnim( ent, st, cc,
-				( st->scriptState == RTCW_ASTATE_ALERT ) ? RTCW_ASTATE_ALERT : RTCW_ASTATE_RELAXED,
+				( st->aiState == RTCW_ASTATE_ALERT ) ? RTCW_ASTATE_ALERT : RTCW_ASTATE_RELAXED,
 				RTCW_AMOVE_IDLE, 0 );
 		}
 		return qtrue;
@@ -3178,8 +3218,9 @@ static gentity_t *G_RtcwMaterializeCharacterOnEntity( gentity_t *ai,
 		st->friendly = friendly;
 		st->mapScripted = mapScripted;
 		st->brainState = AI_BRAIN_RELAXED;
-		st->scriptState = RTCW_ASTATE_RELAXED;
-		st->scriptMoveType = RTCW_AMOVE_IDLE;
+		st->aiState = RTCW_ASTATE_RELAXED;
+		st->animState = RTCW_ASTATE_RELAXED;
+		st->animMoveType = RTCW_AMOVE_IDLE;
 		st->idealYaw = angles[YAW];
 		st->enemyNum = -1;
 		st->leaderEntNum = -1;
@@ -3974,16 +4015,16 @@ qboolean G_RtcwAiScriptAction_StateType( gentity_t *ent, char *params ) {
 	pString = params;
 	token = COM_ParseExt( &pString, qfalse );
 	if ( !Q_stricmp( token, "alert" ) ) {
-		st->scriptState = RTCW_ASTATE_ALERT;
+		st->aiState = RTCW_ASTATE_ALERT;
 		if ( st->fovDeg < 160.0f ) {
 			st->fovDeg = 160.0f;
 		}
 	} else if ( !Q_stricmp( token, "relaxed" ) ) {
-		st->scriptState = RTCW_ASTATE_RELAXED;
+		st->aiState = RTCW_ASTATE_RELAXED;
 	} else if ( !Q_stricmp( token, "query" ) ) {
-		st->scriptState = RTCW_ASTATE_QUERY;
+		st->aiState = RTCW_ASTATE_QUERY;
 	} else if ( !Q_stricmp( token, "combat" ) ) {
-		st->scriptState = RTCW_ASTATE_COMBAT;
+		st->aiState = RTCW_ASTATE_COMBAT;
 	}
 	return qtrue;
 }
