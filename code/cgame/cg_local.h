@@ -1092,6 +1092,8 @@ typedef struct {
 	qhandle_t	sparkParticleShader;
 	qhandle_t	sparkFlareShader;
 	qhandle_t	lightningBoltShader;
+	qhandle_t	rtcwBloodCloudShader;
+	qhandle_t	loperGroundChargeShader;
 	qhandle_t	smokePuffShaderdirty;
 	qhandle_t	smokePuffShaderb1;
 	qhandle_t	smokePuffShaderb2;

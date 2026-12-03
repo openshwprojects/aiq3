@@ -14,6 +14,11 @@ and multi-part character metadata used by both qagame and cgame.
 /* entityState_t->generic1 marker for raw /spawn <modelpath> preview entities */
 #define RTCW_SPAWNMODEL_PREVIEW		0x41
 
+/* entityState_t->generic1 bitflags for ET_AI_CHARACTER */
+#define RTCW_AIFLAG_FRIENDLY		0x01
+#define RTCW_AIFLAG_ELECTRIC_ZAP	0x02
+#define RTCW_AIFLAG_GROUND_ZAP		0x04
+
 typedef enum {
 	RTCW_AICHAR_NONE = 0,
 	RTCW_AICHAR_LOPER,
@@ -56,6 +61,9 @@ typedef struct {
 	int				defaultHealth;
 	int				defaultWeapon;
 	rtcwAiTeam_t	defaultTeam;
+	float			runSpeed;
+	float			walkSpeed;
+	float			yawSpeed;
 	qboolean		isSkeletal;
 	qboolean		hasSpinner;
 	const char		*ambientLoopSound;
@@ -90,5 +98,6 @@ rtcwAiChar_t BG_RtcwFindAiCharByName( const char *name );
 
 qboolean BG_RtcwParseWolfAnimText( const char *text, rtcwWolfAnimTable_t *outTable );
 int BG_RtcwFindWolfAnimIndex( const rtcwWolfAnimTable_t *table, const char *animName );
+int BG_RtcwWolfAnimDurationMs( const rtcwAnimSpan_t *span );
 
 #endif

@@ -1938,6 +1938,15 @@ static qboolean CG_TeslaTargetOrigin( const centity_t *ctrav, int excludeEntNum,
 		return qtrue;
 	}
 
+	if ( es->eType == ET_AI_CHARACTER ) {
+		if ( es->generic1 & 1 ) {
+			return qfalse;
+		}
+		VectorCopy( ctrav->lerpOrigin, outPos );
+		outPos[2] += 18.0f;
+		return qtrue;
+	}
+
 	if ( es->eType == ET_PROP ) {
 		VectorCopy( ctrav->lerpOrigin, outPos );
 		outPos[2] += 14.0f;
@@ -3799,7 +3808,8 @@ static void CG_ShotgunPellet( vec3_t start, vec3_t end, int skipNum ) {
 		return;
 	}
 
-	if ( cg_entities[tr.entityNum].currentState.eType == ET_PLAYER ) {
+	if ( cg_entities[tr.entityNum].currentState.eType == ET_PLAYER
+		|| cg_entities[tr.entityNum].currentState.eType == ET_AI_CHARACTER ) {
 		CG_MissileHitPlayer( WP_SHOTGUN, tr.endpos, tr.plane.normal, tr.entityNum );
 	} else {
 		if ( tr.surfaceFlags & SURF_NOIMPACT ) {

@@ -13,6 +13,7 @@ or (at your option) any later version.
 
 #include "client.h"
 #include "cl_tour.h"
+#include "../game/bg_rtcw_ai.h"
 
 #define MAX_TOUR_WAYPOINTS 128
 
@@ -45,7 +46,7 @@ static float s_elapsedSec = 0.0f;
 static float s_wpTravelSec = 0.0f;
 static float s_bestDist2d = 1e9f;
 static float s_stuckTimer = 0.0f;
-static qboolean s_combatMode = qfalse;
+static int s_combatMode = 0;
 static float s_combatRange = 210.0f;
 static char s_finishCmd[256] = { 0 };
 
@@ -80,7 +81,7 @@ static void CL_TourClear_f( void )
 	s_wpTravelSec = 0.0f;
 	s_yawVel = 0.0f;
 	s_pitchVel = 0.0f;
-	s_combatMode = qfalse;
+	s_combatMode = 0;
 	s_combatRange = 210.0f;
 	s_finishCmd[0] = '\0';
 }
@@ -88,10 +89,10 @@ static void CL_TourClear_f( void )
 static void CL_TourCombat_f( void )
 {
 	if ( Cmd_Argc() < 2 ) {
-		Com_Printf( "usage: tour_combat <0|1> [preferredRange]\n" );
+		Com_Printf( "usage: tour_combat <0=off | 1=fight | 2=track_only> [preferredRange]\n" );
 		return;
 	}
-	s_combatMode = ( atoi( Cmd_Argv( 1 ) ) != 0 ) ? qtrue : qfalse;
+	s_combatMode = atoi( Cmd_Argv( 1 ) );
 	if ( Cmd_Argc() >= 3 ) {
 		s_combatRange = (float)atof( Cmd_Argv( 2 ) );
 		if ( s_combatRange < 60.0f ) {
@@ -199,7 +200,7 @@ static void CL_TourStart_f( void )
 static void CL_TourStop_f( void )
 {
 	s_tourActive = qfalse;
-	s_combatMode = qfalse;
+	s_combatMode = 0;
 }
 
 static qboolean CL_TourFindHostileTarget( const vec3_t eyePos, vec3_t outAimPos, float *outDist2d )
@@ -220,8 +221,14 @@ static qboolean CL_TourFindHostileTarget( const vec3_t eyePos, vec3_t outAimPos,
 		if ( es->eFlags & ( EF_DEAD | EF_NODRAW ) ) {
 			continue;
 		}
-		// Match live enemy players/bots (ET_PLAYER == 1)
-		if ( es->eType != 1 ) {
+		// Match live enemy players/bots or hostile RTCW AI characters
+		if ( es->eType == ET_PLAYER ) {
+			/* hostile player/bot */
+		} else if ( es->eType == ET_AI_CHARACTER ) {
+			if ( es->generic1 & RTCW_AIFLAG_FRIENDLY ) {
+				continue;
+			}
+		} else {
 			continue;
 		}
 
@@ -269,7 +276,7 @@ void CL_TourInit( void )
 void CL_TourShutdown( void )
 {
 	s_tourActive = qfalse;
-	s_combatMode = qfalse;
+	s_combatMode = 0;
 	Cmd_RemoveCommand( "tour_clear" );
 	Cmd_RemoveCommand( "tour_add" );
 	Cmd_RemoveCommand( "tour_wp_fire" );
@@ -338,7 +345,7 @@ void CL_TourApplyMove( usercmd_t *cmd, int frameMsec )
 			s_bestDist2d = 1e9f;
 			if ( s_curWaypoint >= s_numWaypoints ) {
 				s_tourActive = qfalse;
-				s_combatMode = qfalse;
+				s_combatMode = 0;
 				if ( s_finishCmd[0] ) {
 					Cbuf_AddText( va( "%s\n", s_finishCmd ) );
 				}
@@ -374,7 +381,7 @@ void CL_TourApplyMove( usercmd_t *cmd, int frameMsec )
 			cmd->rightmove = ClampChar( (int)strafe );
 
 			aimErr = fabsf( CL_TourAngleDelta( desiredWorldYaw, newWorldYaw ) );
-			if ( aimErr < 45.0f && targDist2d < 950.0f ) {
+			if ( s_combatMode == 1 && aimErr < 45.0f && targDist2d < 950.0f ) {
 				cmd->buttons |= BUTTON_ATTACK;
 			} else {
 				cmd->buttons &= ~BUTTON_ATTACK;

@@ -143,6 +143,21 @@ static void CG_Obituary( entityState_t *ent ) {
 	case MOD_TRIGGER_HURT:
 		message = "was in the wrong place";
 		break;
+	case MOD_LOPER_HIT:
+		message = "was clawed and electrocuted by a Loper";
+		break;
+	case MOD_LOPER_LEAP:
+		message = "was pounced on by a Loper";
+		break;
+	case MOD_LOPER_GROUND:
+		message = "was fried by a Loper's ground shock";
+		break;
+	case MOD_ZOMBIE_HIT:
+		message = "was struck down by a Zombie";
+		break;
+	case MOD_ZOMBIE_SPIRIT:
+		message = "had their soul drained by a Zombie spirit";
+		break;
 	default:
 		message = NULL;
 		break;

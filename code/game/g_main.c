@@ -483,6 +483,7 @@ void G_InitGame( int levelTime, int randomSeed, int restart ) {
 
 	// load RTCW map brush & player trigger scripts (.script, .ai, .sounds) if present
 	G_Script_ScriptLoad();
+	G_InitRtcwAiSystem();
 
 	// parse the key/value pairs and spawn gentities
 	G_SpawnEntitiesFromString();
@@ -1872,6 +1873,11 @@ void G_RunFrame( int levelTime ) {
 
 		if ( ent->s.eType == ET_MOVER ) {
 			G_RunMover( ent );
+			continue;
+		}
+
+		if ( ent->s.eType == ET_AI_CHARACTER ) {
+			G_RunRtcwAiCharacter( ent );
 			continue;
 		}
 

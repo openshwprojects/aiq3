@@ -1099,4 +1099,12 @@ void	trap_SnapVector( float *v );
 // g_props.c interactive prop helpers
 qboolean G_ThrowChair( gentity_t *ent, vec3_t dir, qboolean force );
 
+// g_rtcw_ai.c RTCW AI characters & smart /spawn
+void G_InitRtcwAiSystem( void );
+void G_RunRtcwAiCharacter( gentity_t *ent );
+void G_RtcwAiApplyKnockback( gentity_t *targ, const vec3_t dir, int knockback );
+qboolean G_IsRtcwFriendlyAi( const gentity_t *ent );
+void Cmd_Spawn_f( gentity_t *ent );
+void Cmd_SpawnClear_f( gentity_t *ent );
+
 

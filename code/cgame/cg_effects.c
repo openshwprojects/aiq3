@@ -500,6 +500,27 @@ void CG_Bleed( vec3_t origin, int entityNum ) {
 		return;
 	}
 
+	if ( !cgs.media.bloodExplosionShader && cgs.media.rtcwBloodCloudShader ) {
+		int i;
+		qboolean isZombie = ( entityNum >= 0 && entityNum < MAX_GENTITIES
+			&& cg_entities[entityNum].currentState.eType == ET_AI_CHARACTER
+			&& cg_entities[entityNum].currentState.modelindex == 4 );
+
+		for ( i = 0; i < 3; i++ ) {
+			vec3_t pOrg, pVel;
+			VectorSet( pOrg, origin[0] + crandom() * 4.0f, origin[1] + crandom() * 4.0f, origin[2] + crandom() * 4.0f );
+			VectorSet( pVel, crandom() * 28.0f, crandom() * 28.0f, 10.0f + crandom() * 24.0f );
+			if ( isZombie ) {
+				CG_SmokePuff( pOrg, pVel, 14.0f + random() * 8.0f, 0.36f, 0.30f, 0.24f, 0.80f,
+					420.0f, cg.time, 0, 0, cgs.media.rtcwBloodCloudShader );
+			} else {
+				CG_SmokePuff( pOrg, pVel, 13.0f + random() * 9.0f, 0.68f, 0.06f, 0.06f, 0.85f,
+					380.0f, cg.time, 0, 0, cgs.media.rtcwBloodCloudShader );
+			}
+		}
+		return;
+	}
+
 	ex = CG_AllocLocalEntity();
 	ex->leType = LE_EXPLOSION;
 

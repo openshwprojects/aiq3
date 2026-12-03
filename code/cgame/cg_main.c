@@ -1150,7 +1150,18 @@ static void CG_RegisterGraphics( void ) {
 
 	cgs.media.balloonShader = trap_R_RegisterShader( "sprites/balloon3" );
 
-	cgs.media.bloodExplosionShader = trap_R_RegisterShader( "bloodExplosion" );
+	if ( !cgs.isRtcw || trap_FS_FOpenFile( "models/weaphits/blood201.tga", NULL, FS_READ ) > 0 ) {
+		cgs.media.bloodExplosionShader = trap_R_RegisterShader( "bloodExplosion" );
+	}
+	if ( trap_FS_FOpenFile( "sprites/bloodCloud.tga", NULL, FS_READ ) > 0 ) {
+		cgs.media.rtcwBloodCloudShader = trap_R_RegisterShader( "bloodCloud" );
+	}
+	if ( trap_FS_FOpenFile( "sprites/loperGroundCharge.tga", NULL, FS_READ ) > 0 ) {
+		cgs.media.loperGroundChargeShader = trap_R_RegisterShader( "loperGroundCharge" );
+	}
+	if ( !cgs.media.lightningBoltShader && trap_FS_FOpenFile( "sprites/bolt1.tga", NULL, FS_READ ) > 0 ) {
+		cgs.media.lightningBoltShader = trap_R_RegisterShader( "lightningBolt" );
+	}
 
 	if ( !cgs.isRtcw || trap_FS_FOpenFile( "models/weaphits/boom01.md3", NULL, FS_READ ) > 0 ) {
 		cgs.media.bulletFlashModel = trap_R_RegisterModel("models/weaphits/bullet.md3");

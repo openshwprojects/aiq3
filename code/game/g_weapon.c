@@ -57,6 +57,10 @@ GAUNTLET
 ======================================================================
 */
 
+static qboolean G_IsFleshEntity( const gentity_t *ent ) {
+	return ( ent && ent->takedamage && ( ent->client || ent->s.eType == ET_AI_CHARACTER ) ) ? qtrue : qfalse;
+}
+
 void Weapon_Gauntlet( gentity_t *ent ) {
 	(void)ent;
 }
@@ -75,8 +79,9 @@ static void Weapon_RtcwKnife( gentity_t *ent ) {
 	if ( tr.fraction < 1.0f && !( tr.surfaceFlags & SURF_NOIMPACT ) ) {
 		traceEnt = &g_entities[tr.entityNum];
 		if ( traceEnt->takedamage ) {
+			qboolean fleshHit = G_IsFleshEntity( traceEnt );
 			G_Damage( traceEnt, ent, ent, forward, tr.endpos, (int)( 20 * s_quadFactor ), 0, MOD_RTCW_KNIFE );
-			if ( traceEnt->client ) {
+			if ( fleshHit ) {
 				tent = G_TempEntity( tr.endpos, EV_MISSILE_HIT );
 				tent->s.otherEntityNum = traceEnt->s.number;
 				tent->s.eventParm = DirToByte( tr.plane.normal );
@@ -122,7 +127,7 @@ qboolean CheckGauntletAttack( gentity_t *ent ) {
 	traceEnt = &g_entities[ tr.entityNum ];
 
 	// send blood impact
-	if ( traceEnt->takedamage && traceEnt->client ) {
+	if ( G_IsFleshEntity( traceEnt ) ) {
 		tent = G_TempEntity( tr.endpos, EV_MISSILE_HIT );
 		tent->s.otherEntityNum = traceEnt->s.number;
 		tent->s.eventParm = DirToByte( tr.plane.normal );
@@ -226,7 +231,7 @@ void Bullet_Fire (gentity_t *ent, float spread, int damage, int mod ) {
 		SnapVectorTowards( tr.endpos, muzzle );
 
 		// send bullet impact
-		if ( traceEnt->takedamage && traceEnt->client ) {
+		if ( G_IsFleshEntity( traceEnt ) ) {
 			tent = G_TempEntity( tr.endpos, EV_BULLET_HIT_FLESH );
 			tent->s.eventParm = traceEnt->s.number;
 			if( LogAccuracyHit( traceEnt, ent ) ) {
@@ -716,7 +721,7 @@ void Weapon_LightningFire( gentity_t *ent ) {
 			G_Damage( traceEnt, ent, ent, forward, tr.endpos, damage, 0, MOD_LIGHTNING);
 		}
 
-		if ( traceEnt->takedamage && traceEnt->client ) {
+		if ( G_IsFleshEntity( traceEnt ) ) {
 			tent = G_TempEntity( tr.endpos, EV_MISSILE_HIT );
 			tent->s.otherEntityNum = traceEnt->s.number;
 			tent->s.eventParm = DirToByte( tr.plane.normal );

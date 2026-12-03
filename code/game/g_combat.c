@@ -334,7 +334,12 @@ char	*modNames[] = {
 	"MOD_FG42",
 	"MOD_FG42SCOPE",
 	"MOD_PANZERFAUST",
-	"MOD_PANZERFAUST_SPLASH"
+	"MOD_PANZERFAUST_SPLASH",
+	"MOD_LOPER_HIT",
+	"MOD_LOPER_LEAP",
+	"MOD_LOPER_GROUND",
+	"MOD_ZOMBIE_HIT",
+	"MOD_ZOMBIE_SPIRIT"
 };
 
 #ifdef MISSIONPACK
@@ -953,6 +958,8 @@ void G_Damage( gentity_t *targ, gentity_t *inflictor, gentity_t *attacker,
 			targ->client->ps.pm_time = t;
 			targ->client->ps.pm_flags |= PMF_TIME_KNOCKBACK;
 		}
+	} else if ( knockback && targ->s.eType == ET_AI_CHARACTER && dir ) {
+		G_RtcwAiApplyKnockback( targ, dir, knockback );
 	}
 
 	// check for completely getting out of the damage
@@ -997,16 +1004,21 @@ void G_Damage( gentity_t *targ, gentity_t *inflictor, gentity_t *attacker,
 	}
 
 	// add to the attacker's hit counter (if the target isn't a general entity like a prox mine)
-	if ( attacker->client && client
-			&& targ != attacker && targ->health > 0
-			&& targ->s.eType != ET_MISSILE
-			&& targ->s.eType != ET_GENERAL) {
-		if ( OnSameTeam( targ, attacker ) ) {
-			attacker->client->ps.persistant[PERS_HITS]--;
-		} else {
-			attacker->client->ps.persistant[PERS_HITS]++;
+	if ( attacker && attacker->client && targ != attacker && targ->health > 0 ) {
+		if ( client && targ->s.eType != ET_MISSILE && targ->s.eType != ET_GENERAL ) {
+			if ( OnSameTeam( targ, attacker ) ) {
+				attacker->client->ps.persistant[PERS_HITS]--;
+			} else {
+				attacker->client->ps.persistant[PERS_HITS]++;
+			}
+			attacker->client->ps.persistant[PERS_ATTACKEE_ARMOR] = (targ->health<<8)|(client->ps.stats[STAT_ARMOR]);
+		} else if ( targ->s.eType == ET_AI_CHARACTER ) {
+			if ( G_IsRtcwFriendlyAi( targ ) ) {
+				attacker->client->ps.persistant[PERS_HITS]--;
+			} else {
+				attacker->client->ps.persistant[PERS_HITS]++;
+			}
 		}
-		attacker->client->ps.persistant[PERS_ATTACKEE_ARMOR] = (targ->health<<8)|(client->ps.stats[STAT_ARMOR]);
 	}
 
 	// always give half damage if hurting self

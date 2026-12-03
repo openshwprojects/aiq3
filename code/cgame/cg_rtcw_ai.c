@@ -3,8 +3,8 @@
 Copyright (C) 1999-2010 id Software LLC, a ZeniMax Media company.
 
 Client-side multi-part RTCW character (.mds skeletal body + .mdc head,
-spinner, and skin-driven accessories) registration and rendering, plus
-automatic default .skin resolution for /spawn raw model previews.
+spinner, and skin-driven accessories) registration, wolfanim.cfg lerpFrame
+interpolation, footsteps, eye blinks, and Loper dynamic lightning effects.
 ===========================================================================
 */
 #include "cg_local.h"
@@ -12,6 +12,7 @@ automatic default .skin resolution for /spawn raw model previews.
 
 #define RTCW_LOPER_SPINNER_SPEED	0.3f
 #define RTCW_MAX_CHAR_ACCS			6
+#define RTCW_LOPER_MAX_BOLTS		12
 
 typedef struct {
 	qhandle_t		model;
@@ -30,11 +31,57 @@ typedef struct {
 	int						numAccs;
 	cgRtcwAccAttachment_t	accs[RTCW_MAX_CHAR_ACCS];
 	rtcwWolfAnimTable_t		animTable;
+	int						idxLegsWalk;
+	int						idxLegsRun;
+	int						idxLegsBack;
+	sfxHandle_t				sfxLoperClank[4];
+	sfxHandle_t				sfxLoperStep[4];
+	sfxHandle_t				sfxZap[3];
+	sfxHandle_t				sfxElectrocute;
 } cgRtcwCharMedia_t;
 
-static cgRtcwCharMedia_t s_cgRtcwCharMedia[RTCW_AICHAR_COUNT];
-static byte s_cgPreviewSkinChecked[MAX_MODELS];
-static qhandle_t s_cgPreviewSkins[MAX_MODELS];
+typedef struct {
+	qboolean	initialized;
+	int			animCode;
+	int			frame;
+	int			frameTime;
+	int			oldFrame;
+	int			oldFrameTime;
+	float		backlerp;
+} cgRtcwAnimTrack_t;
+
+typedef struct {
+	int					trailMarker;
+	int					charId;
+	cgRtcwAnimTrack_t	legs;
+	cgRtcwAnimTrack_t	torso;
+	int					lastStepFrame;
+	float				spinnerAngle;
+	int					lastRenderTime;
+	int					nextBlinkTime;
+	int					blinkEndTime;
+	vec3_t				boltPoints[RTCW_LOPER_MAX_BOLTS];
+	int					boltTimes[RTCW_LOPER_MAX_BOLTS];
+	int					nextBoltSoundTime;
+	int					lastGroundChargeTime;
+	int					groundValidTime;
+	int					groundToggle;
+} cgRtcwAiEntState_t;
+
+static cgRtcwCharMedia_t	s_cgRtcwCharMedia[RTCW_AICHAR_COUNT];
+static cgRtcwAiEntState_t	s_cgRtcwAiEnts[MAX_GENTITIES];
+static byte					s_cgPreviewSkinChecked[MAX_MODELS];
+static qhandle_t			s_cgPreviewSkins[MAX_MODELS];
+
+static sfxHandle_t CG_RtcwRegisterSoundIfExists( const char *qpath ) {
+	if ( !qpath || !qpath[0] ) {
+		return 0;
+	}
+	if ( trap_FS_FOpenFile( qpath, NULL, FS_READ ) <= 0 ) {
+		return 0;
+	}
+	return trap_S_RegisterSound( qpath, qfalse );
+}
 
 static qboolean CG_RtcwReadTextFile( const char *qpath, char *outBuf, int outBufSize ) {
 	fileHandle_t f;
@@ -82,7 +129,6 @@ static void CG_RtcwParseSkinAccessories( const char *modelDir, const char *skinP
 		if ( !tok[0] ) {
 			break;
 		}
-		/* strip trailing comma when written as "md3_hat, ..." without space */
 		Q_strncpyz( key, tok, sizeof( key ) );
 		{
 			char *comma = strchr( key, ',' );
@@ -148,6 +194,7 @@ static const cgRtcwCharMedia_t *CG_RtcwEnsureCharMedia( int charId ) {
 	cgRtcwCharMedia_t *media;
 	static char s_animBuf[24576];
 	char path[MAX_QPATH];
+	int i;
 
 	def = BG_RtcwGetAiCharDef( charId );
 	if ( !def ) {
@@ -159,6 +206,9 @@ static const cgRtcwCharMedia_t *CG_RtcwEnsureCharMedia( int charId ) {
 		return media->valid ? media : NULL;
 	}
 	media->attempted = qtrue;
+	media->idxLegsWalk = -1;
+	media->idxLegsRun = -1;
+	media->idxLegsBack = -1;
 
 	if ( def->isSkeletal ) {
 		Com_sprintf( path, sizeof( path ), "models/players/%s/body.mds", def->modelDir );
@@ -186,7 +236,25 @@ static const cgRtcwCharMedia_t *CG_RtcwEnsureCharMedia( int charId ) {
 
 		Com_sprintf( path, sizeof( path ), "models/players/%s/wolfanim.cfg", def->modelDir );
 		if ( CG_RtcwReadTextFile( path, s_animBuf, sizeof( s_animBuf ) ) ) {
-			BG_RtcwParseWolfAnimText( s_animBuf, &media->animTable );
+			if ( BG_RtcwParseWolfAnimText( s_animBuf, &media->animTable ) ) {
+				media->idxLegsWalk = BG_RtcwFindWolfAnimIndex( &media->animTable, "legs_walk" );
+				media->idxLegsRun = BG_RtcwFindWolfAnimIndex( &media->animTable, "legs_run" );
+				media->idxLegsBack = BG_RtcwFindWolfAnimIndex( &media->animTable, "legs_back" );
+			}
+		}
+
+		if ( charId == RTCW_AICHAR_LOPER ) {
+			for ( i = 0; i < 4; i++ ) {
+				Com_sprintf( path, sizeof( path ), "sound/player/footsteps/loper/clank%d.wav", i + 1 );
+				media->sfxLoperClank[i] = CG_RtcwRegisterSoundIfExists( path );
+				Com_sprintf( path, sizeof( path ), "sound/player/footsteps/loper/step%d.wav", i + 1 );
+				media->sfxLoperStep[i] = CG_RtcwRegisterSoundIfExists( path );
+			}
+			for ( i = 0; i < 3; i++ ) {
+				Com_sprintf( path, sizeof( path ), "sound/world/electzap%d.wav", i + 1 );
+				media->sfxZap[i] = CG_RtcwRegisterSoundIfExists( path );
+			}
+			media->sfxElectrocute = CG_RtcwRegisterSoundIfExists( "sound/world/electrocute.wav" );
 		}
 
 		media->valid = ( media->bodyModel != 0 ) ? qtrue : qfalse;
@@ -226,15 +294,337 @@ void CG_RtcwResetPreviewSkins( void ) {
 	Com_Memset( s_cgPreviewSkinChecked, 0, sizeof( s_cgPreviewSkinChecked ) );
 	Com_Memset( s_cgPreviewSkins, 0, sizeof( s_cgPreviewSkins ) );
 	Com_Memset( s_cgRtcwCharMedia, 0, sizeof( s_cgRtcwCharMedia ) );
+	Com_Memset( s_cgRtcwAiEnts, 0, sizeof( s_cgRtcwAiEnts ) );
+}
+
+/*
+==================
+CG_RtcwAdvanceAnimTrack
+
+Smoothly advances a wolfanim.cfg frame span with loop wrapping, one-shot end clamping,
+and toggle-bit restart blending.
+==================
+*/
+static void CG_RtcwAdvanceAnimTrack( cgRtcwAnimTrack_t *track, const rtcwWolfAnimTable_t *table,
+	int animCode, int fallbackFrame )
+{
+	int animIdx = animCode & RTCW_AI_ANIM_MASK;
+	const rtcwAnimSpan_t *span = NULL;
+	int stepLerp;
+
+	if ( table && table->valid && animIdx >= 0 && animIdx < table->numAnims ) {
+		span = &table->anims[animIdx];
+	}
+
+	if ( !span || span->numFrames <= 0 ) {
+		int f = ( span && span->firstFrame >= 0 ) ? span->firstFrame : fallbackFrame;
+		track->initialized = qtrue;
+		track->animCode = animCode;
+		track->frame = f;
+		track->oldFrame = f;
+		track->frameTime = cg.time;
+		track->oldFrameTime = cg.time;
+		track->backlerp = 0.0f;
+		return;
+	}
+
+	stepLerp = ( span->frameLerp >= 15 ) ? span->frameLerp : 66;
+
+	if ( !track->initialized ) {
+		track->initialized = qtrue;
+		track->animCode = animCode;
+		track->frame = span->firstFrame;
+		track->oldFrame = span->firstFrame;
+		track->oldFrameTime = cg.time;
+		track->frameTime = cg.time + stepLerp;
+		track->backlerp = 0.0f;
+		return;
+	}
+
+	/* Detect animation change or toggle-bit restart */
+	if ( track->animCode != animCode ) {
+		track->animCode = animCode;
+		track->oldFrame = track->frame;
+		track->oldFrameTime = cg.time;
+		track->frame = span->firstFrame;
+		track->frameTime = cg.time + stepLerp;
+	} else if ( cg.time >= track->frameTime ) {
+		int nSteps = ( cg.time - track->frameTime ) / stepLerp + 1;
+		int relFrame = ( track->frame - span->firstFrame ) + nSteps;
+
+		track->oldFrame = track->frame;
+		track->oldFrameTime = track->frameTime;
+		track->frameTime += nSteps * stepLerp;
+		if ( track->frameTime < cg.time ) {
+			track->frameTime = cg.time + stepLerp;
+		}
+
+		if ( relFrame >= span->numFrames ) {
+			if ( span->loopFrames > 0 ) {
+				int loopLen = ( span->loopFrames <= span->numFrames ) ? span->loopFrames : span->numFrames;
+				int loopStart = span->numFrames - loopLen;
+				relFrame = loopStart + ( ( relFrame - loopStart ) % loopLen );
+			} else {
+				relFrame = span->numFrames - 1;
+			}
+		}
+		track->frame = span->firstFrame + relFrame;
+	}
+
+	if ( track->frame == track->oldFrame || track->frameTime <= track->oldFrameTime ) {
+		track->backlerp = 0.0f;
+	} else {
+		track->backlerp = 1.0f - (float)( cg.time - track->oldFrameTime ) / (float)( track->frameTime - track->oldFrameTime );
+		if ( track->backlerp < 0.0f ) {
+			track->backlerp = 0.0f;
+		} else if ( track->backlerp > 1.0f ) {
+			track->backlerp = 1.0f;
+		}
+	}
+}
+
+static void CG_RtcwCheckFootsteps( centity_t *cent, cgRtcwAiEntState_t *st, const cgRtcwCharMedia_t *media ) {
+	int animIdx;
+	const rtcwAnimSpan_t *span;
+	int rel;
+	int strike1, strike2;
+
+	if ( !cg_footsteps.integer || cg_paused.integer || !media->animTable.valid ) {
+		return;
+	}
+	if ( cent->currentState.eFlags & EF_DEAD ) {
+		return;
+	}
+	if ( cent->currentState.groundEntityNum == ENTITYNUM_NONE ) {
+		return;
+	}
+
+	animIdx = st->legs.animCode & RTCW_AI_ANIM_MASK;
+	if ( animIdx != media->idxLegsWalk && animIdx != media->idxLegsRun && animIdx != media->idxLegsBack ) {
+		st->lastStepFrame = -1;
+		return;
+	}
+	if ( st->legs.frame == st->lastStepFrame ) {
+		return;
+	}
+	st->lastStepFrame = st->legs.frame;
+
+	span = &media->animTable.anims[animIdx];
+	if ( span->numFrames < 4 ) {
+		return;
+	}
+	rel = st->legs.frame - span->firstFrame;
+	strike1 = span->numFrames / 4;
+	strike2 = ( span->numFrames * 3 ) / 4;
+
+	if ( rel == strike1 || rel == strike2 ) {
+		if ( cent->currentState.modelindex == RTCW_AICHAR_LOPER ) {
+			sfxHandle_t clank = media->sfxLoperClank[rand() & 3];
+			sfxHandle_t step = media->sfxLoperStep[rand() & 3];
+			if ( clank ) {
+				trap_S_StartSound( NULL, cent->currentState.number, CHAN_BODY, clank );
+			} else if ( step ) {
+				trap_S_StartSound( NULL, cent->currentState.number, CHAN_BODY, step );
+			}
+		} else {
+			trap_S_StartSound( NULL, cent->currentState.number, CHAN_BODY,
+				cgs.media.footsteps[FOOTSTEP_NORMAL][rand() & 3] );
+		}
+	}
+}
+
+static qboolean CG_RtcwGetRefTagWorldPos( const refEntity_t *parent, const char *tagName, vec3_t outPos ) {
+	orientation_t lerped;
+	int i;
+
+	if ( trap_R_LerpTagEntity( &lerped, parent, tagName, 0 ) < 0 ) {
+		VectorCopy( parent->origin, outPos );
+		return qfalse;
+	}
+
+	VectorCopy( parent->origin, outPos );
+	for ( i = 0; i < 3; i++ ) {
+		VectorMA( outPos, lerped.origin[i], parent->axis[i], outPos );
+	}
+	return qtrue;
+}
+
+/*
+==================
+CG_RtcwAddLoperEffects
+
+Port of RTCW Loper chest-coil dynamic lightning arcs, player electrocution arcs,
+and ground electrical discharge marks/lights/camera shake.
+==================
+*/
+static void CG_RtcwAddLoperEffects( centity_t *cent, cgRtcwAiEntState_t *st,
+	const cgRtcwCharMedia_t *media, const refEntity_t *body )
+{
+	const entityState_t *es = &cent->currentState;
+	qhandle_t boltShader;
+	vec3_t tagPos, c;
+	float colTake, maxDist;
+	int numBolts;
+	int pointTests = 0;
+	int i, j;
+	qboolean directZap;
+	qboolean groundZap;
+
+	if ( es->eFlags & EF_DEAD ) {
+		return;
+	}
+
+	boltShader = cgs.media.lightningBoltShader ? cgs.media.lightningBoltShader : cgs.media.lightningShader;
+	if ( !boltShader ) {
+		return;
+	}
+
+	directZap = ( es->generic1 & RTCW_AIFLAG_ELECTRIC_ZAP ) ? qtrue : qfalse;
+	groundZap = ( es->generic1 & RTCW_AIFLAG_GROUND_ZAP ) ? qtrue : qfalse;
+
+	if ( groundZap ) {
+		maxDist = 235.0f;
+		numBolts = RTCW_LOPER_MAX_BOLTS;
+	} else {
+		maxDist = 112.0f;
+		numBolts = RTCW_LOPER_MAX_BOLTS / 3;
+	}
+
+	if ( !CG_RtcwGetRefTagWorldPos( body, "tag_spinner", tagPos ) ) {
+		VectorCopy( cent->lerpOrigin, tagPos );
+		tagPos[2] += 28.0f;
+	}
+
+	colTake = 0.8f - (float)fabs( sin( (double)cg.time * 0.012 ) ) * 0.3f;
+	c[0] = 1.0f - colTake;
+	c[1] = 1.0f - 0.7f * colTake;
+	c[2] = 1.0f;
+	trap_R_AddLightToScene( tagPos,
+		110.0f * ( 2.2f + ( 1.0f + (float)sin( (double)cg.time * 0.015 ) ) * 0.25f ),
+		c[0], c[1], c[2] );
+
+	for ( i = 0; i < numBolts; i++ ) {
+		if ( directZap && ( !st->boltTimes[i] || st->boltTimes[i] > cg.time
+			|| st->boltTimes[i] < cg.time - 55
+			|| Distance( cent->lerpOrigin, st->boltPoints[i] ) > maxDist * 1.8f ) ) {
+			vec3_t targOrg;
+
+			if ( es->otherEntityNum >= 0 && es->otherEntityNum < MAX_GENTITIES
+				&& cg.snap && es->otherEntityNum != cg.snap->ps.clientNum
+				&& cg_entities[es->otherEntityNum].currentValid ) {
+				VectorCopy( cg_entities[es->otherEntityNum].lerpOrigin, targOrg );
+			} else if ( cg.snap ) {
+				VectorCopy( cg.snap->ps.origin, targOrg );
+			} else {
+				VectorCopy( cent->lerpOrigin, targOrg );
+			}
+
+			VectorSet( st->boltPoints[i],
+				targOrg[0] + 12.0f * crandom(),
+				targOrg[1] + 12.0f * crandom(),
+				targOrg[2] + 24.0f * crandom() );
+			st->boltTimes[i] = cg.time - ( rand() % 80 );
+
+			if ( st->nextBoltSoundTime < cg.time && media->sfxElectrocute ) {
+				trap_S_StartSound( st->boltPoints[i], ENTITYNUM_WORLD, CHAN_AUTO, media->sfxElectrocute );
+				st->nextBoltSoundTime = cg.time + 140;
+			}
+		} else if ( !st->boltTimes[i] || st->boltTimes[i] > cg.time
+			|| st->boltTimes[i] < cg.time - 200
+			|| Distance( cent->lerpOrigin, st->boltPoints[i] ) > maxDist ) {
+			if ( es->groundEntityNum == ENTITYNUM_NONE && !groundZap ) {
+				continue;
+			}
+
+			for ( j = 0; j < 10; j++ ) {
+				vec3_t testPos;
+				trace_t tr;
+
+				VectorSet( testPos,
+					cent->lerpOrigin[0] + maxDist * crandom(),
+					cent->lerpOrigin[1] + maxDist * crandom(),
+					cent->lerpOrigin[2] + maxDist * ( crandom() - 0.55f ) );
+				CG_Trace( &tr, tagPos, NULL, NULL, testPos, es->number, MASK_SOLID );
+				if ( tr.fraction < 1.0f && !( tr.surfaceFlags & SURF_SKY ) ) {
+					st->boltTimes[i] = cg.time - ( rand() % 95 );
+					VectorCopy( tr.endpos, st->boltPoints[i] );
+					if ( st->nextBoltSoundTime < cg.time ) {
+						sfxHandle_t zSfx = media->sfxZap[rand() % 3];
+						if ( zSfx ) {
+							trap_S_StartSound( tr.endpos, ENTITYNUM_WORLD, CHAN_AUTO, zSfx );
+						}
+						st->nextBoltSoundTime = cg.time + ( groundZap ? 95 : 320 );
+					}
+					break;
+				}
+				if ( pointTests++ > 18 ) {
+					j = 10;
+					break;
+				}
+			}
+			if ( j == 10 ) {
+				continue;
+			}
+		}
+
+		if ( Distance( cent->lerpOrigin, st->boltPoints[i] ) <= maxDist * ( directZap ? 2.0f : 1.05f ) ) {
+			CG_DynamicLightningBolt( boltShader, tagPos, st->boltPoints[i],
+				groundZap ? 2 : 1,
+				( groundZap ? 28.0f : 22.0f ) + 10.0f * random(),
+				directZap ? qfalse : qtrue,
+				1.0f, 0, i * i * 2 + es->number * 7 );
+		}
+	}
+
+	/* Ground electrical coil discharge decal, flash, and tremor */
+	if ( groundZap ) {
+		st->groundValidTime = cg.time;
+		if ( !cg_paused.integer ) {
+			CG_StartShakeCamera( 0.08f, 180, cent->lerpOrigin, 520.0f );
+		}
+	}
+
+	if ( st->groundValidTime > 0 ) {
+		int remain = 400 - ( cg.time - st->groundValidTime );
+		if ( remain <= 0 ) {
+			st->groundValidTime = 0;
+		} else {
+			float alpha = (float)remain / 400.0f;
+			trap_R_AddLightToScene( cent->lerpOrigin, 420.0f * alpha, 0.35f * alpha, 0.65f * alpha, 1.0f * alpha );
+
+			if ( groundZap && cgs.media.loperGroundChargeShader
+				&& st->lastGroundChargeTime < cg.time - 45 ) {
+				static vec3_t upDir = { 0.0f, 0.0f, 1.0f };
+				vec3_t markOrg;
+				float rCol = 1.0f, gCol = 1.0f, bCol = 1.0f;
+
+				VectorCopy( cent->lerpOrigin, markOrg );
+				markOrg[2] -= 22.0f;
+				st->groundToggle ^= 1;
+				if ( st->groundToggle ) {
+					rCol = 0.35f;
+					gCol = 0.65f;
+					bCol = 1.0f;
+				}
+				CG_ImpactMark( cgs.media.loperGroundChargeShader, markOrg, upDir,
+					random() * 360.0f, rCol, gCol, bCol, alpha, qtrue,
+					( 0.55f + 0.45f * random() ) * 145.0f, qtrue );
+				st->lastGroundChargeTime = cg.time;
+			}
+		}
+	}
 }
 
 void CG_RtcwAiCharacter( centity_t *cent ) {
 	const entityState_t *es;
 	const cgRtcwCharMedia_t *media;
+	cgRtcwAiEntState_t *st;
 	refEntity_t body;
 	refEntity_t head;
 	refEntity_t acc;
 	vec3_t lightOrigin;
+	int entNum;
+	int dtMs;
 	int i;
 
 	es = &cent->currentState;
@@ -242,10 +632,31 @@ void CG_RtcwAiCharacter( centity_t *cent ) {
 		return;
 	}
 
+	entNum = es->number;
+	if ( entNum < 0 || entNum >= MAX_GENTITIES ) {
+		return;
+	}
+
 	media = CG_RtcwEnsureCharMedia( es->modelindex );
 	if ( !media || !media->bodyModel ) {
 		return;
 	}
+
+	st = &s_cgRtcwAiEnts[entNum];
+	if ( st->trailMarker != cent->trailTime || st->charId != es->modelindex ) {
+		Com_Memset( st, 0, sizeof( *st ) );
+		st->trailMarker = cent->trailTime;
+		st->charId = es->modelindex;
+		st->lastStepFrame = -1;
+		st->lastRenderTime = cg.time;
+		st->nextBlinkTime = cg.time + 1500 + ( rand() % 2500 );
+	}
+
+	dtMs = cg.time - st->lastRenderTime;
+	if ( dtMs < 0 || dtMs > 500 ) {
+		dtMs = 0;
+	}
+	st->lastRenderTime = cg.time;
 
 	VectorCopy( cent->lerpOrigin, lightOrigin );
 	lightOrigin[2] += 16.0f;
@@ -259,26 +670,27 @@ void CG_RtcwAiCharacter( centity_t *cent ) {
 	VectorCopy( cent->lerpOrigin, body.origin );
 	VectorCopy( cent->lerpOrigin, body.oldorigin );
 	AnglesToAxis( cent->lerpAngles, body.axis );
-	AxisClear( body.torsoAxis );
 
-	body.frame = es->frame ? es->frame : media->animTable.baseFrame;
-	if ( media->animTable.valid ) {
-		int legsIdx = es->time & RTCW_AI_ANIM_MASK;
-		int torsoIdx = es->time2 & RTCW_AI_ANIM_MASK;
-		if ( legsIdx >= 0 && legsIdx < media->animTable.numAnims ) {
-			body.frame = media->animTable.anims[legsIdx].firstFrame;
-		}
-		body.torsoFrame = body.frame;
-		if ( torsoIdx >= 0 && torsoIdx < media->animTable.numAnims ) {
-			body.torsoFrame = media->animTable.anims[torsoIdx].firstFrame;
-		}
+	if ( !( es->eFlags & EF_DEAD ) && ( es->angles2[PITCH] != 0.0f || es->angles2[YAW] != 0.0f ) ) {
+		vec3_t tAngles;
+		VectorSet( tAngles, es->angles2[PITCH], es->angles2[YAW], 0.0f );
+		AnglesToAxis( tAngles, body.torsoAxis );
 	} else {
-		body.torsoFrame = body.frame;
+		AxisClear( body.torsoAxis );
 	}
-	body.oldframe = body.frame;
-	body.backlerp = 0.0f;
-	body.oldTorsoFrame = body.torsoFrame;
-	body.torsoBacklerp = 0.0f;
+
+	CG_RtcwAdvanceAnimTrack( &st->legs, &media->animTable, es->time,
+		es->frame ? es->frame : media->animTable.baseFrame );
+	CG_RtcwAdvanceAnimTrack( &st->torso, &media->animTable, es->time2, st->legs.frame );
+
+	body.frame = st->legs.frame;
+	body.oldframe = st->legs.oldFrame;
+	body.backlerp = st->legs.backlerp;
+	body.torsoFrame = st->torso.frame;
+	body.oldTorsoFrame = st->torso.oldFrame;
+	body.torsoBacklerp = st->torso.backlerp;
+
+	CG_RtcwCheckFootsteps( cent, st, media );
 
 	trap_R_AddRefEntityToScene( &body );
 
@@ -288,6 +700,17 @@ void CG_RtcwAiCharacter( centity_t *cent ) {
 		head.hModel = media->headModel;
 		head.customSkin = media->headSkin;
 		head.renderfx = RF_LIGHTING_ORIGIN;
+		if ( es->eFlags & EF_DEAD ) {
+			head.renderfx |= RF_BLINK;
+		} else {
+			if ( cg.time >= st->nextBlinkTime ) {
+				st->blinkEndTime = cg.time + 130;
+				st->nextBlinkTime = cg.time + 2600 + ( rand() % 3200 );
+			}
+			if ( cg.time < st->blinkEndTime ) {
+				head.renderfx |= RF_BLINK;
+			}
+		}
 		VectorCopy( lightOrigin, head.lightingOrigin );
 		AxisClear( head.axis );
 		CG_PositionRotatedEntityOnTag( &head, &body, body.hModel, "tag_head" );
@@ -298,13 +721,16 @@ void CG_RtcwAiCharacter( centity_t *cent ) {
 
 	if ( media->spinnerModel ) {
 		vec3_t spinAngles;
+		if ( !( es->eFlags & EF_DEAD ) && !cg_paused.integer ) {
+			st->spinnerAngle = AngleNormalize360( st->spinnerAngle - (float)dtMs * RTCW_LOPER_SPINNER_SPEED );
+		}
 		Com_Memset( &acc, 0, sizeof( acc ) );
 		acc.reType = RT_MODEL;
 		acc.hModel = media->spinnerModel;
 		acc.renderfx = RF_LIGHTING_ORIGIN;
 		VectorCopy( lightOrigin, acc.lightingOrigin );
 		VectorClear( spinAngles );
-		spinAngles[YAW] = -( (float)cg.time * RTCW_LOPER_SPINNER_SPEED );
+		spinAngles[YAW] = st->spinnerAngle;
 		AnglesToAxis( spinAngles, acc.axis );
 		CG_PositionRotatedEntityOnTag( &acc, &body, body.hModel, "tag_spinner" );
 		trap_R_AddRefEntityToScene( &acc );
@@ -327,5 +753,9 @@ void CG_RtcwAiCharacter( centity_t *cent ) {
 		AxisClear( acc.axis );
 		CG_PositionEntityOnTag( &acc, parentRef, parentRef->hModel, (char *)media->accs[i].tagName );
 		trap_R_AddRefEntityToScene( &acc );
+	}
+
+	if ( es->modelindex == RTCW_AICHAR_LOPER ) {
+		CG_RtcwAddLoperEffects( cent, st, media, &body );
 	}
 }
