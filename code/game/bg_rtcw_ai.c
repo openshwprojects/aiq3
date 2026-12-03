@@ -27,7 +27,7 @@ static const rtcwAiCharDef_t s_rtcwAiCharDefs[RTCW_AICHAR_COUNT] = {
 		100, WP_MP40, RTCW_AITEAM_NAZI, 220.0f, 90.0f, 200.0f, qtrue, qfalse, NULL
 	},
 	{
-		RTCW_AICHAR_AMERICAN, "ai_american", "american", "Allied Soldier", "american", "default",
+		RTCW_AICHAR_AMERICAN, "ai_american", "american", "Allied Soldier", "bj2", "default",
 		{ -16.0f, -16.0f, -24.0f }, { 16.0f, 16.0f, 48.0f },
 		100, WP_THOMPSON, RTCW_AITEAM_ALLIES, 220.0f, 90.0f, 200.0f, qtrue, qfalse, NULL
 	},
@@ -62,14 +62,14 @@ static const rtcwAiCharDef_t s_rtcwAiCharDefs[RTCW_AICHAR_COUNT] = {
 		100, WP_MP40, RTCW_AITEAM_ALLIES, 220.0f, 90.0f, 200.0f, qtrue, qfalse, NULL
 	},
 	{
-		RTCW_AICHAR_CIVILIAN, "ai_civilian", "civilian", "Civilian", "civilian", "default",
+		RTCW_AICHAR_CIVILIAN, "ai_civilian", "civilian", "Civilian", "mechanic", "default",
 		{ -16.0f, -16.0f, -24.0f }, { 16.0f, 16.0f, 48.0f },
 		80, WP_LUGER, RTCW_AITEAM_NEUTRAL, 200.0f, 85.0f, 180.0f, qtrue, qfalse, NULL
 	},
 	{
 		RTCW_AICHAR_SUPERSOLDIER, "ai_supersoldier", "supersoldier", "Super Soldier", "supersoldier", "default",
 		{ -32.0f, -32.0f, -24.0f }, { 32.0f, 32.0f, 64.0f },
-		800, WP_VENOM, RTCW_AITEAM_NAZI, 170.0f, 80.0f, 160.0f, qtrue, qfalse, NULL
+		450, WP_VENOM, RTCW_AITEAM_NAZI, 170.0f, 90.0f, 160.0f, qtrue, qfalse, NULL
 	},
 	{
 		RTCW_AICHAR_STIMSOLDIER_DUAL, "ai_stimsoldier_dual", "stimsoldier", "Stim Soldier", "stim", "default",

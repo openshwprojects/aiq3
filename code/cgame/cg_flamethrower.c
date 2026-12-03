@@ -179,6 +179,12 @@ void CG_InitFlameChunks( void ) {
 	}
 }
 
+void CG_EnsureFlameChunksInitialized( void ) {
+	if ( !initFlameChunks ) {
+		CG_InitFlameChunks();
+	}
+}
+
 static flameChunk_t *CG_SpawnFlameChunk( flameChunk_t *headFlameChunk ) {
 	flameChunk_t *f;
 

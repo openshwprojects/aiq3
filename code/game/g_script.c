@@ -91,7 +91,8 @@ static void G_ParseSoundScriptFile( const char *filename ) {
 				depth--;
 			} else if ( depth == 1 && !Q_stricmp( token, "sound" ) ) {
 				token = COM_ParseExt( &p, qfalse );
-				if ( token[0] && numCurWavs < MAX_SOUND_SCRIPT_VARIANTS ) {
+				if ( token[0] && numCurWavs < MAX_SOUND_SCRIPT_VARIANTS
+					&& !Q_stristr( token, "blank.wav" ) ) {
 					if ( trap_FS_FOpenFile( token, NULL, FS_READ ) > 0 ) {
 						Q_strncpyz( curWavs[numCurWavs++], token, MAX_QPATH );
 					}

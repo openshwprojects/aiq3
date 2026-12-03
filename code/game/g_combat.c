@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // g_combat.c
 
 #include "g_local.h"
+#include "bg_rtcw_ai.h"
 
 
 /*
@@ -872,6 +873,19 @@ void G_Damage( gentity_t *targ, gentity_t *inflictor, gentity_t *attacker,
 			targ->use( targ, inflictor, attacker );
 		}
 		return;
+	}
+
+	// Authentic RTCW character hazard immunities (Venom asbestos suit, Super/Proto insulated armor)
+	if ( targ->s.eType == ET_AI_CHARACTER ) {
+		int aiChar = targ->s.modelindex;
+		if ( mod == MOD_FLAMETHROWER
+			&& ( aiChar == RTCW_AICHAR_VENOM || aiChar == RTCW_AICHAR_SUPERSOLDIER || aiChar == RTCW_AICHAR_PROTOSOLDIER ) ) {
+			return;
+		}
+		if ( mod == MOD_TESLA
+			&& ( aiChar == RTCW_AICHAR_SUPERSOLDIER || aiChar == RTCW_AICHAR_PROTOSOLDIER ) ) {
+			return;
+		}
 	}
 
 	// RTCW func_explosive EXPLO (32) / DYNOMITE (64) flags only take explosive damage

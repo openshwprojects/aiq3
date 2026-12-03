@@ -1126,6 +1126,16 @@ static void CG_RegisterRtcwWeapon( int weaponNum, weaponInfo_t *weaponInfo ) {
 
 	case WP_FLAMETHROWER:
 		MAKERGB( weaponInfo->flashDlightColor, 1.0f, 0.7f, 0.3f );
+		if ( !cgs.media.flamethrowerFireStream ) {
+			cgs.media.flamethrowerFireStream = trap_R_RegisterShader( "flamethrowerFireStream" );
+		}
+		if ( !cgs.media.flameSound ) {
+			cgs.media.flameSound = trap_S_RegisterSound( "sound/weapons/flamethrower/fl_fire.wav", qfalse );
+			cgs.media.flameBlowSound = trap_S_RegisterSound( "sound/weapons/flamethrower/fl_blow.wav", qfalse );
+			cgs.media.flameStartSound = trap_S_RegisterSound( "sound/weapons/flamethrower/fl_start.wav", qfalse );
+			cgs.media.flameStreamSound = trap_S_RegisterSound( "sound/weapons/flamethrower/fl_stream.wav", qfalse );
+		}
+		CG_EnsureFlameChunksInitialized();
 		break;
 
 	case WP_TESLA:
@@ -2725,11 +2735,11 @@ void CG_AddPlayerWeapon( refEntity_t *parent, playerState_t *ps, centity_t *cent
 	if ( weaponNum == WP_FLAMETHROWER ) {
 		CG_PositionRotatedEntityOnTag( &flash, &gun, weapon->weaponModel, "tag_flash" );
 		if ( cg.renderingThirdPerson || cent->currentState.number != cg.predictedPlayerState.clientNum ) {
+			vec3_t nozzleAngles;
+			vectoangles( flash.axis[0], nozzleAngles );
 			if ( nonPredictedCent->currentState.eFlags & EF_FIRING ) {
-				CG_FlamethrowerFlame( nonPredictedCent, flash.origin, nonPredictedCent->lerpAngles );
+				CG_FlamethrowerFlame( nonPredictedCent, flash.origin, nozzleAngles );
 			} else {
-				vec3_t nozzleAngles;
-				vectoangles( flash.axis[0], nozzleAngles );
 				CG_FireFlameChunks( nonPredictedCent, flash.origin, nozzleAngles, 1.0f, qfalse, 0 );
 			}
 		}

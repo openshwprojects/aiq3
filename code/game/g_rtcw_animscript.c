@@ -224,6 +224,7 @@ static unsigned int G_RtcwResolveWeaponPhrase( const char *phrase, const rtcwScr
 		}
 	}
 
+	if ( !Q_stricmp( phrase, "all" ) ) return 0xFFFFFFFFu;
 	if ( !Q_stricmp( phrase, "none" ) ) return WBIT_NONE;
 	if ( !Q_stricmp( phrase, "knife" ) ) return WBIT_KNIFE;
 	if ( !Q_stricmp( phrase, "luger" ) ) return WBIT_LUGER;
@@ -551,6 +552,16 @@ static void G_RtcwParseConditionBlock( char **p, const rtcwScriptMacroTable_t *m
 				tempRule.reqFlags |= RTCW_ACOND_UNDERHAND;
 			} else if ( !Q_stricmp( condKey, "stunned" ) ) {
 				tempRule.reqFlags |= RTCW_ACOND_STUNNED;
+			} else if ( !Q_stricmp( condKey, "health_level" ) ) {
+				char *hlTok = COM_ParseExt( p, qfalse );
+				int hl = atoi( hlTok );
+				if ( strchr( hlTok, ',' ) ) {
+					pendingDelim = ',';
+				}
+				if ( hl == 1 ) tempRule.reqFlags |= RTCW_ACOND_HEALTH_LVL1;
+				else if ( hl == 2 ) tempRule.reqFlags |= RTCW_ACOND_HEALTH_LVL2;
+				else if ( hl == 3 ) tempRule.reqFlags |= RTCW_ACOND_HEALTH_LVL3;
+				else tempRule.reqFlags |= RTCW_ACOND_UNMATCHABLE;
 			} else if ( !Q_stricmp( condKey, "mounted" ) ) {
 				COM_ParseExt( p, qfalse );
 				tempRule.reqFlags |= RTCW_ACOND_MOUNTED;

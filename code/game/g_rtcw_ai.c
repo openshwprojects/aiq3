@@ -25,6 +25,7 @@ typedef enum {
 	AI_ACT_NONE = 0,
 	AI_ACT_MELEE_STRIKE,
 	AI_ACT_RELOAD,
+	AI_ACT_COMBAT_ROLL,
 	AI_ACT_ZOMBIE_SPIRIT,
 	AI_ACT_LOPER_MELEE,
 	AI_ACT_LOPER_LEAP_PREP,
@@ -51,6 +52,7 @@ typedef struct {
 	int					numMeleeAttacks;
 	int					animZombieSpirit;
 	int					animSoldierKick;
+	int					animCombatRoll;
 	int					animDeaths[4];
 	int					numDeaths;
 	int					animPains[4];
@@ -213,6 +215,7 @@ static const svRtcwCharCache_t *G_RtcwEnsureCharCache( rtcwAiChar_t charId ) {
 	cc->animTorsoMove = -1;
 	cc->animZombieSpirit = -1;
 	cc->animSoldierKick = -1;
+	cc->animCombatRoll = -1;
 	for ( i = 0; i < 5; i++ ) {
 		cc->animLegsExtra[i] = -1;
 		cc->animTorsoAttack[i] = -1;
@@ -258,6 +261,7 @@ static const svRtcwCharCache_t *G_RtcwEnsureCharCache( rtcwAiChar_t charId ) {
 
 			cc->animZombieSpirit = G_RtcwFindNonEmptyAnim( &cc->animTable, "both_attack1" );
 			cc->animSoldierKick = G_RtcwFindNonEmptyAnim( &cc->animTable, "kick" );
+			cc->animCombatRoll = G_RtcwFindNonEmptyAnim( &cc->animTable, "roll" );
 
 			for ( i = 0; i < 5; i++ ) {
 				cc->animLegsExtra[i] = G_RtcwFindNonEmptyAnim( &cc->animTable, legExtras[i] );
@@ -328,12 +332,17 @@ static const svRtcwCharCache_t *G_RtcwEnsureCharCache( rtcwAiChar_t charId ) {
 			}
 		}
 	} else if ( charId == RTCW_AICHAR_ELITEGUARD ) {
-		G_RtcwAddCachedSfx( cc->sfxPain, &cc->numSfxPain, 4, "sound/player/eliteguard/pain/hurt1.wav" );
-		G_RtcwAddCachedSfx( cc->sfxPain, &cc->numSfxPain, 4, "sound/player/eliteguard/pain/hurt2.wav" );
-		G_RtcwAddCachedSfx( cc->sfxPain, &cc->numSfxPain, 4, "sound/player/eliteguard/pain/hurt3.wav" );
+		G_RtcwAddCachedSfx( cc->sfxSight, &cc->numSfxSight, 4, "sound/scenaric/general/fem_its_ze_american.wav" );
+		G_RtcwAddCachedSfx( cc->sfxSight, &cc->numSfxSight, 4, "sound/scenaric/general/fem_you_are_dead_american.wav" );
+		G_RtcwAddCachedSfx( cc->sfxAttack, &cc->numSfxAttack, 4, "sound/scenaric/general/fem_you_are_dead_american.wav" );
 		for ( i = 1; i <= 4; i++ ) {
+			G_RtcwAddCachedSfx( cc->sfxPain, &cc->numSfxPain, 4, va( "sound/player/eliteguard/pain/hurt%d.wav", i ) );
 			G_RtcwAddCachedSfx( cc->sfxDeath, &cc->numSfxDeath, 4, va( "sound/player/eliteguard/death/death%d.wav", i ) );
 		}
+	} else if ( charId == RTCW_AICHAR_SUPERSOLDIER || charId == RTCW_AICHAR_PROTOSOLDIER
+		|| charId == RTCW_AICHAR_STIMSOLDIER_DUAL || charId == RTCW_AICHAR_STIMSOLDIER_ROCKET
+		|| charId == RTCW_AICHAR_STIMSOLDIER_TESLA ) {
+		G_RtcwAddCachedSfx( cc->sfxDeath, &cc->numSfxDeath, 4, "sound/player/supersoldier/death/sup_death1.wav" );
 	} else {
 		G_RtcwAddCachedSfx( cc->sfxSight, &cc->numSfxSight, 4, "sound/player/infantryss/orders/angreif.wav" );
 		G_RtcwAddCachedSfx( cc->sfxSight, &cc->numSfxSight, 4, "sound/player/infantryss/orders/shnell.wav" );
@@ -448,8 +457,18 @@ static void G_RtcwAiBuildAnimQuery( const gentity_t *ent, const svRtcwAiState_t 
 	outQuery->enemyWeaponMod = st->lastHitMod;
 	outQuery->impactPoint = st->lastImpactPoint;
 	outQuery->condFlags = extraFlags;
-	if ( def && ent->health > 0 && ent->health < ( def->defaultHealth * 45 ) / 100 ) {
-		outQuery->condFlags |= RTCW_ACOND_SECONDLIFE;
+	if ( def && def->defaultHealth > 0 ) {
+		int curHp = ( ent->health > 0 ) ? ent->health : 0;
+		if ( curHp <= ( def->defaultHealth * 25 ) / 100 ) {
+			outQuery->condFlags |= RTCW_ACOND_HEALTH_LVL3;
+		} else if ( curHp <= ( def->defaultHealth * 50 ) / 100 ) {
+			outQuery->condFlags |= RTCW_ACOND_HEALTH_LVL2;
+		} else {
+			outQuery->condFlags |= RTCW_ACOND_HEALTH_LVL1;
+		}
+		if ( ent->health > 0 && ent->health < ( def->defaultHealth * 45 ) / 100 ) {
+			outQuery->condFlags |= RTCW_ACOND_SECONDLIFE;
+		}
 	}
 }
 
@@ -1448,15 +1467,15 @@ static qboolean G_RtcwGetAiWeaponProfile( int weapon, rtcwAiWeaponProfile_t *p )
 
 	case WP_FLAMETHROWER:
 		p->clipSize = 200;
-		p->burstMin = 10;
-		p->burstMax = 16;
-		p->shotIntervalMs = 100;
-		p->burstCooldownMinMs = 700;
-		p->burstCooldownJitterMs = 400;
-		p->minComfortDist = 115.0f;
-		p->maxHoldDist = 250.0f;
-		p->maxFireDist = 340.0f;
-		p->spreadScale = 0.30f;
+		p->burstMin = 14;
+		p->burstMax = 22;
+		p->shotIntervalMs = 95;
+		p->burstCooldownMinMs = 450;
+		p->burstCooldownJitterMs = 300;
+		p->minComfortDist = 95.0f;
+		p->maxHoldDist = 175.0f;
+		p->maxFireDist = 330.0f;
+		p->spreadScale = 0.25f;
 		p->continuousStream = qtrue;
 		p->usesClips = qfalse;
 		return qtrue;
@@ -1565,6 +1584,23 @@ static void G_RtcwRunHumanBrain( gentity_t *ent, svRtcwAiState_t *st,
 		return;
 	}
 
+	if ( st->action == AI_ACT_COMBAT_ROLL ) {
+		ent->s.eFlags &= ~EF_FIRING;
+		if ( onGround ) {
+			st->velocity[0] = st->leapDir[0] * 255.0f;
+			st->velocity[1] = st->leapDir[1] * 255.0f;
+		}
+		if ( enemy ) {
+			G_RtcwAiTurnTowardYaw( ent, st->idealYaw, def->yawSpeed * 1.1f, dt );
+		}
+		if ( level.time >= st->actionEndTime ) {
+			st->action = AI_ACT_NONE;
+			st->nextSpecialTime = level.time + 3600 + ( rand() % 1800 );
+			st->nextBurstTime = level.time + 140;
+		}
+		return;
+	}
+
 	if ( st->action == AI_ACT_RELOAD ) {
 		ent->s.eFlags &= ~EF_FIRING;
 		if ( onGround ) {
@@ -1645,6 +1681,33 @@ static void G_RtcwRunHumanBrain( gentity_t *ent, svRtcwAiState_t *st,
 		G_RtcwAiSetTorsoAnim( ent, st, cc, cc->animSoldierKick, qtrue, dur );
 		G_RtcwAiPlayRandomSfx( ent, cc->sfxAttack, cc->numSfxAttack );
 		return;
+	}
+
+	/* Acrobatic combat dodge roll for Elite Guard / Black Guard */
+	if ( onGround && hasLos && cc->animCombatRoll >= 0
+		&& ( st->charId == RTCW_AICHAR_ELITEGUARD || st->charId == RTCW_AICHAR_BLACKGUARD )
+		&& dist2d >= 125.0f && dist2d <= 440.0f && level.time >= st->nextSpecialTime ) {
+		vec3_t rollRight, rollTest;
+		trace_t rtr;
+
+		AngleVectors( ent->r.currentAngles, NULL, rollRight, NULL );
+		st->strafeSign = ( rand() & 1 ) ? 1.0f : -1.0f;
+		VectorScale( rollRight, st->strafeSign, st->leapDir );
+		VectorMA( ent->r.currentOrigin, 120.0f, st->leapDir, rollTest );
+		trap_Trace( &rtr, ent->r.currentOrigin, ent->r.mins, ent->r.maxs, rollTest, ent->s.number, MASK_SOLID );
+		if ( rtr.fraction > 0.72f ) {
+			int rDur = BG_RtcwWolfAnimDurationMs( &cc->animTable.anims[cc->animCombatRoll] );
+			if ( rDur < 550 ) rDur = 750;
+			if ( rDur > 1100 ) rDur = 1100;
+			ent->s.eFlags &= ~EF_FIRING;
+			st->action = AI_ACT_COMBAT_ROLL;
+			st->actionStartTime = level.time;
+			st->actionEndTime = level.time + rDur;
+			G_RtcwAiSetLegsAnim( ent, st, cc, cc->animCombatRoll, qtrue, rDur );
+			G_RtcwAiSetTorsoAnim( ent, st, cc, cc->animCombatRoll, qtrue, rDur );
+			return;
+		}
+		st->nextSpecialTime = level.time + 1500;
 	}
 
 	/* Reload empty magazine */
@@ -1763,6 +1826,10 @@ static void G_RtcwRunHumanBrain( gentity_t *ent, svRtcwAiState_t *st,
 					G_RtcwAiBuildAnimQuery( ent, st, RTCW_ASTATE_COMBAT, st->scriptMoveType, RTCW_ACOND_FIRING, &fq );
 					if ( G_RtcwSelectEventAnim( cc->animScript, &cc->animTable, RTCW_AEVENT_FIREWEAPON, &fq,
 						&fLegs, &fTorso, &fDur, fSnd, sizeof( fSnd ) ) ) {
+						if ( fLegs >= 0 && fLegs < cc->animTable.numAnims ) {
+							int lDur = fDur > 0 ? fDur : BG_RtcwWolfAnimDurationMs( &cc->animTable.anims[fLegs] );
+							G_RtcwAiSetLegsAnim( ent, st, cc, fLegs, qtrue, lDur );
+						}
 						if ( fTorso >= 0 && fTorso < cc->animTable.numAnims ) {
 							qboolean oneShotClip = ( cc->animTable.anims[fTorso].loopFrames == 0 ) ? qtrue : qfalse;
 							int lockMs = fDur > 0 ? fDur : ( wprof.shotIntervalMs + 90 );
@@ -1776,7 +1843,7 @@ static void G_RtcwRunHumanBrain( gentity_t *ent, svRtcwAiState_t *st,
 				}
 
 				if ( wprof.continuousStream ) {
-					if ( !( ent->s.eFlags & EF_FIRING ) ) {
+					if ( !( ent->s.eFlags & EF_FIRING ) || ent->s.weapon == WP_VENOM ) {
 						G_AddEvent( ent, EV_FIRE_WEAPON, 0 );
 					}
 					ent->s.eFlags |= EF_FIRING;

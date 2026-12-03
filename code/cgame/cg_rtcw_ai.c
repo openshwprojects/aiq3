@@ -254,7 +254,7 @@ static const cgRtcwCharMedia_t *CG_RtcwEnsureCharMedia( int charId ) {
 			}
 		}
 
-		if ( charId == RTCW_AICHAR_LOPER ) {
+	if ( charId == RTCW_AICHAR_LOPER ) {
 			for ( i = 0; i < 4; i++ ) {
 				Com_sprintf( path, sizeof( path ), "sound/player/footsteps/loper/clank%d.wav", i + 1 );
 				media->sfxLoperClank[i] = CG_RtcwRegisterSoundIfExists( path );
@@ -266,6 +266,20 @@ static const cgRtcwCharMedia_t *CG_RtcwEnsureCharMedia( int charId ) {
 				media->sfxZap[i] = CG_RtcwRegisterSoundIfExists( path );
 			}
 			media->sfxElectrocute = CG_RtcwRegisterSoundIfExists( "sound/world/electrocute.wav" );
+		} else if ( charId == RTCW_AICHAR_ELITEGUARD ) {
+			for ( i = 0; i < 4; i++ ) {
+				Com_sprintf( path, sizeof( path ), "sound/player/footsteps/eliteguard/step%d.wav", i + 1 );
+				media->sfxLoperStep[i] = CG_RtcwRegisterSoundIfExists( path );
+			}
+		} else if ( charId == RTCW_AICHAR_SUPERSOLDIER || charId == RTCW_AICHAR_PROTOSOLDIER
+			|| charId == RTCW_AICHAR_STIMSOLDIER_DUAL || charId == RTCW_AICHAR_STIMSOLDIER_ROCKET
+			|| charId == RTCW_AICHAR_STIMSOLDIER_TESLA ) {
+			for ( i = 0; i < 4; i++ ) {
+				Com_sprintf( path, sizeof( path ), "sound/player/footsteps/supersoldier/clank%d.wav", i + 1 );
+				media->sfxLoperClank[i] = CG_RtcwRegisterSoundIfExists( path );
+				Com_sprintf( path, sizeof( path ), "sound/player/footsteps/supersoldier/step%d.wav", i + 1 );
+				media->sfxLoperStep[i] = CG_RtcwRegisterSoundIfExists( path );
+			}
 		}
 
 		media->valid = ( media->bodyModel != 0 ) ? qtrue : qfalse;
@@ -432,15 +446,14 @@ static void CG_RtcwCheckFootsteps( centity_t *cent, cgRtcwAiEntState_t *st, cons
 	strike2 = ( span->numFrames * 3 ) / 4;
 
 	if ( rel == strike1 || rel == strike2 ) {
-		if ( cent->currentState.modelindex == RTCW_AICHAR_LOPER ) {
-			sfxHandle_t clank = media->sfxLoperClank[rand() & 3];
-			sfxHandle_t step = media->sfxLoperStep[rand() & 3];
-			if ( clank ) {
-				trap_S_StartSound( NULL, cent->currentState.number, CHAN_BODY, clank );
-			} else if ( step ) {
-				trap_S_StartSound( NULL, cent->currentState.number, CHAN_BODY, step );
-			}
-		} else {
+		sfxHandle_t clank = media->sfxLoperClank[rand() & 3];
+		sfxHandle_t step = media->sfxLoperStep[rand() & 3];
+		if ( clank ) {
+			trap_S_StartSound( NULL, cent->currentState.number, CHAN_BODY, clank );
+		}
+		if ( step ) {
+			trap_S_StartSound( NULL, cent->currentState.number, CHAN_AUTO, step );
+		} else if ( !clank ) {
 			trap_S_StartSound( NULL, cent->currentState.number, CHAN_BODY,
 				cgs.media.footsteps[FOOTSTEP_NORMAL][rand() & 3] );
 		}
@@ -780,7 +793,14 @@ void CG_RtcwAiCharacter( centity_t *cent ) {
 			CG_PositionEntityOnTag( &acc, parentRef, parentRef->hModel, (char *)media->accs[i].tagName );
 			trap_R_AddRefEntityToScene( &acc );
 
-			/* Built-in cybernetic guns (Super Soldier / Proto-Soldier) muzzle flash on acc tag_flash */
+			/* Built-in cybernetic guns (Super Soldier / Proto-Soldier) brass & muzzle flash on acc */
+			if ( isSkinWeap && drawRealWeapon ) {
+				VectorCopy( acc.origin, cent->pe.ejectBrassOrigin );
+				VectorMA( cent->pe.ejectBrassOrigin, 10.0f, acc.axis[0], cent->pe.ejectBrassOrigin );
+				VectorMA( cent->pe.ejectBrassOrigin, -5.0f, acc.axis[1], cent->pe.ejectBrassOrigin );
+				cent->pe.ejectBrassLeft = qfalse;
+				cent->pe.hasEjectBrassOrigin = qtrue;
+			}
 			if ( isSkinWeap && drawRealWeapon && cg.time - cent->muzzleFlashTime <= MUZZLE_FLASH_TIME ) {
 				weaponInfo_t *wi;
 				CG_RegisterWeapon( es->weapon );

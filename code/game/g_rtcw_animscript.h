@@ -69,6 +69,9 @@ typedef enum {
 #define RTCW_ACOND_MOUNTED		0x0008
 #define RTCW_ACOND_UNDERHAND	0x0010
 #define RTCW_ACOND_STUNNED		0x0020
+#define RTCW_ACOND_HEALTH_LVL1	0x0040
+#define RTCW_ACOND_HEALTH_LVL2	0x0080
+#define RTCW_ACOND_HEALTH_LVL3	0x0100
 #define RTCW_ACOND_UNMATCHABLE	0x4000
 
 /* Monster pseudo-weapon tokens used in wolfanim.script (monster1..monster3) */

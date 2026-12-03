@@ -1851,6 +1851,7 @@ void	CG_AddParticles (void);
 void	CG_ClearTrails (void);
 void	CG_AddTrails (void);
 void	CG_InitFlameChunks (void);
+void	CG_EnsureFlameChunksInitialized (void);
 void	CG_ClearFlameChunks (void);
 void	CG_FireFlameChunks (centity_t *cent, vec3_t origin, vec3_t angles, float speedScale, qboolean firing, int flags);
 void	CG_FlamethrowerFlame (centity_t *cent, vec3_t origin, const vec3_t viewAngles);
