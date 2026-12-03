@@ -1132,6 +1132,7 @@ static void CG_RegisterGraphics( void ) {
 	if ( cgs.isRtcw ) {
 		cgs.media.smallgunBrassModel = trap_R_RegisterModel( "models/weapons2/shells/sm_shell.md3" );
 		cgs.media.panzerfaustBrassModel = trap_R_RegisterModel( "models/weapons2/shells/pf_shell.md3" );
+		cgs.media.rtcwClipboardHintShader = trap_R_RegisterShaderNoMip( "gfx/2d/clipboardHint" );
 	}
 	cgs.media.shotgunBrassModel = trap_R_RegisterModel( "models/weapons2/shells/s_shell.md3" );
 

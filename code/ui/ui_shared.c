@@ -841,10 +841,30 @@ qboolean Rect_ContainsPoint(rectDef_t *rect, float x, float y) {
 int Menu_ItemsMatchingGroup(menuDef_t *menu, const char *name) {
   int i;
   int count = 0;
+  const char *pdest;
+  int wildcard = -1;
+
+  if (!menu || !name) {
+    return 0;
+  }
+
+  pdest = strchr(name, '*');
+  if (pdest) {
+    wildcard = (int)(pdest - name);
+  }
+
   for (i = 0; i < menu->itemCount; i++) {
-    if (Q_stricmp(menu->items[i]->window.name, name) == 0 || (menu->items[i]->window.group && Q_stricmp(menu->items[i]->window.group, name) == 0)) {
-      count++;
-    } 
+    if (wildcard != -1) {
+      if ((menu->items[i]->window.name && Q_stricmpn(menu->items[i]->window.name, name, wildcard) == 0) ||
+          (menu->items[i]->window.group && Q_stricmpn(menu->items[i]->window.group, name, wildcard) == 0)) {
+        count++;
+      }
+    } else {
+      if (Q_stricmp(menu->items[i]->window.name, name) == 0 ||
+          (menu->items[i]->window.group && Q_stricmp(menu->items[i]->window.group, name) == 0)) {
+        count++;
+      }
+    }
   }
   return count;
 }
@@ -852,13 +872,36 @@ int Menu_ItemsMatchingGroup(menuDef_t *menu, const char *name) {
 itemDef_t *Menu_GetMatchingItemByNumber(menuDef_t *menu, int index, const char *name) {
   int i;
   int count = 0;
+  const char *pdest;
+  int wildcard = -1;
+
+  if (!menu || !name) {
+    return NULL;
+  }
+
+  pdest = strchr(name, '*');
+  if (pdest) {
+    wildcard = (int)(pdest - name);
+  }
+
   for (i = 0; i < menu->itemCount; i++) {
-    if (Q_stricmp(menu->items[i]->window.name, name) == 0 || (menu->items[i]->window.group && Q_stricmp(menu->items[i]->window.group, name) == 0)) {
-      if (count == index) {
-        return menu->items[i];
+    if (wildcard != -1) {
+      if ((menu->items[i]->window.name && Q_stricmpn(menu->items[i]->window.name, name, wildcard) == 0) ||
+          (menu->items[i]->window.group && Q_stricmpn(menu->items[i]->window.group, name, wildcard) == 0)) {
+        if (count == index) {
+          return menu->items[i];
+        }
+        count++;
       }
-      count++;
-    } 
+    } else {
+      if (Q_stricmp(menu->items[i]->window.name, name) == 0 ||
+          (menu->items[i]->window.group && Q_stricmp(menu->items[i]->window.group, name) == 0)) {
+        if (count == index) {
+          return menu->items[i];
+        }
+        count++;
+      }
+    }
   }
   return NULL;
 }
@@ -1245,7 +1288,16 @@ void Script_Exec(itemDef_t *item, char **args) {
 void Script_Play(itemDef_t *item, char **args) {
 	const char *val;
 	if (String_Parse(args, &val)) {
-		DC->startLocalSound(DC->registerSound(val, qfalse), CHAN_LOCAL_SOUND);
+		fileHandle_t f = 0;
+		const char *soundPath = val;
+		if (trap_FS_FOpenFile(val, &f, FS_READ) >= 0) {
+			if (f) {
+				trap_FS_FCloseFile(f);
+			}
+		} else if (Q_stristr(val, "clipboard/") || Q_stristr(val, "notebook/")) {
+			soundPath = "sound/pickup/holdable/use_book.wav";
+		}
+		DC->startLocalSound(DC->registerSound(soundPath, qfalse), CHAN_LOCAL_SOUND);
 	}
 }
 

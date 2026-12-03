@@ -577,6 +577,7 @@ void ClearRegisteredItems( void );
 void RegisterItem( gitem_t *item );
 void SaveRegisteredItems( void );
 void G_EnsureItemRegistered( gitem_t *item );
+void G_ActivateClipboard( gentity_t *clipEnt, gentity_t *activator );
 
 //
 // g_utils.c
@@ -766,6 +767,7 @@ void SetLeader(int team, int client);
 void CheckTeamLeader( int team );
 void G_RunThink (gentity_t *ent);
 void AddTournamentQueue(gclient_t *client);
+void LogExit( const char *string );
 void QDECL G_LogPrintf( const char *fmt, ... ) Q_PRINTF_FUNC(1, 2);
 void SendScoreboardMessageToAllClients( void );
 void QDECL G_Printf( const char *fmt, ... ) Q_PRINTF_FUNC(1, 2);

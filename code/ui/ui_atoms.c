@@ -400,6 +400,37 @@ qboolean UI_ConsoleCommand( int realTime ) {
 		return qtrue;
 	}
 
+	if ( Q_stricmp( cmd, "ui_clipboard" ) == 0 ) {
+		if ( trap_Argc() >= 2 ) {
+			trap_Cvar_Set( "cg_clipboardName", UI_Argv( 1 ) );
+		}
+		trap_Cvar_Set( "cl_paused", "1" );
+		trap_Key_SetCatcher( KEYCATCH_UI );
+		Menus_CloseAll();
+		Menus_ActivateByName( "clipboard" );
+		uiInfo.clipboardOpenTime = realTime;
+		return qtrue;
+	}
+
+	if ( Q_stricmp( cmd, "ui_popup" ) == 0 ) {
+		const char *menuName = UI_Argv( 1 );
+		if ( menuName && menuName[0] ) {
+			trap_Key_SetCatcher( KEYCATCH_UI );
+			Menus_CloseAll();
+			Menus_ActivateByName( menuName );
+			uiInfo.clipboardOpenTime = realTime;
+		}
+		return qtrue;
+	}
+
+	if ( Q_stricmp( cmd, "ui_close_popup" ) == 0 ) {
+		Menus_CloseAll();
+		trap_Key_SetCatcher( trap_Key_GetCatcher() & ~KEYCATCH_UI );
+		trap_Key_ClearStates();
+		trap_Cvar_Set( "cl_paused", "0" );
+		return qtrue;
+	}
+
 	return qfalse;
 }
 

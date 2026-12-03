@@ -1528,7 +1528,7 @@ Only in One Flag CTF games
 	// =========================================================================
 	{
 		"item_clipboard",
-		"sound/pickup/armor/body_pickup.wav",
+		"sound/pickup/holdable/use_book.wav",
 		{ "models/powerups/clipboard/clipboard.md3", NULL, NULL, NULL },
 		"icons/iconh_small",
 		"Clipboard",

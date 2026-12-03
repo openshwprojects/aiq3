@@ -1074,7 +1074,6 @@ static qboolean G_ScriptAction_EndGame( gentity_t *ent, char *params ) {
 }
 
 static qboolean G_ScriptAction_EndRound( gentity_t *ent, char *params ) {
-	extern void LogExit( const char *string );
 	(void)ent;
 	(void)params;
 	LogExit( "Wolf EndRound." );

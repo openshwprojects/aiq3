@@ -1793,6 +1793,7 @@ void Cmd_Activate_f( gentity_t *ent ) {
 		}
 		traceEnt = &g_entities[tr.entityNum];
 		if ( traceEnt->r.contents == CONTENTS_TRIGGER &&
+			 !( traceEnt->s.eType == ET_ITEM && traceEnt->item && traceEnt->item->giType == IT_CLIPBOARD ) &&
 			 ( !traceEnt->classname || Q_stricmp( traceEnt->classname, "func_invisible_user" ) != 0 ) ) {
 			if ( numUnlinked < 8 ) {
 				unlinked[numUnlinked++] = traceEnt;
@@ -1817,11 +1818,51 @@ void Cmd_Activate_f( gentity_t *ent ) {
 		trap_LinkEntity( unlinked[i] );
 	}
 
+	// If the exact center ray missed a thin wall clipboard or flat desk letter,
+	// check for an IT_CLIPBOARD item within a small 8-unit activation tolerance along the view ray.
+	if ( tr.entityNum >= ENTITYNUM_WORLD ) {
+		float bestDistSq = 96.0f * 96.0f;
+		gentity_t *bestClip = NULL;
+		for ( i = MAX_CLIENTS ; i < level.num_entities ; i++ ) {
+			gentity_t *cand = &g_entities[i];
+			vec3_t toItem;
+			float along, perpSq, distSq;
+			if ( !cand->inuse || !cand->r.linked || cand->s.eType != ET_ITEM ) {
+				continue;
+			}
+			if ( !cand->item || cand->item->giType != IT_CLIPBOARD ) {
+				continue;
+			}
+			VectorSubtract( cand->r.currentOrigin, start, toItem );
+			distSq = VectorLengthSquared( toItem );
+			if ( distSq > bestDistSq ) {
+				continue;
+			}
+			along = DotProduct( toItem, forward );
+			if ( along < 0.0f || along > 96.0f ) {
+				continue;
+			}
+			perpSq = distSq - along * along;
+			if ( perpSq <= 26.0f * 26.0f ) {
+				bestDistSq = distSq;
+				bestClip = cand;
+			}
+		}
+		if ( bestClip ) {
+			G_ActivateClipboard( bestClip, ent );
+			return;
+		}
+	}
+
 	if ( tr.entityNum >= ENTITYNUM_WORLD || ( tr.fraction >= 1.0f && !tr.startsolid ) ) {
 		return;
 	}
 
 	traceEnt = &g_entities[tr.entityNum];
+	if ( traceEnt->s.eType == ET_ITEM && traceEnt->item && traceEnt->item->giType == IT_CLIPBOARD ) {
+		G_ActivateClipboard( traceEnt, ent );
+		return;
+	}
 	if ( !traceEnt->classname ) {
 		return;
 	}

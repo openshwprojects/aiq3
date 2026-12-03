@@ -846,6 +846,7 @@ typedef struct {
 	int effectsColor;
 
 	qboolean inGameLoad;
+	int clipboardOpenTime;
 
 }	uiInfo_t;
 

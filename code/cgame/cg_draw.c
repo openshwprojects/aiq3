@@ -2752,6 +2752,76 @@ void CG_DrawTimedMenus( void ) {
 #endif
 /*
 =================
+CG_DrawRtcwClipboardHint
+
+Draws the pulsing RTCW usable/clipboard hint icon when looking at a nearby readable note or book.
+=================
+*/
+static void CG_DrawRtcwClipboardHint( void ) {
+	int			i;
+	qboolean	found;
+	vec3_t		eye, forward, toItem;
+	float		pulse, size, offset;
+	vec4_t		color;
+
+	if ( !cgs.media.rtcwClipboardHintShader || !cg.snap ) {
+		return;
+	}
+	if ( !cg.snap->ps.stats[STAT_RTCW_MODE] ) {
+		return;
+	}
+
+	VectorCopy( cg.refdef.vieworg, eye );
+	VectorCopy( cg.refdef.viewaxis[0], forward );
+	found = qfalse;
+
+	for ( i = 0; i < cg.snap->numEntities; i++ ) {
+		const entityState_t *es = &cg.snap->entities[i];
+		float distSq, along, perpSq;
+		if ( es->eType != ET_ITEM || ( es->eFlags & EF_NODRAW ) ) {
+			continue;
+		}
+		if ( es->modelindex <= 0 || es->modelindex >= bg_numItems ) {
+			continue;
+		}
+		if ( bg_itemlist[es->modelindex].giType != IT_CLIPBOARD ) {
+			continue;
+		}
+		VectorSubtract( es->pos.trBase, eye, toItem );
+		distSq = VectorLengthSquared( toItem );
+		if ( distSq > 96.0f * 96.0f ) {
+			continue;
+		}
+		along = DotProduct( toItem, forward );
+		if ( along < 8.0f || along > 96.0f ) {
+			continue;
+		}
+		perpSq = distSq - along * along;
+		if ( perpSq <= 24.0f * 24.0f ) {
+			found = qtrue;
+			break;
+		}
+	}
+
+	if ( !found ) {
+		return;
+	}
+
+	pulse = 0.5f + 0.5f * sin( (float)cg.time / 150.0f );
+	offset = pulse * 6.0f;
+	size = 48.0f + offset;
+	color[0] = 1.0f;
+	color[1] = 1.0f;
+	color[2] = 1.0f;
+	color[3] = 0.65f + 0.30f * pulse;
+
+	trap_R_SetColor( color );
+	CG_DrawPic( 320.0f - size * 0.5f, 260.0f - offset * 0.5f, size, size, cgs.media.rtcwClipboardHintShader );
+	trap_R_SetColor( NULL );
+}
+
+/*
+=================
 CG_DrawScreenFade
 =================
 */
@@ -2845,6 +2915,7 @@ static void CG_Draw2D(stereoFrame_t stereoFrame)
 #endif      
 			if(stereoFrame == STEREO_CENTER)
 				CG_DrawCrosshair();
+			CG_DrawRtcwClipboardHint();
 			CG_DrawCrosshairNames();
 			CG_DrawWeaponSelect();
 

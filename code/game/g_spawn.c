@@ -125,6 +125,8 @@ field_t fields[] = {
 	{"color", FOFS(dl_color), F_VECTOR},
 	{"spawnitem", FOFS(spawnitem), F_STRING},
 	{"targetdeath", FOFS(targetdeath), F_STRING},
+	{"popup", FOFS(message), F_STRING},
+	{"notebookpage", FOFS(count2), F_INT},
 
 	{NULL}
 };

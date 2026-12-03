@@ -640,8 +640,15 @@ void _UI_Refresh( int realtime )
 	
 	// draw cursor
 	UI_SetColor( NULL );
-	if (Menu_Count() > 0 && (trap_Key_GetCatcher() & KEYCATCH_UI)) {
-		UI_DrawHandlePic( uiInfo.uiDC.cursorx-16, uiInfo.uiDC.cursory-16, 32, 32, uiInfo.uiDC.Assets.cursor);
+	if ( Menu_Count() > 0 && ( trap_Key_GetCatcher() & KEYCATCH_UI ) ) {
+		menuDef_t *focusedMenu = Menu_GetFocused();
+		if ( !focusedMenu ) {
+			trap_Key_SetCatcher( trap_Key_GetCatcher() & ~KEYCATCH_UI );
+			trap_Key_ClearStates();
+			trap_Cvar_Set( "cl_paused", "0" );
+		} else if ( !focusedMenu->window.name || Q_stricmp( focusedMenu->window.name, "clipboard" ) != 0 ) {
+			UI_DrawHandlePic( uiInfo.uiDC.cursorx-16, uiInfo.uiDC.cursory-16, 32, 32, uiInfo.uiDC.Assets.cursor );
+		}
 	}
 
 #ifndef NDEBUG
@@ -5273,10 +5280,28 @@ void _UI_KeyEvent( int key, qboolean down ) {
   if (Menu_Count() > 0) {
     menuDef_t *menu = Menu_GetFocused();
 		if (menu) {
+			if ( menu->window.name && Q_stricmp( menu->window.name, "clipboard" ) == 0 ) {
+				// Any key press (after brief open debounce) closes an active RTCW clipboard note
+				if ( down && ( key == K_ESCAPE || key == K_MOUSE1 || uiInfo.uiDC.realTime - uiInfo.clipboardOpenTime > 250 ) ) {
+					Menus_CloseAll();
+					trap_Key_SetCatcher( trap_Key_GetCatcher() & ~KEYCATCH_UI );
+					trap_Key_ClearStates();
+					trap_Cvar_Set( "cl_paused", "0" );
+				}
+				return;
+			}
 			if (key == K_ESCAPE && down && !Menus_AnyFullScreenVisible()) {
 				Menus_CloseAll();
+				trap_Key_SetCatcher( trap_Key_GetCatcher() & ~KEYCATCH_UI );
+				trap_Key_ClearStates();
+				trap_Cvar_Set( "cl_paused", "0" );
 			} else {
 				Menu_HandleKey(menu, key, down );
+				if ( !Menu_GetFocused() ) {
+					trap_Key_SetCatcher( trap_Key_GetCatcher() & ~KEYCATCH_UI );
+					trap_Key_ClearStates();
+					trap_Cvar_Set( "cl_paused", "0" );
+				}
 			}
 		} else {
 			trap_Key_SetCatcher( trap_Key_GetCatcher() & ~KEYCATCH_UI );
@@ -5284,10 +5309,6 @@ void _UI_KeyEvent( int key, qboolean down ) {
 			trap_Cvar_Set( "cl_paused", "0" );
 		}
   }
-
-  //if ((s > 0) && (s != menu_null_sound)) {
-	//  trap_S_StartLocalSound( s, CHAN_LOCAL_SOUND );
-  //}
 }
 
 /*

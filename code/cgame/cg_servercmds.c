@@ -1201,6 +1201,23 @@ static void CG_ServerCommand( void ) {
 		return;
 	}
 
+	if ( !strcmp( cmd, "rtcw_clipboard" ) ) {
+		const char *clipName = CG_Argv( 1 );
+		if ( clipName && clipName[0] ) {
+			trap_Cvar_Set( "cg_clipboardName", clipName );
+			trap_SendConsoleCommand( va( "ui_clipboard %s\n", clipName ) );
+		}
+		return;
+	}
+
+	if ( !strcmp( cmd, "rtcw_popup" ) ) {
+		const char *menuName = CG_Argv( 1 );
+		if ( menuName && menuName[0] ) {
+			trap_SendConsoleCommand( va( "ui_popup %s\n", menuName ) );
+		}
+		return;
+	}
+
 	CG_Printf( "Unknown client game command: %s\n", cmd );
 }
 

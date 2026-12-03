@@ -757,6 +757,7 @@ typedef struct {
 	qhandle_t	charsetPropGlow;
 	qhandle_t	charsetPropB;
 	qhandle_t	whiteShader;
+	qhandle_t	rtcwClipboardHintShader;
 
 #ifdef MISSIONPACK
 	qhandle_t	redCubeModel;

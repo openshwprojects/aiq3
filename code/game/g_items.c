@@ -443,6 +443,36 @@ static void Think_ResetClipboard( gentity_t *ent ) {
 	ent->s.frame = 0;
 }
 
+void G_ActivateClipboard( gentity_t *clipEnt, gentity_t *activator ) {
+	const char *popupName;
+
+	if ( !clipEnt || !clipEnt->item || !activator || !activator->client ) {
+		return;
+	}
+
+	// Holdable books (Venom manual / Deathshead Project Book / Zemph Journal)
+	if ( clipEnt->item->giTag >= 1 && clipEnt->item->giTag <= 3 ) {
+		Touch_Item( clipEnt, activator, NULL );
+		return;
+	}
+
+	popupName = ( clipEnt->message && clipEnt->message[0] ) ? clipEnt->message : "clip_test";
+	trap_SendServerCommand( activator - g_entities, va( "rtcw_clipboard %s", popupName ) );
+	G_UseTargets( clipEnt, activator );
+
+	if ( clipEnt->spawnflags & 4 ) {
+		// Persistent desk/wall clipboard stays in the world so the player can re-read it
+		clipEnt->s.frame = 1;
+		clipEnt->think = Think_ResetClipboard;
+		clipEnt->nextthink = level.time + 3000;
+	} else {
+		clipEnt->r.svFlags |= SVF_NOCLIENT;
+		clipEnt->s.eFlags |= EF_NODRAW;
+		clipEnt->r.contents = 0;
+		trap_UnlinkEntity( clipEnt );
+	}
+}
+
 static int Pickup_Treasure( gentity_t *ent, gentity_t *other ) {
 	int pts = ent->count ? ent->count : ent->item->quantity;
 	other->client->ps.persistant[PERS_SCORE] += pts;
@@ -592,16 +622,14 @@ void Touch_Item (gentity_t *ent, gentity_t *other, trace_t *trace) {
 		respawn = Pickup_Key(ent, other);
 		break;
 	case IT_CLIPBOARD:
-		if ( ent->spawnflags & 4 ) { // PERSISTANT desk clipboard
-			ent->s.frame = 1;
-			ent->think = Think_ResetClipboard;
-			ent->nextthink = level.time + 3000;
-			G_AddEvent( other, EV_ITEM_PICKUP, ent->s.modelindex );
-			G_UseTargets( ent, other );
-			return;
+		if ( ent->item->giTag >= 1 && ent->item->giTag <= 3 ) {
+			trap_SendServerCommand( other - g_entities, va( "rtcw_popup hbook%d", ent->item->giTag ) );
+			respawn = -1;
+			predict = qfalse;
+			break;
 		}
-		respawn = -1;
-		break;
+		// Wall/desk clipboards & letters require explicit +activate interaction
+		return;
 	default:
 		return;
 	}
