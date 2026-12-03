@@ -42,8 +42,11 @@ static qboolean s_inPause = qfalse;
 static float s_yawVel = 0.0f;
 static float s_pitchVel = 0.0f;
 static float s_elapsedSec = 0.0f;
+static float s_wpTravelSec = 0.0f;
 static float s_bestDist2d = 1e9f;
 static float s_stuckTimer = 0.0f;
+static qboolean s_combatMode = qfalse;
+static float s_combatRange = 210.0f;
 static char s_finishCmd[256] = { 0 };
 
 static float CL_TourAngleDelta( float target, float current )
@@ -74,9 +77,27 @@ static void CL_TourClear_f( void )
 	s_tourActive = qfalse;
 	s_inPause = qfalse;
 	s_pauseRemaining = 0.0f;
+	s_wpTravelSec = 0.0f;
 	s_yawVel = 0.0f;
 	s_pitchVel = 0.0f;
+	s_combatMode = qfalse;
+	s_combatRange = 210.0f;
 	s_finishCmd[0] = '\0';
+}
+
+static void CL_TourCombat_f( void )
+{
+	if ( Cmd_Argc() < 2 ) {
+		Com_Printf( "usage: tour_combat <0|1> [preferredRange]\n" );
+		return;
+	}
+	s_combatMode = ( atoi( Cmd_Argv( 1 ) ) != 0 ) ? qtrue : qfalse;
+	if ( Cmd_Argc() >= 3 ) {
+		s_combatRange = (float)atof( Cmd_Argv( 2 ) );
+		if ( s_combatRange < 60.0f ) {
+			s_combatRange = 60.0f;
+		}
+	}
 }
 
 /*
@@ -166,6 +187,7 @@ static void CL_TourStart_f( void )
 	s_tourActive = qtrue;
 	s_inPause = qfalse;
 	s_pauseRemaining = 0.0f;
+	s_wpTravelSec = 0.0f;
 	s_yawVel = 0.0f;
 	s_pitchVel = 0.0f;
 	s_elapsedSec = 0.0f;
@@ -177,6 +199,59 @@ static void CL_TourStart_f( void )
 static void CL_TourStop_f( void )
 {
 	s_tourActive = qfalse;
+	s_combatMode = qfalse;
+}
+
+static qboolean CL_TourFindHostileTarget( const vec3_t eyePos, vec3_t outAimPos, float *outDist2d )
+{
+	int i;
+	float bestVisDist = 1e9f;
+	qboolean foundVis = qfalse;
+
+	for ( i = 0; i < cl.snap.numEntities; i++ ) {
+		const entityState_t *es = &cl.parseEntities[( cl.snap.parseEntitiesNum + i ) & ( MAX_PARSE_ENTITIES - 1 )];
+		vec3_t entOrg, aimPos;
+		float dx, dy, dist3d;
+		trace_t tr;
+
+		if ( es->number == cl.snap.ps.clientNum ) {
+			continue;
+		}
+		if ( es->eFlags & ( EF_DEAD | EF_NODRAW ) ) {
+			continue;
+		}
+		// Match live enemy players/bots (ET_PLAYER == 1)
+		if ( es->eType != 1 ) {
+			continue;
+		}
+
+		VectorCopy( es->pos.trBase, entOrg );
+		if ( es->pos.trType == TR_LINEAR || es->pos.trType == TR_GRAVITY ) {
+			float dtPos = (float)( cl.serverTime - es->pos.trTime ) * 0.001f;
+			if ( dtPos > 0.0f && dtPos < 0.25f ) {
+				VectorMA( entOrg, dtPos, es->pos.trDelta, entOrg );
+			}
+		}
+		VectorCopy( entOrg, aimPos );
+		aimPos[2] += 10.0f;
+
+		dx = aimPos[0] - eyePos[0];
+		dy = aimPos[1] - eyePos[1];
+		dist3d = Distance( eyePos, aimPos );
+		if ( dist3d < 8.0f || dist3d > 1400.0f ) {
+			continue;
+		}
+
+		CM_BoxTrace( &tr, eyePos, aimPos, NULL, NULL, 0, CONTENTS_SOLID, qfalse );
+		if ( tr.fraction >= 0.98f && dist3d < bestVisDist ) {
+			bestVisDist = dist3d;
+			VectorCopy( aimPos, outAimPos );
+			*outDist2d = sqrtf( dx * dx + dy * dy );
+			foundVis = qtrue;
+		}
+	}
+
+	return foundVis;
 }
 
 void CL_TourInit( void )
@@ -185,6 +260,7 @@ void CL_TourInit( void )
 	Cmd_AddCommand( "tour_add", CL_TourAdd_f );
 	Cmd_AddCommand( "tour_wp_fire", CL_TourWpFire_f );
 	Cmd_AddCommand( "tour_wp_cmd", CL_TourWpCmd_f );
+	Cmd_AddCommand( "tour_combat", CL_TourCombat_f );
 	Cmd_AddCommand( "tour_finish_cmd", CL_TourFinishCmd_f );
 	Cmd_AddCommand( "tour_start", CL_TourStart_f );
 	Cmd_AddCommand( "tour_stop", CL_TourStop_f );
@@ -193,10 +269,12 @@ void CL_TourInit( void )
 void CL_TourShutdown( void )
 {
 	s_tourActive = qfalse;
+	s_combatMode = qfalse;
 	Cmd_RemoveCommand( "tour_clear" );
 	Cmd_RemoveCommand( "tour_add" );
 	Cmd_RemoveCommand( "tour_wp_fire" );
 	Cmd_RemoveCommand( "tour_wp_cmd" );
+	Cmd_RemoveCommand( "tour_combat" );
 	Cmd_RemoveCommand( "tour_finish_cmd" );
 	Cmd_RemoveCommand( "tour_start" );
 	Cmd_RemoveCommand( "tour_stop" );
@@ -232,12 +310,78 @@ void CL_TourApplyMove( usercmd_t *cmd, int frameMsec )
 		dt = 0.1f;
 	}
 	s_elapsedSec += dt;
+	s_wpTravelSec += dt;
 
 	VectorCopy( cl.snap.ps.origin, playerPos );
 	deltaYawOffset = SHORT2ANGLE( cl.snap.ps.delta_angles[YAW] );
 	deltaPitchOffset = SHORT2ANGLE( cl.snap.ps.delta_angles[PITCH] );
 	curWorldYaw = AngleNormalize180( cl.viewangles[YAW] + deltaYawOffset );
 	curWorldPitch = AngleNormalize180( cl.viewangles[PITCH] + deltaPitchOffset );
+
+	if ( s_combatMode ) {
+		vec3_t eyePos, targPos;
+		float targDist2d = 0.0f;
+
+		VectorCopy( playerPos, eyePos );
+		eyePos[2] += (float)cl.snap.ps.viewheight;
+
+		// Still execute scheduled weapon-switch / arrival commands on the current waypoint timer
+		wp = &s_waypoints[s_curWaypoint];
+		if ( wp->arrivalCmd[0] && !wp->cmdExecuted && s_wpTravelSec >= wp->cmdDelaySec ) {
+			wp->cmdExecuted = qtrue;
+			Cbuf_AddText( va( "%s\n", wp->arrivalCmd ) );
+		}
+		if ( wp->pauseSec > 0.05f && s_wpTravelSec >= wp->pauseSec ) {
+			s_curWaypoint++;
+			s_wpTravelSec = 0.0f;
+			s_stuckTimer = 0.0f;
+			s_bestDist2d = 1e9f;
+			if ( s_curWaypoint >= s_numWaypoints ) {
+				s_tourActive = qfalse;
+				s_combatMode = qfalse;
+				if ( s_finishCmd[0] ) {
+					Cbuf_AddText( va( "%s\n", s_finishCmd ) );
+				}
+				return;
+			}
+		}
+
+		if ( CL_TourFindHostileTarget( eyePos, targPos, &targDist2d ) ) {
+			float tdx = targPos[0] - eyePos[0];
+			float tdy = targPos[1] - eyePos[1];
+			float tdz = targPos[2] - eyePos[2];
+			float tDist2d = sqrtf( tdx * tdx + tdy * tdy );
+			float aimErr;
+			float fwd = 0.0f;
+			float strafe;
+
+			desiredWorldYaw = (float)( atan2( tdy, tdx ) * 180.0 / M_PI );
+			desiredWorldPitch = (float)( -atan2( tdz, tDist2d > 1.0f ? tDist2d : 1.0f ) * 180.0 / M_PI );
+
+			newWorldYaw = CL_TourSpringStep( curWorldYaw, desiredWorldYaw, &s_yawVel, 34.0f, 10.0f, 210.0f, dt );
+			newWorldPitch = CL_TourSpringStep( curWorldPitch, desiredWorldPitch, &s_pitchVel, 28.0f, 9.5f, 130.0f, dt );
+
+			cl.viewangles[YAW] = newWorldYaw - deltaYawOffset;
+			cl.viewangles[PITCH] = Com_Clamp( -70.0f, 70.0f, newWorldPitch ) - deltaPitchOffset;
+
+			if ( targDist2d > s_combatRange + 45.0f ) {
+				fwd = 110.0f;
+			} else if ( targDist2d < s_combatRange - 55.0f ) {
+				fwd = -95.0f;
+			}
+			strafe = 72.0f * sinf( s_elapsedSec * 1.85f );
+			cmd->forwardmove = ClampChar( (int)fwd );
+			cmd->rightmove = ClampChar( (int)strafe );
+
+			aimErr = fabsf( CL_TourAngleDelta( desiredWorldYaw, newWorldYaw ) );
+			if ( aimErr < 45.0f && targDist2d < 950.0f ) {
+				cmd->buttons |= BUTTON_ATTACK;
+			} else {
+				cmd->buttons &= ~BUTTON_ATTACK;
+			}
+			return;
+		}
+	}
 
 	wp = &s_waypoints[s_curWaypoint];
 	dx = wp->pos[0] - playerPos[0];
@@ -260,6 +404,7 @@ void CL_TourApplyMove( usercmd_t *cmd, int frameMsec )
 			Com_Printf( "[skipnotify]tour: reached wp %d/%d at (%.0f, %.0f, %.0f)\n",
 				s_curWaypoint + 1, s_numWaypoints, playerPos[0], playerPos[1], playerPos[2] );
 			s_curWaypoint++;
+			s_wpTravelSec = 0.0f;
 			s_stuckTimer = 0.0f;
 			s_bestDist2d = 1e9f;
 			if ( s_curWaypoint >= s_numWaypoints ) {
@@ -321,6 +466,7 @@ void CL_TourApplyMove( usercmd_t *cmd, int frameMsec )
 				s_curWaypoint + 1, s_numWaypoints, playerPos[0], playerPos[1], playerPos[2] );
 			s_inPause = qfalse;
 			s_curWaypoint++;
+			s_wpTravelSec = 0.0f;
 			s_stuckTimer = 0.0f;
 			s_bestDist2d = 1e9f;
 		}
@@ -392,6 +538,19 @@ void CL_TourApplyMove( usercmd_t *cmd, int frameMsec )
 		}
 	}
 
+	// Support arrival commands and burst firing while running through non-pause waypoints
+	if ( wp->arrivalCmd[0] && !wp->cmdExecuted && s_wpTravelSec >= wp->cmdDelaySec ) {
+		wp->cmdExecuted = qtrue;
+		Cbuf_AddText( va( "%s\n", wp->arrivalCmd ) );
+	}
+	if ( wp->hasFire ) {
+		if ( s_wpTravelSec >= wp->fireDelaySec && s_wpTravelSec <= ( wp->fireDelaySec + wp->fireDurationSec ) ) {
+			cmd->buttons |= BUTTON_ATTACK;
+		} else {
+			cmd->buttons &= ~BUTTON_ATTACK;
+		}
+	}
+
 	// Unstick helper if waiting on a sliding door or brushing a step/pillar
 	if ( dist2d < s_bestDist2d - 4.0f ) {
 		s_bestDist2d = dist2d;
@@ -405,6 +564,7 @@ void CL_TourApplyMove( usercmd_t *cmd, int frameMsec )
 			// Skip unreachable waypoint rather than getting stuck forever
 			Com_Printf( "[skipnotify]tour: advancing past stalled waypoint %d\n", s_curWaypoint + 1 );
 			s_curWaypoint++;
+			s_wpTravelSec = 0.0f;
 			s_stuckTimer = 0.0f;
 			s_bestDist2d = 1e9f;
 		}

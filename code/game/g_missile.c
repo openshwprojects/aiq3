@@ -660,13 +660,15 @@ gentity_t *fire_rocket (gentity_t *self, vec3_t start, vec3_t dir) {
 		bolt->damage = 150;
 		bolt->splashDamage = 150;
 		bolt->splashRadius = 160;
+		bolt->methodOfDeath = MOD_PANZERFAUST;
+		bolt->splashMethodOfDeath = MOD_PANZERFAUST_SPLASH;
 	} else {
 		bolt->damage = 100;
 		bolt->splashDamage = 100;
 		bolt->splashRadius = 120;
+		bolt->methodOfDeath = MOD_ROCKET;
+		bolt->splashMethodOfDeath = MOD_ROCKET_SPLASH;
 	}
-	bolt->methodOfDeath = MOD_ROCKET;
-	bolt->splashMethodOfDeath = MOD_ROCKET_SPLASH;
 	bolt->clipmask = MASK_SHOT;
 	bolt->target_ent = NULL;
 

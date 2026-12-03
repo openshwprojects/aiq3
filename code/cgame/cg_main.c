@@ -1152,11 +1152,12 @@ static void CG_RegisterGraphics( void ) {
 
 	cgs.media.bloodExplosionShader = trap_R_RegisterShader( "bloodExplosion" );
 
-	if ( !cgs.isRtcw ) {
+	if ( !cgs.isRtcw || trap_FS_FOpenFile( "models/weaphits/boom01.md3", NULL, FS_READ ) > 0 ) {
 		cgs.media.bulletFlashModel = trap_R_RegisterModel("models/weaphits/bullet.md3");
 		cgs.media.ringFlashModel = trap_R_RegisterModel("models/weaphits/ring02.md3");
 		cgs.media.dishFlashModel = trap_R_RegisterModel("models/weaphits/boom01.md3");
-	} else {
+	}
+	if ( cgs.isRtcw ) {
 		cgs.media.smokeParticleShader = trap_R_RegisterShader( "smokeParticle" );
 		cgs.media.sparkParticleShader = trap_R_RegisterShader( "sparkParticle" );
 		cgs.media.sparkFlareShader = trap_R_RegisterShader( "sparkFlareParticle" );

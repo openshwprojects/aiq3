@@ -165,6 +165,7 @@ static void CG_Obituary( entityState_t *ent ) {
 				message = "tripped on his own grenade";
 			break;
 		case MOD_ROCKET_SPLASH:
+		case MOD_PANZERFAUST_SPLASH:
 			if ( gender == GENDER_FEMALE )
 				message = "blew herself up";
 			else if ( gender == GENDER_NEUTER )
@@ -300,6 +301,66 @@ static void CG_Obituary( entityState_t *ent ) {
 		case MOD_VENOM:
 			message = "was shredded by";
 			message2 = "'s Venom gun";
+			break;
+		case MOD_RTCW_KNIFE:
+			message = "was knifed by";
+			break;
+		case MOD_LUGER:
+			message = "was shot by";
+			message2 = "'s Luger";
+			break;
+		case MOD_SILENCER:
+			message = "was silenced by";
+			message2 = "'s Luger";
+			break;
+		case MOD_COLT:
+			message = "was gunned down by";
+			message2 = "'s Colt .45";
+			break;
+		case MOD_AKIMBO:
+			message = "was perforated by";
+			message2 = "'s dual Colts";
+			break;
+		case MOD_MP40:
+			message = "was perforated by";
+			message2 = "'s MP40";
+			break;
+		case MOD_THOMPSON:
+			message = "was gunned down by";
+			message2 = "'s Thompson";
+			break;
+		case MOD_STEN:
+			message = "was perforated by";
+			message2 = "'s Sten";
+			break;
+		case MOD_MAUSER:
+			message = "was rifle-shot by";
+			message2 = "'s Mauser";
+			break;
+		case MOD_SNIPERRIFLE:
+			message = "was sniped by";
+			message2 = "'s Mauser scope";
+			break;
+		case MOD_GARAND:
+			message = "was rifle-shot by";
+			message2 = "'s Snooper rifle";
+			break;
+		case MOD_SNOOPERSCOPE:
+			message = "was picked off by";
+			message2 = "'s Snooper scope";
+			break;
+		case MOD_FG42:
+		case MOD_FG42SCOPE:
+			message = "was gunned down by";
+			message2 = "'s FG42";
+			break;
+		case MOD_PANZERFAUST:
+			message = "was obliterated by";
+			message2 = "'s Panzerfaust";
+			break;
+		case MOD_PANZERFAUST_SPLASH:
+			message = "was blown apart by";
+			message2 = "'s Panzerfaust";
 			break;
 		case MOD_BFG:
 		case MOD_BFG_SPLASH:

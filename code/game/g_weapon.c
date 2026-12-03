@@ -75,7 +75,7 @@ static void Weapon_RtcwKnife( gentity_t *ent ) {
 	if ( tr.fraction < 1.0f && !( tr.surfaceFlags & SURF_NOIMPACT ) ) {
 		traceEnt = &g_entities[tr.entityNum];
 		if ( traceEnt->takedamage ) {
-			G_Damage( traceEnt, ent, ent, forward, tr.endpos, (int)( 20 * s_quadFactor ), 0, MOD_GAUNTLET );
+			G_Damage( traceEnt, ent, ent, forward, tr.endpos, (int)( 20 * s_quadFactor ), 0, MOD_RTCW_KNIFE );
 			if ( traceEnt->client ) {
 				tent = G_TempEntity( tr.endpos, EV_MISSILE_HIT );
 				tent->s.otherEntityNum = traceEnt->s.number;
@@ -1034,41 +1034,43 @@ void FireWeapon( gentity_t *ent ) {
 			Weapon_RtcwKnife( ent );
 			return;
 		case WP_LUGER:
-			Bullet_Fire( ent, 600.0f * spreadScale, 18, MOD_MACHINEGUN );
+			Bullet_Fire( ent, 600.0f * spreadScale, 18, MOD_LUGER );
 			return;
 		case WP_SILENCER:
-			Bullet_Fire( ent, 900.0f * spreadScale, 18, MOD_MACHINEGUN );
+			Bullet_Fire( ent, 900.0f * spreadScale, 18, MOD_SILENCER );
 			return;
 		case WP_COLT:
+			Bullet_Fire( ent, 700.0f * spreadScale, 22, MOD_COLT );
+			return;
 		case WP_AKIMBO:
-			Bullet_Fire( ent, 700.0f * spreadScale, 22, MOD_MACHINEGUN );
+			Bullet_Fire( ent, 700.0f * spreadScale, 22, MOD_AKIMBO );
 			return;
 		case WP_MP40:
-			Bullet_Fire( ent, 500.0f * spreadScale, 14, MOD_MACHINEGUN );
+			Bullet_Fire( ent, 500.0f * spreadScale, 14, MOD_MP40 );
 			return;
 		case WP_THOMPSON:
-			Bullet_Fire( ent, 600.0f * spreadScale, 18, MOD_MACHINEGUN );
+			Bullet_Fire( ent, 600.0f * spreadScale, 18, MOD_THOMPSON );
 			return;
 		case WP_STEN:
-			Bullet_Fire( ent, 350.0f * spreadScale, 16, MOD_MACHINEGUN );
+			Bullet_Fire( ent, 350.0f * spreadScale, 16, MOD_STEN );
 			return;
 		case WP_MAUSER:
-			Bullet_Fire( ent, 400.0f * spreadScale, 40, MOD_RAILGUN );
+			Bullet_Fire( ent, 400.0f * spreadScale, 40, MOD_MAUSER );
 			return;
 		case WP_SNIPERRIFLE:
-			Bullet_Fire( ent, 150.0f * spreadScale, 80, MOD_RAILGUN );
+			Bullet_Fire( ent, 150.0f * spreadScale, 80, MOD_SNIPERRIFLE );
 			return;
 		case WP_GARAND:
-			Bullet_Fire( ent, 400.0f * spreadScale, 35, MOD_RAILGUN );
+			Bullet_Fire( ent, 400.0f * spreadScale, 35, MOD_GARAND );
 			return;
 		case WP_SNOOPERSCOPE:
-			Bullet_Fire( ent, 120.0f * spreadScale, 75, MOD_RAILGUN );
+			Bullet_Fire( ent, 120.0f * spreadScale, 75, MOD_SNOOPERSCOPE );
 			return;
 		case WP_FG42:
-			Bullet_Fire( ent, 500.0f * spreadScale, 20, MOD_RAILGUN );
+			Bullet_Fire( ent, 500.0f * spreadScale, 20, MOD_FG42 );
 			return;
 		case WP_FG42SCOPE:
-			Bullet_Fire( ent, 150.0f * spreadScale, 30, MOD_RAILGUN );
+			Bullet_Fire( ent, 150.0f * spreadScale, 30, MOD_FG42SCOPE );
 			return;
 		case WP_VENOM:
 			Bullet_Fire( ent, 800.0f * spreadScale, 20, MOD_VENOM );
