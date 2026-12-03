@@ -119,6 +119,8 @@ typedef struct {
 	int					burstShotsLeft;
 	int					nextShotTime;
 	int					nextBurstTime;
+	int					leaderEntNum;
+	int					followMoveMode;
 } svRtcwAiState_t;
 
 static svRtcwCharCache_t	s_svCharCache[RTCW_AICHAR_COUNT];
@@ -294,9 +296,44 @@ static const svRtcwCharCache_t *G_RtcwEnsureCharCache( rtcwAiChar_t charId ) {
 				}
 			}
 		}
+	} else {
+		/* Quake 3 3-part .md3 character (lower.md3 + upper.md3 + head.md3 + animation.cfg) */
+		Com_sprintf( path, sizeof( path ), "models/players/%s/animation.cfg", def->modelDir );
+		if ( G_RtcwReadTextFile( path, s_textBuf, sizeof( s_textBuf ) )
+			&& BG_RtcwParseQ3AnimText( s_textBuf, &cc->animTable ) ) {
+			static const char *const q3Deaths[3] = {
+				"both_death1", "both_death2", "both_death3"
+			};
+			cc->animLegsIdle = G_RtcwFindNonEmptyAnim( &cc->animTable, "legs_idle" );
+			cc->animLegsWalk = G_RtcwFindNonEmptyAnim( &cc->animTable, "legs_walk" );
+			cc->animLegsRun = G_RtcwFindNonEmptyAnim( &cc->animTable, "legs_run" );
+			cc->animLegsBack = G_RtcwFindNonEmptyAnim( &cc->animTable, "legs_back" );
+			cc->animLegsJump = G_RtcwFindNonEmptyAnim( &cc->animTable, "legs_jump" );
+			cc->animLegsLand = G_RtcwFindNonEmptyAnim( &cc->animTable, "legs_land" );
+			cc->animTorsoStand = G_RtcwFindNonEmptyAnim( &cc->animTable, "torso_stand" );
+			cc->animTorsoMove = cc->animTorsoStand;
+			cc->animTorsoAttack[0] = G_RtcwFindNonEmptyAnim( &cc->animTable, "torso_attack" );
+			cc->animTorsoAttack[1] = G_RtcwFindNonEmptyAnim( &cc->animTable, "torso_attack2" );
+			for ( i = 0; i < 3; i++ ) {
+				int dIdx = G_RtcwFindNonEmptyAnim( &cc->animTable, q3Deaths[i] );
+				if ( dIdx >= 0 ) {
+					cc->animDeaths[cc->numDeaths++] = dIdx;
+				}
+			}
+		}
 	}
 
-	if ( charId == RTCW_AICHAR_LOPER ) {
+	if ( !def->isSkeletal ) {
+		G_RtcwAddCachedSfx( cc->sfxSight, &cc->numSfxSight, 4, va( "sound/player/%s/taunt.wav", def->modelDir ) );
+		G_RtcwAddCachedSfx( cc->sfxAttack, &cc->numSfxAttack, 4, va( "sound/player/%s/taunt.wav", def->modelDir ) );
+		G_RtcwAddCachedSfx( cc->sfxPain, &cc->numSfxPain, 4, va( "sound/player/%s/pain25_1.wav", def->modelDir ) );
+		G_RtcwAddCachedSfx( cc->sfxPain, &cc->numSfxPain, 4, va( "sound/player/%s/pain50_1.wav", def->modelDir ) );
+		G_RtcwAddCachedSfx( cc->sfxPain, &cc->numSfxPain, 4, va( "sound/player/%s/pain75_1.wav", def->modelDir ) );
+		G_RtcwAddCachedSfx( cc->sfxPain, &cc->numSfxPain, 4, va( "sound/player/%s/pain100_1.wav", def->modelDir ) );
+		for ( i = 1; i <= 3; i++ ) {
+			G_RtcwAddCachedSfx( cc->sfxDeath, &cc->numSfxDeath, 4, va( "sound/player/%s/death%d.wav", def->modelDir, i ) );
+		}
+	} else if ( charId == RTCW_AICHAR_LOPER ) {
 		G_RtcwAddCachedSfx( cc->sfxSight, &cc->numSfxSight, 4, "sound/player/loper/growl1.wav" );
 		G_RtcwAddCachedSfx( cc->sfxAttack, &cc->numSfxAttack, 4, "sound/player/loper/attack/attack1.wav" );
 		G_RtcwAddCachedSfx( cc->sfxAttack, &cc->numSfxAttack, 4, "sound/player/loper/attack/attack2.wav" );
@@ -497,8 +534,15 @@ static void G_RtcwAiApplyLocomotionAnim( gentity_t *ent, svRtcwAiState_t *st,
 	}
 
 	if ( cc ) {
-		int fallbackLegs = ( moveType == RTCW_AMOVE_IDLE || moveType == RTCW_AMOVE_IDLECR )
-			? cc->animLegsIdle : ( cc->animLegsRun >= 0 ? cc->animLegsRun : cc->animLegsWalk );
+		int fallbackLegs = cc->animLegsIdle;
+
+		if ( moveType == RTCW_AMOVE_WALK || moveType == RTCW_AMOVE_WALKCR ) {
+			fallbackLegs = ( cc->animLegsWalk >= 0 ) ? cc->animLegsWalk : cc->animLegsRun;
+		} else if ( moveType == RTCW_AMOVE_WALKBK ) {
+			fallbackLegs = ( cc->animLegsBack >= 0 ) ? cc->animLegsBack : cc->animLegsWalk;
+		} else if ( moveType != RTCW_AMOVE_IDLE && moveType != RTCW_AMOVE_IDLECR ) {
+			fallbackLegs = ( cc->animLegsRun >= 0 ) ? cc->animLegsRun : cc->animLegsWalk;
+		}
 		if ( fallbackLegs >= 0 && level.time >= st->legsLockEndTime ) {
 			G_RtcwAiSetLegsAnim( ent, st, cc, fallbackLegs, qfalse, 0 );
 		}
@@ -584,6 +628,8 @@ void G_RtcwAiApplyKnockback( gentity_t *targ, const vec3_t dir, int knockback ) 
 	VectorAdd( st->velocity, kvel, st->velocity );
 }
 
+static gentity_t *G_RtcwFindLeaderPlayer( const gentity_t *aiEnt, const svRtcwAiState_t *st );
+
 static qboolean G_RtcwAiIsEnemy( const gentity_t *aiEnt, const svRtcwAiState_t *st, const gentity_t *cand ) {
 	if ( !cand || !cand->inuse || cand == aiEnt || !cand->takedamage || cand->health <= 0 ) {
 		return qfalse;
@@ -596,7 +642,12 @@ static qboolean G_RtcwAiIsEnemy( const gentity_t *aiEnt, const svRtcwAiState_t *
 			return qfalse;
 		}
 		if ( st->friendly ) {
+			gentity_t *leader;
 			if ( !( cand->r.svFlags & SVF_BOT ) ) {
+				return qfalse;
+			}
+			leader = G_RtcwFindLeaderPlayer( aiEnt, st );
+			if ( leader && OnSameTeam( leader, (gentity_t *)cand ) ) {
 				return qfalse;
 			}
 		}
@@ -738,6 +789,9 @@ static void G_RtcwAiPain( gentity_t *self, gentity_t *attacker, int damage ) {
 	if ( st->action == AI_ACT_NONE && cc->numPains > 0 ) {
 		int pAnim = cc->animPains[rand() % cc->numPains];
 		G_RtcwAiSetBothAnim( self, st, cc, pAnim, qtrue );
+		G_RtcwAiPlayRandomSfx( self, cc->sfxPain, cc->numSfxPain );
+		st->nextPainTime = level.time + 1150;
+	} else if ( cc->numSfxPain > 0 ) {
 		G_RtcwAiPlayRandomSfx( self, cc->sfxPain, cc->numSfxPain );
 		st->nextPainTime = level.time + 1150;
 	}
@@ -1160,6 +1214,161 @@ static void G_RtcwAiTurnTowardYaw( gentity_t *ent, float idealYaw, float yawSpee
 	ent->r.currentAngles[YAW] = AngleNormalize360( curYaw + delta );
 }
 
+static gentity_t *G_RtcwFindLeaderPlayer( const gentity_t *aiEnt, const svRtcwAiState_t *st ) {
+	int i;
+	gentity_t *best = NULL;
+	float bestDist = 1e9f;
+
+	/* Prefer the exact player who invoked /spawn_friend */
+	if ( st && st->leaderEntNum >= 0 && st->leaderEntNum < level.maxclients ) {
+		gentity_t *owner = &g_entities[st->leaderEntNum];
+		if ( owner->inuse && owner->client && owner->health > 0
+			&& owner->client->sess.sessionTeam != TEAM_SPECTATOR ) {
+			return owner;
+		}
+	}
+
+	for ( i = 0; i < level.maxclients; i++ ) {
+		gentity_t *cl = &g_entities[i];
+		float d;
+
+		if ( !cl->inuse || !cl->client || cl == aiEnt ) {
+			continue;
+		}
+		if ( cl->r.svFlags & SVF_BOT ) {
+			continue;
+		}
+		if ( cl->health <= 0 || cl->client->sess.sessionTeam == TEAM_SPECTATOR ) {
+			continue;
+		}
+		d = Distance( aiEnt->r.currentOrigin, cl->r.currentOrigin );
+		if ( d < bestDist ) {
+			bestDist = d;
+			best = cl;
+		}
+	}
+	return best;
+}
+
+static qboolean G_RtcwRunFriendlyFollowLeader( gentity_t *ent, svRtcwAiState_t *st,
+	const rtcwAiCharDef_t *def, const svRtcwCharCache_t *cc, qboolean onGround, float dt )
+{
+	gentity_t *leader;
+	vec3_t toLeader, flatDir, steer, sepVec, right;
+	float dist2d, sepLen;
+	int i;
+
+	if ( !st->friendly || st->passive ) {
+		return qfalse;
+	}
+
+	leader = G_RtcwFindLeaderPlayer( ent, st );
+	if ( !leader ) {
+		return qfalse;
+	}
+
+	VectorSubtract( leader->r.currentOrigin, ent->r.currentOrigin, toLeader );
+	VectorSet( flatDir, toLeader[0], toLeader[1], 0.0f );
+	dist2d = VectorNormalize( flatDir );
+
+	/* Lateral separation from fellow friendly squadmates so multiple friends stand side-by-side */
+	VectorClear( sepVec );
+	for ( i = MAX_CLIENTS; i < level.num_entities; i++ ) {
+		gentity_t *other = &g_entities[i];
+		vec3_t away;
+		float sepDist;
+
+		if ( !other->inuse || other == ent || other->s.eType != ET_AI_CHARACTER || ( other->s.eFlags & EF_DEAD ) ) {
+			continue;
+		}
+		if ( !G_IsRtcwFriendlyAi( other ) ) {
+			continue;
+		}
+		VectorSubtract( ent->r.currentOrigin, other->r.currentOrigin, away );
+		away[2] = 0.0f;
+		sepDist = VectorNormalize( away );
+		if ( sepDist < 1.0f ) {
+			AngleVectors( ent->r.currentAngles, NULL, away, NULL );
+			if ( ent->s.number < other->s.number ) {
+				VectorNegate( away, away );
+			}
+			sepDist = 1.0f;
+		}
+		if ( sepDist < 84.0f ) {
+			VectorMA( sepVec, ( 84.0f - sepDist ) / 84.0f, away, sepVec );
+		}
+	}
+	sepLen = VectorLength( sepVec );
+
+	/* Hysteresis so squadmates never jitter between run, walk, and comfortable idle spacing */
+	if ( st->followMoveMode == 2 ) {
+		if ( dist2d < 185.0f ) {
+			st->followMoveMode = ( dist2d > 115.0f ) ? 1 : 0;
+		}
+	} else if ( st->followMoveMode == 1 ) {
+		if ( dist2d > 245.0f ) {
+			st->followMoveMode = 2;
+		} else if ( dist2d < 110.0f && sepLen < 0.25f ) {
+			st->followMoveMode = 0;
+		}
+	} else {
+		if ( dist2d > 245.0f ) {
+			st->followMoveMode = 2;
+		} else if ( dist2d > 140.0f || sepLen >= 0.35f ) {
+			st->followMoveMode = 1;
+		}
+	}
+
+	if ( st->followMoveMode == 0 ) {
+		if ( dist2d > 24.0f ) {
+			st->idealYaw = vectoyaw( flatDir );
+			G_RtcwAiTurnTowardYaw( ent, st->idealYaw, def->yawSpeed * 0.85f, dt );
+		}
+		if ( onGround ) {
+			st->velocity[0] = 0.0f;
+			st->velocity[1] = 0.0f;
+		}
+		if ( st->charId == RTCW_AICHAR_LOPER ) {
+			G_RtcwAiSetLegsAnim( ent, st, cc, cc->animLegsIdle, qfalse, 0 );
+			G_RtcwAiSetTorsoAnim( ent, st, cc, cc->animTorsoStand, qfalse, 0 );
+		} else {
+			G_RtcwAiApplyLocomotionAnim( ent, st, cc, RTCW_ASTATE_ALERT, RTCW_AMOVE_IDLE, 0 );
+		}
+		return qtrue;
+	}
+
+	if ( dist2d > 115.0f ) {
+		VectorCopy( flatDir, steer );
+		VectorMA( steer, 0.95f, sepVec, steer );
+	} else {
+		VectorCopy( sepVec, steer );
+	}
+
+	if ( level.time < st->blockedTime ) {
+		AngleVectors( ent->r.currentAngles, NULL, right, NULL );
+		VectorMA( steer, 0.70f * st->strafeSign, right, steer );
+	}
+	if ( VectorNormalize( steer ) > 0.1f ) {
+		st->idealYaw = vectoyaw( steer );
+	}
+	G_RtcwAiTurnTowardYaw( ent, st->idealYaw, def->yawSpeed, dt );
+
+	if ( onGround ) {
+		float spd = ( st->followMoveMode == 2 ) ? def->runSpeed : ( def->walkSpeed * 1.2f );
+		st->velocity[0] = steer[0] * spd;
+		st->velocity[1] = steer[1] * spd;
+		if ( st->charId == RTCW_AICHAR_LOPER ) {
+			int lAnim = ( st->followMoveMode == 2 && cc->animLegsRun >= 0 ) ? cc->animLegsRun : cc->animLegsWalk;
+			G_RtcwAiSetLegsAnim( ent, st, cc, lAnim >= 0 ? lAnim : cc->animLegsRun, qfalse, 0 );
+			G_RtcwAiSetTorsoAnim( ent, st, cc, cc->animTorsoMove, qfalse, 0 );
+		} else {
+			G_RtcwAiApplyLocomotionAnim( ent, st, cc, RTCW_ASTATE_ALERT,
+				( st->followMoveMode == 2 ) ? RTCW_AMOVE_RUN : RTCW_AMOVE_WALK, 0 );
+		}
+	}
+	return qtrue;
+}
+
 /*
 ==================
 G_RtcwRunZombieBrain
@@ -1250,6 +1459,9 @@ static void G_RtcwRunZombieBrain( gentity_t *ent, svRtcwAiState_t *st,
 	}
 
 	if ( !enemy ) {
+		if ( G_RtcwRunFriendlyFollowLeader( ent, st, def, cc, onGround, dt ) ) {
+			return;
+		}
 		if ( onGround ) {
 			st->velocity[0] = 0.0f;
 			st->velocity[1] = 0.0f;
@@ -1622,6 +1834,9 @@ static void G_RtcwRunHumanBrain( gentity_t *ent, svRtcwAiState_t *st,
 	if ( !enemy ) {
 		ent->s.eFlags &= ~EF_FIRING;
 		VectorClear( ent->s.angles2 );
+		if ( G_RtcwRunFriendlyFollowLeader( ent, st, def, cc, onGround, dt ) ) {
+			return;
+		}
 		if ( onGround ) {
 			st->velocity[0] = 0.0f;
 			st->velocity[1] = 0.0f;
@@ -1840,6 +2055,12 @@ static void G_RtcwRunHumanBrain( gentity_t *ent, svRtcwAiState_t *st,
 						}
 						G_RtcwAiPlaySoundAlias( ent, fSnd );
 					}
+				} else if ( cc && cc->animTorsoAttack[0] >= 0 ) {
+					int lockMs = wprof.shotIntervalMs + 160;
+					if ( lockMs < 320 ) {
+						lockMs = 320;
+					}
+					G_RtcwAiSetTorsoAnim( ent, st, cc, cc->animTorsoAttack[0], qtrue, lockMs );
 				}
 
 				if ( wprof.continuousStream ) {
@@ -2055,6 +2276,9 @@ static void G_RtcwRunLoperBrain( gentity_t *ent, svRtcwAiState_t *st,
 	}
 
 	if ( !enemy ) {
+		if ( G_RtcwRunFriendlyFollowLeader( ent, st, def, cc, onGround, dt ) ) {
+			return;
+		}
 		if ( onGround ) {
 			st->velocity[0] = 0.0f;
 			st->velocity[1] = 0.0f;
@@ -2173,6 +2397,7 @@ void G_RunRtcwAiCharacter( gentity_t *ent ) {
 		st->friendly = G_IsRtcwFriendlyAi( ent );
 		st->idealYaw = ent->r.currentAngles[YAW];
 		st->enemyNum = -1;
+		st->leaderEntNum = -1;
 		st->strafeSign = 1.0f;
 		st->legsAnimIdx = cc ? cc->animLegsIdle : -1;
 		st->torsoAnimIdx = cc ? cc->animTorsoStand : -1;
@@ -2376,6 +2601,11 @@ gentity_t *G_SpawnRtcwCharacterEntity( const vec3_t origin, const vec3_t angles,
 	}
 
 	chosenWeapon = ( weaponOverride >= 0 ) ? weaponOverride : def->defaultWeapon;
+	if ( !def->isSkeletal && chosenWeapon == WP_MACHINEGUN
+		&& !G_RtcwFileExists( "models/weapons2/machinegun/machinegun.md3" )
+		&& G_RtcwFileExists( "models/weapons2/mp40/mp40.md3" ) ) {
+		chosenWeapon = WP_MP40;
+	}
 	if ( chosenWeapon > WP_NONE ) {
 		gitem_t *wItem = BG_FindItemForWeapon( (weapon_t)chosenWeapon );
 		if ( wItem ) {
@@ -2450,6 +2680,7 @@ gentity_t *G_SpawnRtcwCharacterEntity( const vec3_t origin, const vec3_t angles,
 		st->scriptMoveType = RTCW_AMOVE_IDLE;
 		st->idealYaw = angles[YAW];
 		st->enemyNum = -1;
+		st->leaderEntNum = -1;
 		st->strafeSign = ( rand() & 1 ) ? 1.0f : -1.0f;
 		st->legsAnimIdx = legsAnimIdx;
 		st->torsoAnimIdx = torsoAnimIdx;
@@ -2532,7 +2763,7 @@ static int G_RtcwResolveWeaponArg( const char *arg ) {
 	return -1;
 }
 
-void Cmd_Spawn_f( gentity_t *ent ) {
+static void G_CmdSpawnInternal( gentity_t *ent, qboolean forceFriendly ) {
 	char arg1[MAX_QPATH];
 	char arg2[MAX_QPATH];
 	char resolvedPath[MAX_QPATH];
@@ -2548,8 +2779,13 @@ void Cmd_Spawn_f( gentity_t *ent ) {
 	}
 
 	if ( trap_Argc() < 2 ) {
-		trap_SendServerCommand( ent - g_entities,
-			"print \"Usage: /spawn <model_path | ai_character | item_or_weapon | prop_classname> [frame|weapon|passive]\n\"" );
+		if ( forceFriendly ) {
+			trap_SendServerCommand( ent - g_entities,
+				"print \"Usage: /spawn_friend <ai_character | sarge> [weapon] [passive]\n\"" );
+		} else {
+			trap_SendServerCommand( ent - g_entities,
+				"print \"Usage: /spawn <model_path | ai_character | item_or_weapon | prop_classname> [frame|weapon|passive]\n\"" );
+		}
 		return;
 	}
 
@@ -2559,7 +2795,7 @@ void Cmd_Spawn_f( gentity_t *ent ) {
 		trap_Argv( 2, arg2, sizeof( arg2 ) );
 	}
 
-	if ( G_RtcwLooksLikeModelPath( arg1 ) ) {
+	if ( !forceFriendly && G_RtcwLooksLikeModelPath( arg1 ) ) {
 		gentity_t *preview;
 		float floorOfsZ = 18.0f;
 		int chosenFrame;
@@ -2601,31 +2837,45 @@ void Cmd_Spawn_f( gentity_t *ent ) {
 	if ( charId != RTCW_AICHAR_NONE ) {
 		const rtcwAiCharDef_t *def = BG_RtcwGetAiCharDef( (int)charId );
 		char arg3[MAX_QPATH];
+		char checkModel[MAX_QPATH];
 		qboolean passive = qfalse;
+		qboolean friendly = forceFriendly;
 		int weapOverride = -1;
 		float spawnDist = ( def->maxs[0] > 24.0f ) ? 156.0f : 132.0f;
 		gentity_t *ai;
+		int argIdx;
 
-		arg3[0] = '\0';
-		if ( trap_Argc() >= 4 ) {
-			trap_Argv( 3, arg3, sizeof( arg3 ) );
-		}
-		if ( !Q_stricmp( arg2, "passive" ) || !Q_stricmp( arg2, "idle" ) ) {
-			passive = qtrue;
-			if ( arg3[0] ) {
-				weapOverride = G_RtcwResolveWeaponArg( arg3 );
-			}
+		if ( def->isSkeletal ) {
+			Com_sprintf( checkModel, sizeof( checkModel ), "models/players/%s/body.mds", def->modelDir );
 		} else {
-			if ( arg2[0] ) {
-				weapOverride = G_RtcwResolveWeaponArg( arg2 );
+			Com_sprintf( checkModel, sizeof( checkModel ), "models/players/%s/lower.md3", def->modelDir );
+		}
+		if ( !G_RtcwFileExists( checkModel ) ) {
+			trap_SendServerCommand( ent - g_entities,
+				va( "print \"/%s: '%s' (%s) not found in VFS (mount both games with --game rtcw,q3)\n\"",
+					forceFriendly ? "spawn_friend" : "spawn", arg1, checkModel ) );
+			return;
+		}
+
+		for ( argIdx = 2; argIdx < trap_Argc(); argIdx++ ) {
+			trap_Argv( argIdx, arg3, sizeof( arg3 ) );
+			if ( !arg3[0] ) {
+				continue;
 			}
 			if ( !Q_stricmp( arg3, "passive" ) || !Q_stricmp( arg3, "idle" ) ) {
 				passive = qtrue;
+			} else if ( !Q_stricmp( arg3, "friend" ) || !Q_stricmp( arg3, "friendly" ) ) {
+				friendly = qtrue;
+			} else {
+				int resolvedW = G_RtcwResolveWeaponArg( arg3 );
+				if ( resolvedW >= 0 ) {
+					weapOverride = resolvedW;
+				}
 			}
 		}
 
 		G_RtcwFindSpawnPointInFront( ent, spawnDist, def->mins, def->maxs, -def->mins[2], spawnOrigin, spawnAngles );
-		ai = G_SpawnRtcwCharacterEntity( spawnOrigin, spawnAngles, charId, weapOverride, qfalse );
+		ai = G_SpawnRtcwCharacterEntity( spawnOrigin, spawnAngles, charId, weapOverride, friendly );
 		if ( ai ) {
 			const char *weapLabel = "";
 			char weapTag[64];
@@ -2637,15 +2887,28 @@ void Cmd_Spawn_f( gentity_t *ent ) {
 					weapLabel = weapTag;
 				}
 			}
-			if ( passive && ai->s.number >= 0 && ai->s.number < MAX_GENTITIES ) {
-				s_svAiStates[ai->s.number].passive = qtrue;
+			if ( ai->s.number >= 0 && ai->s.number < MAX_GENTITIES ) {
+				if ( friendly ) {
+					s_svAiStates[ai->s.number].leaderEntNum = (int)( ent - g_entities );
+				}
+				if ( passive ) {
+					s_svAiStates[ai->s.number].passive = qtrue;
+				}
 			}
 			trap_SendServerCommand( ent - g_entities,
-				va( "print \"Spawned %s (%s)%s%s at (%.0f %.0f %.0f)\n\"",
+				va( "print \"Spawned %s%s (%s)%s%s%s at (%.0f %.0f %.0f)\n\"",
+					friendly ? "Friendly " : "",
 					def->displayName, def->classname, weapLabel,
+					( friendly && !passive ) ? " [following player]" : "",
 					passive ? " [passive]" : "",
 					spawnOrigin[0], spawnOrigin[1], spawnOrigin[2] ) );
 		}
+		return;
+	}
+
+	if ( forceFriendly ) {
+		trap_SendServerCommand( ent - g_entities,
+			va( "print \"/spawn_friend: unknown character '%s'\n\"", arg1 ) );
 		return;
 	}
 
@@ -2702,6 +2965,14 @@ void Cmd_Spawn_f( gentity_t *ent ) {
 
 	trap_SendServerCommand( ent - g_entities,
 		va( "print \"/spawn: unknown model, character, item, or entity '%s'\n\"", arg1 ) );
+}
+
+void Cmd_Spawn_f( gentity_t *ent ) {
+	G_CmdSpawnInternal( ent, qfalse );
+}
+
+void Cmd_SpawnFriend_f( gentity_t *ent ) {
+	G_CmdSpawnInternal( ent, qtrue );
 }
 
 void Cmd_SpawnClear_f( gentity_t *ent ) {

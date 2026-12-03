@@ -211,6 +211,12 @@ qboolean EntityIsDead(aas_entityinfo_t *entinfo) {
 		}
 
 		if (ps.pm_type != PM_NORMAL) return qtrue;
+	} else if (entinfo->number >= MAX_CLIENTS && entinfo->number < MAX_GENTITIES) {
+		gentity_t *ent = &g_entities[entinfo->number];
+		if (!ent->inuse) return qtrue;
+		if (ent->s.eType == ET_AI_CHARACTER && (ent->health <= 0 || (ent->s.eFlags & EF_DEAD))) {
+			return qtrue;
+		}
 	}
 	return qfalse;
 }
@@ -3050,6 +3056,51 @@ int BotFindEnemy(bot_state_t *bs, int curenemy) {
 		bs->enemyvisible_time = FloatTime();
 		return qtrue;
 	}
+
+	/* Cross-game AI awareness: allow Quake 3 bots to engage hostile ET_AI_CHARACTER entities */
+	for (i = MAX_CLIENTS; i < level.num_entities; i++) {
+		gentity_t *aiEnt = &g_entities[i];
+
+		if (i == curenemy) continue;
+		if (!aiEnt->inuse || aiEnt->s.eType != ET_AI_CHARACTER) continue;
+		if (aiEnt->health <= 0 || (aiEnt->s.eFlags & EF_DEAD) || (aiEnt->flags & FL_NOTARGET)) continue;
+		if (G_IsRtcwFriendlyAi(aiEnt) && TeamPlayIsOn()) {
+			int j;
+			qboolean alliedToBot = qfalse;
+			for (j = 0; j < level.maxclients; j++) {
+				if (g_entities[j].inuse && g_entities[j].client && !(g_entities[j].r.svFlags & SVF_BOT)
+					&& BotSameTeam(bs, j)) {
+					alliedToBot = qtrue;
+					break;
+				}
+			}
+			if (alliedToBot) continue;
+		}
+
+		BotEntityInfo(i, &entinfo);
+		if (!entinfo.valid) continue;
+
+		VectorSubtract(entinfo.origin, bs->origin, dir);
+		squaredist = VectorLengthSquared(dir);
+		if (curenemy >= 0 && squaredist > cursquaredist) continue;
+		if (squaredist > Square(900.0 + alertness * 4000.0)) continue;
+
+		if (curenemy < 0 && (healthdecrease || EntityIsShooting(&entinfo)))
+			f = 360;
+		else
+			f = 135;
+
+		vis = BotEntityVisible(bs->entitynum, bs->eye, bs->viewangles, f, i);
+		if (vis <= 0) continue;
+
+		bs->enemy = i;
+		if (curenemy >= 0) bs->enemysight_time = FloatTime() - 2;
+		else bs->enemysight_time = FloatTime();
+		bs->enemysuicide = qfalse;
+		bs->enemydeath_time = 0;
+		bs->enemyvisible_time = FloatTime();
+		return qtrue;
+	}
 	return qfalse;
 }
 
@@ -3282,10 +3333,12 @@ void BotAimAtEnemy(bot_state_t *bs) {
 	}
 	//get the enemy entity information
 	BotEntityInfo(bs->enemy, &entinfo);
-	//if this is not a player (should be an obelisk)
+	//if this is not a player (obelisk or cross-game ET_AI_CHARACTER)
 	if (bs->enemy >= MAX_CLIENTS) {
-		//if the obelisk is visible
 		VectorCopy(entinfo.origin, target);
+		if (bs->enemy < MAX_GENTITIES && g_entities[bs->enemy].s.eType == ET_AI_CHARACTER) {
+			target[2] += 18;
+		}
 #ifdef MISSIONPACK
 		// if attacking an obelisk
 		if ( bs->enemy == redobelisk.entitynum ||

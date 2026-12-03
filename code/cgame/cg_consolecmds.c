@@ -584,6 +584,7 @@ void CG_InitConsoleCommands( void ) {
 	trap_AddCommand ("setviewpos");
 	trap_AddCommand ("activate");
 	trap_AddCommand ("spawn");
+	trap_AddCommand ("spawn_friend");
 	trap_AddCommand ("spawn_clear");
 	trap_AddCommand ("+activate");
 	trap_AddCommand ("-activate");

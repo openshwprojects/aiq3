@@ -1999,6 +1999,8 @@ void ClientCommand( int clientNum ) {
 		Cmd_Stats_f( ent );
 	else if (Q_stricmp (cmd, "spawn") == 0)
 		Cmd_Spawn_f( ent );
+	else if (Q_stricmp (cmd, "spawn_friend") == 0 || Q_stricmp (cmd, "spawnfriend") == 0)
+		Cmd_SpawnFriend_f( ent );
 	else if (Q_stricmp (cmd, "spawn_clear") == 0)
 		Cmd_SpawnClear_f( ent );
 	else

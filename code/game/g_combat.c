@@ -875,6 +875,16 @@ void G_Damage( gentity_t *targ, gentity_t *inflictor, gentity_t *attacker,
 		return;
 	}
 
+	// Friendly squadmates (/spawn_friend) never deal friendly-fire damage to human players or fellow friendly AI
+	if ( attacker != targ && G_IsRtcwFriendlyAi( attacker ) ) {
+		if ( ( targ->client && !( targ->r.svFlags & SVF_BOT ) ) || G_IsRtcwFriendlyAi( targ ) ) {
+			return;
+		}
+	}
+	if ( attacker != targ && G_IsRtcwFriendlyAi( targ ) && attacker->client && !( attacker->r.svFlags & SVF_BOT ) && ( dflags & DAMAGE_RADIUS ) ) {
+		return;
+	}
+
 	// Authentic RTCW character hazard immunities (Venom asbestos suit, Super/Proto insulated armor)
 	if ( targ->s.eType == ET_AI_CHARACTER ) {
 		int aiChar = targ->s.modelindex;

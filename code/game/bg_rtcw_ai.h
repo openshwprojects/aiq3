@@ -40,6 +40,10 @@ typedef enum {
 	RTCW_AICHAR_HELGA,
 	RTCW_AICHAR_HEINRICH,
 	RTCW_AICHAR_Q3_SARGE,
+	RTCW_AICHAR_Q3_RANGER,
+	RTCW_AICHAR_Q3_GRUNT,
+	RTCW_AICHAR_Q3_VISOR,
+	RTCW_AICHAR_Q3_MAJOR,
 	RTCW_AICHAR_COUNT
 } rtcwAiChar_t;
 
@@ -98,6 +102,7 @@ const rtcwAiCharDef_t *BG_RtcwGetAiCharDef( int charId );
 rtcwAiChar_t BG_RtcwFindAiCharByName( const char *name );
 
 qboolean BG_RtcwParseWolfAnimText( const char *text, rtcwWolfAnimTable_t *outTable );
+qboolean BG_RtcwParseQ3AnimText( const char *text, rtcwWolfAnimTable_t *outTable );
 int BG_RtcwFindWolfAnimIndex( const rtcwWolfAnimTable_t *table, const char *animName );
 int BG_RtcwWolfAnimDurationMs( const rtcwAnimSpan_t *span );
 

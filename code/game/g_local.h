@@ -738,6 +738,7 @@ qboolean CheatsOk( gentity_t *ent );
 //
 qboolean G_CallSpawn( gentity_t *ent );
 void Cmd_Spawn_f( gentity_t *ent );
+void Cmd_SpawnFriend_f( gentity_t *ent );
 void Cmd_SpawnClear_f( gentity_t *ent );
 
 //
@@ -1107,6 +1108,7 @@ void G_RtcwAiApplyKnockback( gentity_t *targ, const vec3_t dir, int knockback );
 void G_RtcwAiRecordHitInfo( gentity_t *targ, const vec3_t point, int mod );
 qboolean G_IsRtcwFriendlyAi( const gentity_t *ent );
 void Cmd_Spawn_f( gentity_t *ent );
+void Cmd_SpawnFriend_f( gentity_t *ent );
 void Cmd_SpawnClear_f( gentity_t *ent );
 
 

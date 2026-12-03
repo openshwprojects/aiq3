@@ -25,6 +25,8 @@ typedef struct {
 	qboolean				valid;
 	qhandle_t				bodyModel;
 	qhandle_t				bodySkin;
+	qhandle_t				torsoModel;
+	qhandle_t				torsoSkin;
 	qhandle_t				headModel;
 	qhandle_t				headSkin;
 	qhandle_t				spinnerModel;
@@ -283,6 +285,50 @@ static const cgRtcwCharMedia_t *CG_RtcwEnsureCharMedia( int charId ) {
 		}
 
 		media->valid = ( media->bodyModel != 0 ) ? qtrue : qfalse;
+	} else {
+		/* Quake 3 3-part .md3 character (lower.md3 + upper.md3 + head.md3 + animation.cfg) */
+		Com_sprintf( path, sizeof( path ), "models/players/%s/lower.md3", def->modelDir );
+		if ( trap_FS_FOpenFile( path, NULL, FS_READ ) > 0 ) {
+			media->bodyModel = trap_R_RegisterModel( path );
+		}
+		Com_sprintf( path, sizeof( path ), "models/players/%s/lower_%s.skin", def->modelDir, def->defaultSkin );
+		if ( trap_FS_FOpenFile( path, NULL, FS_READ ) > 0 ) {
+			media->bodySkin = trap_R_RegisterSkin( path );
+		}
+
+		Com_sprintf( path, sizeof( path ), "models/players/%s/upper.md3", def->modelDir );
+		if ( trap_FS_FOpenFile( path, NULL, FS_READ ) > 0 ) {
+			media->torsoModel = trap_R_RegisterModel( path );
+		}
+		Com_sprintf( path, sizeof( path ), "models/players/%s/upper_%s.skin", def->modelDir, def->defaultSkin );
+		if ( trap_FS_FOpenFile( path, NULL, FS_READ ) > 0 ) {
+			media->torsoSkin = trap_R_RegisterSkin( path );
+		}
+
+		Com_sprintf( path, sizeof( path ), "models/players/%s/head.md3", def->modelDir );
+		if ( trap_FS_FOpenFile( path, NULL, FS_READ ) > 0 ) {
+			media->headModel = trap_R_RegisterModel( path );
+		}
+		Com_sprintf( path, sizeof( path ), "models/players/%s/head_%s.skin", def->modelDir, def->defaultSkin );
+		if ( trap_FS_FOpenFile( path, NULL, FS_READ ) > 0 ) {
+			media->headSkin = trap_R_RegisterSkin( path );
+		}
+
+		Com_sprintf( path, sizeof( path ), "models/players/%s/animation.cfg", def->modelDir );
+		if ( CG_RtcwReadTextFile( path, s_animBuf, sizeof( s_animBuf ) ) ) {
+			if ( BG_RtcwParseQ3AnimText( s_animBuf, &media->animTable ) ) {
+				media->idxLegsWalk = BG_RtcwFindWolfAnimIndex( &media->animTable, "legs_walk" );
+				media->idxLegsRun = BG_RtcwFindWolfAnimIndex( &media->animTable, "legs_run" );
+				media->idxLegsBack = BG_RtcwFindWolfAnimIndex( &media->animTable, "legs_back" );
+			}
+		}
+
+		for ( i = 0; i < 4; i++ ) {
+			Com_sprintf( path, sizeof( path ), "sound/player/footsteps/boot%d.wav", i + 1 );
+			media->sfxLoperStep[i] = CG_RtcwRegisterSoundIfExists( path );
+		}
+
+		media->valid = ( media->bodyModel != 0 && media->torsoModel != 0 ) ? qtrue : qfalse;
 	}
 
 	return media->valid ? media : NULL;
@@ -647,8 +693,10 @@ void CG_RtcwAiCharacter( centity_t *cent ) {
 	const cgRtcwCharMedia_t *media;
 	cgRtcwAiEntState_t *st;
 	refEntity_t body;
+	refEntity_t torso;
 	refEntity_t head;
 	refEntity_t acc;
+	refEntity_t *upperRef;
 	vec3_t lightOrigin;
 	int entNum;
 	int dtMs;
@@ -698,7 +746,8 @@ void CG_RtcwAiCharacter( centity_t *cent ) {
 	VectorCopy( cent->lerpOrigin, body.oldorigin );
 	AnglesToAxis( cent->lerpAngles, body.axis );
 
-	if ( !( es->eFlags & EF_DEAD ) && ( es->angles2[PITCH] != 0.0f || es->angles2[YAW] != 0.0f ) ) {
+	if ( !media->torsoModel && !( es->eFlags & EF_DEAD )
+		&& ( es->angles2[PITCH] != 0.0f || es->angles2[YAW] != 0.0f ) ) {
 		vec3_t tAngles;
 		VectorSet( tAngles, es->angles2[PITCH], es->angles2[YAW], 0.0f );
 		AnglesToAxis( tAngles, body.torsoAxis );
@@ -721,29 +770,61 @@ void CG_RtcwAiCharacter( centity_t *cent ) {
 
 	trap_R_AddRefEntityToScene( &body );
 
+	if ( media->torsoModel ) {
+		Com_Memset( &torso, 0, sizeof( torso ) );
+		torso.reType = RT_MODEL;
+		torso.hModel = media->torsoModel;
+		torso.customSkin = media->torsoSkin;
+		torso.renderfx = RF_LIGHTING_ORIGIN;
+		VectorCopy( lightOrigin, torso.lightingOrigin );
+		torso.frame = st->torso.frame;
+		torso.oldframe = st->torso.oldFrame;
+		torso.backlerp = st->torso.backlerp;
+		if ( !( es->eFlags & EF_DEAD ) && ( es->angles2[PITCH] != 0.0f || es->angles2[YAW] != 0.0f ) ) {
+			vec3_t tAngles;
+			VectorSet( tAngles, es->angles2[PITCH] * 0.75f, es->angles2[YAW], 0.0f );
+			AnglesToAxis( tAngles, torso.axis );
+		} else {
+			AxisClear( torso.axis );
+		}
+		CG_PositionRotatedEntityOnTag( &torso, &body, body.hModel, "tag_torso" );
+		trap_R_AddRefEntityToScene( &torso );
+		upperRef = &torso;
+	} else {
+		upperRef = &body;
+	}
+
 	if ( media->headModel ) {
 		Com_Memset( &head, 0, sizeof( head ) );
 		head.reType = RT_MODEL;
 		head.hModel = media->headModel;
 		head.customSkin = media->headSkin;
 		head.renderfx = RF_LIGHTING_ORIGIN;
-		if ( es->eFlags & EF_DEAD ) {
-			head.renderfx |= RF_BLINK;
-		} else {
-			if ( cg.time >= st->nextBlinkTime ) {
-				st->blinkEndTime = cg.time + 130;
-				st->nextBlinkTime = cg.time + 2600 + ( rand() % 3200 );
-			}
-			if ( cg.time < st->blinkEndTime ) {
+		if ( !media->torsoModel ) {
+			if ( es->eFlags & EF_DEAD ) {
 				head.renderfx |= RF_BLINK;
+			} else {
+				if ( cg.time >= st->nextBlinkTime ) {
+					st->blinkEndTime = cg.time + 130;
+					st->nextBlinkTime = cg.time + 2600 + ( rand() % 3200 );
+				}
+				if ( cg.time < st->blinkEndTime ) {
+					head.renderfx |= RF_BLINK;
+				}
 			}
 		}
 		VectorCopy( lightOrigin, head.lightingOrigin );
-		AxisClear( head.axis );
-		CG_PositionRotatedEntityOnTag( &head, &body, body.hModel, "tag_head" );
+		if ( media->torsoModel && !( es->eFlags & EF_DEAD ) && es->angles2[PITCH] != 0.0f ) {
+			vec3_t hAngles;
+			VectorSet( hAngles, es->angles2[PITCH] * 0.25f, 0.0f, 0.0f );
+			AnglesToAxis( hAngles, head.axis );
+		} else {
+			AxisClear( head.axis );
+		}
+		CG_PositionRotatedEntityOnTag( &head, upperRef, upperRef->hModel, "tag_head" );
 		trap_R_AddRefEntityToScene( &head );
 	} else {
-		head = body;
+		head = *upperRef;
 	}
 
 	if ( media->spinnerModel ) {
@@ -826,7 +907,7 @@ void CG_RtcwAiCharacter( centity_t *cent ) {
 		}
 
 		if ( drawRealWeapon && !hasSkinWeapon ) {
-			CG_AddPlayerWeapon( &body, NULL, cent, TEAM_FREE );
+			CG_AddPlayerWeapon( upperRef, NULL, cent, TEAM_FREE );
 		}
 	}
 

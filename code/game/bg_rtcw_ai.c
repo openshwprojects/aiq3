@@ -105,6 +105,26 @@ static const rtcwAiCharDef_t s_rtcwAiCharDefs[RTCW_AICHAR_COUNT] = {
 		RTCW_AICHAR_Q3_SARGE, "sarge", "ai_sarge", "Sarge", "sarge", "default",
 		{ -15.0f, -15.0f, -24.0f }, { 15.0f, 15.0f, 32.0f },
 		125, WP_MACHINEGUN, RTCW_AITEAM_NAZI, 240.0f, 110.0f, 240.0f, qfalse, qfalse, NULL
+	},
+	{
+		RTCW_AICHAR_Q3_RANGER, "ranger", "ai_ranger", "Ranger", "ranger", "default",
+		{ -15.0f, -15.0f, -24.0f }, { 15.0f, 15.0f, 32.0f },
+		125, WP_SHOTGUN, RTCW_AITEAM_ALLIES, 240.0f, 110.0f, 240.0f, qfalse, qfalse, NULL
+	},
+	{
+		RTCW_AICHAR_Q3_GRUNT, "grunt", "ai_grunt", "Grunt", "grunt", "default",
+		{ -15.0f, -15.0f, -24.0f }, { 15.0f, 15.0f, 32.0f },
+		125, WP_PLASMAGUN, RTCW_AITEAM_NAZI, 240.0f, 110.0f, 240.0f, qfalse, qfalse, NULL
+	},
+	{
+		RTCW_AICHAR_Q3_VISOR, "visor", "ai_visor", "Visor", "visor", "default",
+		{ -15.0f, -15.0f, -24.0f }, { 15.0f, 15.0f, 32.0f },
+		125, WP_RAILGUN, RTCW_AITEAM_NAZI, 240.0f, 110.0f, 240.0f, qfalse, qfalse, NULL
+	},
+	{
+		RTCW_AICHAR_Q3_MAJOR, "major", "ai_major", "Major", "major", "default",
+		{ -15.0f, -15.0f, -24.0f }, { 15.0f, 15.0f, 32.0f },
+		125, WP_ROCKET_LAUNCHER, RTCW_AITEAM_ALLIES, 240.0f, 110.0f, 240.0f, qfalse, qfalse, NULL
 	}
 };
 
@@ -260,6 +280,151 @@ qboolean BG_RtcwParseWolfAnimText( const char *text, rtcwWolfAnimTable_t *outTab
 
 	outTable->valid = ( outTable->numAnims > 0 ) ? qtrue : qfalse;
 	return outTable->valid;
+}
+
+qboolean BG_RtcwParseQ3AnimText( const char *text, rtcwWolfAnimTable_t *outTable ) {
+	static const char *const q3AnimNames[MAX_ANIMATIONS] = {
+		"both_death1",
+		"both_dead1",
+		"both_death2",
+		"both_dead2",
+		"both_death3",
+		"both_dead3",
+		"torso_gesture",
+		"torso_attack",
+		"torso_attack2",
+		"torso_drop",
+		"torso_raise",
+		"torso_stand",
+		"torso_stand2",
+		"legs_walkcr",
+		"legs_walk",
+		"legs_run",
+		"legs_back",
+		"legs_swim",
+		"legs_jump",
+		"legs_land",
+		"legs_jumpb",
+		"legs_landb",
+		"legs_idle",
+		"legs_idlecr",
+		"legs_turn",
+		"torso_getflag",
+		"torso_guardbase",
+		"torso_patrol",
+		"torso_followme",
+		"torso_affirmative",
+		"torso_negative"
+	};
+	char *text_p;
+	char *prev;
+	char *token;
+	int skip = 0;
+	int i;
+
+	if ( !outTable ) {
+		return qfalse;
+	}
+	Com_Memset( outTable, 0, sizeof( *outTable ) );
+	outTable->legsIdleIndex = -1;
+	outTable->torsoStandIndex = -1;
+
+	if ( !text || !text[0] ) {
+		return qfalse;
+	}
+
+	text_p = (char *)text;
+	while ( 1 ) {
+		prev = text_p;
+		token = COM_Parse( &text_p );
+		if ( !token || !token[0] ) {
+			break;
+		}
+		if ( !Q_stricmp( token, "footsteps" ) || !Q_stricmp( token, "sex" ) ) {
+			COM_Parse( &text_p );
+			continue;
+		}
+		if ( !Q_stricmp( token, "headoffset" ) ) {
+			COM_Parse( &text_p );
+			COM_Parse( &text_p );
+			COM_Parse( &text_p );
+			continue;
+		}
+		if ( !Q_stricmp( token, "fixedlegs" ) || !Q_stricmp( token, "fixedtorso" ) ) {
+			continue;
+		}
+		if ( BG_RtcwIsNumberToken( token ) ) {
+			text_p = prev;
+			break;
+		}
+	}
+
+	for ( i = 0; i < MAX_ANIMATIONS; i++ ) {
+		rtcwAnimSpan_t *sp = &outTable->anims[i];
+		int firstFrame, numFrames, loopFrames, fps;
+
+		Q_strncpyz( sp->name, q3AnimNames[i], sizeof( sp->name ) );
+		token = COM_Parse( &text_p );
+		if ( !token || !token[0] ) {
+			if ( i >= TORSO_GETFLAG && i <= TORSO_NEGATIVE ) {
+				*sp = outTable->anims[TORSO_GESTURE];
+				Q_strncpyz( sp->name, q3AnimNames[i], sizeof( sp->name ) );
+				outTable->numAnims = i + 1;
+				continue;
+			}
+			break;
+		}
+
+		firstFrame = atoi( token );
+		if ( i == LEGS_WALKCR ) {
+			skip = firstFrame - outTable->anims[TORSO_GESTURE].firstFrame;
+		}
+		if ( i >= LEGS_WALKCR && i < TORSO_GETFLAG ) {
+			firstFrame -= skip;
+		}
+
+		token = COM_Parse( &text_p );
+		if ( !token || !token[0] ) {
+			break;
+		}
+		numFrames = atoi( token );
+		if ( numFrames < 0 ) {
+			numFrames = -numFrames;
+		}
+
+		token = COM_Parse( &text_p );
+		if ( !token || !token[0] ) {
+			break;
+		}
+		loopFrames = atoi( token );
+
+		token = COM_Parse( &text_p );
+		if ( !token || !token[0] ) {
+			break;
+		}
+		fps = atoi( token );
+		if ( fps <= 0 ) {
+			fps = 15;
+		}
+
+		sp->firstFrame = firstFrame;
+		sp->numFrames = numFrames;
+		sp->loopFrames = loopFrames;
+		sp->frameLerp = 1000 / fps;
+		sp->moveSpeed = ( i >= LEGS_WALKCR && i <= LEGS_BACK ) ? 120 : 0;
+		outTable->numAnims = i + 1;
+	}
+
+	if ( outTable->numAnims <= LEGS_IDLE ) {
+		return qfalse;
+	}
+
+	outTable->isSkeletal = qfalse;
+	outTable->legsIdleIndex = LEGS_IDLE;
+	outTable->torsoStandIndex = TORSO_STAND;
+	outTable->baseFrame = outTable->anims[LEGS_IDLE].firstFrame;
+	outTable->valid = qtrue;
+	return qtrue;
 }
 
 int BG_RtcwFindWolfAnimIndex( const rtcwWolfAnimTable_t *table, const char *animName ) {
