@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // cg_ents.c -- present snapshot entities, happens every single frame
 
 #include "cg_local.h"
+#include "../game/bg_rtcw_ai.h"
 
 
 /*
@@ -37,10 +38,16 @@ void CG_PositionEntityOnTag( refEntity_t *entity, const refEntity_t *parent,
 							qhandle_t parentModel, char *tagName ) {
 	int				i;
 	orientation_t	lerped;
-	
-	// lerp the tag
-	trap_R_LerpTag( &lerped, parentModel, parent->oldframe, parent->frame,
-		1.0 - parent->backlerp, tagName );
+	refEntity_t		parentRef;
+
+	// lerp the tag (supports both MD3/MDC and RTCW skeletal MDS torso-weighted tags)
+	if ( parent->hModel == parentModel && parentModel > 0 ) {
+		trap_R_LerpTagEntity( &lerped, parent, tagName, 0 );
+	} else {
+		parentRef = *parent;
+		parentRef.hModel = parentModel;
+		trap_R_LerpTagEntity( &lerped, &parentRef, tagName, 0 );
+	}
 
 	// FIXME: allow origin offsets along tag?
 	VectorCopy( parent->origin, entity->origin );
@@ -67,11 +74,17 @@ void CG_PositionRotatedEntityOnTag( refEntity_t *entity, const refEntity_t *pare
 	int				i;
 	orientation_t	lerped;
 	vec3_t			tempAxis[3];
+	refEntity_t		parentRef;
 
 //AxisClear( entity->axis );
-	// lerp the tag
-	trap_R_LerpTag( &lerped, parentModel, parent->oldframe, parent->frame,
-		1.0 - parent->backlerp, tagName );
+	// lerp the tag (supports both MD3/MDC and RTCW skeletal MDS torso-weighted tags)
+	if ( parent->hModel == parentModel && parentModel > 0 ) {
+		trap_R_LerpTagEntity( &lerped, parent, tagName, 0 );
+	} else {
+		parentRef = *parent;
+		parentRef.hModel = parentModel;
+		trap_R_LerpTagEntity( &lerped, &parentRef, tagName, 0 );
+	}
 
 	// FIXME: allow origin offsets along tag?
 	VectorCopy( parent->origin, entity->origin );
@@ -190,6 +203,14 @@ static void CG_General( centity_t *cent ) {
 	VectorCopy( cent->lerpOrigin, ent.oldorigin);
 
 	ent.hModel = cgs.gameModels[s1->modelindex];
+	ent.torsoFrame = ent.frame;
+	ent.oldTorsoFrame = ent.oldframe;
+	ent.torsoBacklerp = ent.backlerp;
+	AxisClear( ent.torsoAxis );
+
+	if ( s1->generic1 == RTCW_SPAWNMODEL_PREVIEW ) {
+		ent.customSkin = CG_RtcwGetPreviewModelSkin( s1->modelindex );
+	}
 
 	// player model
 	if (s1->number == cg.snap->ps.clientNum) {
@@ -251,6 +272,9 @@ static void CG_Item( centity_t *cent ) {
 	}
 
 	item = &bg_itemlist[ es->modelindex ];
+	if ( !cg_items[es->modelindex].registered ) {
+		CG_RegisterItemVisuals( es->modelindex );
+	}
 	if ( cg_simpleItems.integer && item->giType != IT_TEAM ) {
 		memset( &ent, 0, sizeof( ent ) );
 		ent.reType = RT_SPRITE;
@@ -1436,6 +1460,9 @@ static void CG_AddCEntity( centity_t *cent ) {
 		break;
 	case ET_PROP:
 		CG_Prop( cent );
+		break;
+	case ET_AI_CHARACTER:
+		CG_RtcwAiCharacter( cent );
 		break;
 	}
 }

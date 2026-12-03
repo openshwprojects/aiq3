@@ -730,6 +730,14 @@ void G_StartKamikaze( gentity_t *ent );
 // g_cmds.c
 //
 void DeathmatchScoreboardMessage( gentity_t *ent );
+qboolean CheatsOk( gentity_t *ent );
+
+//
+// g_spawn.c / g_rtcw_ai.c
+//
+qboolean G_CallSpawn( gentity_t *ent );
+void Cmd_Spawn_f( gentity_t *ent );
+void Cmd_SpawnClear_f( gentity_t *ent );
 
 //
 // g_main.c

@@ -88,6 +88,8 @@ typedef struct {
 
 	int		(*LerpTag)( orientation_t *tag,  qhandle_t model, int startFrame, int endFrame, 
 					 float frac, const char *tagName );
+	int		(*LerpTagEntity)( orientation_t *tag, const refEntity_t *refent,
+					 const char *tagName, int startIndex );
 	void	(*ModelBounds)( qhandle_t model, vec3_t mins, vec3_t maxs );
 
 #ifdef __USEA3D

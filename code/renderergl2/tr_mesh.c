@@ -360,6 +360,10 @@ void R_AddMD3Surfaces( trRefEntity_t *ent ) {
 	//
 	surface = model->surfaces;
 	for ( i = 0 ; i < model->numSurfaces ; i++ ) {
+		if ( !Q_stricmp( surface->name, "h_blink" ) && !( ent->e.renderfx & RF_BLINK ) ) {
+			surface++;
+			continue;
+		}
 
 		if ( ent->e.customShader ) {
 			shader = R_GetShaderByHandle( ent->e.customShader );

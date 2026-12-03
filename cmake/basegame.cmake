@@ -8,6 +8,7 @@ include(utils/set_output_dirs)
 set(CGAME_SOURCES
     ${SOURCE_DIR}/cgame/cg_main.c
     ${SOURCE_DIR}/game/bg_misc.c
+    ${SOURCE_DIR}/game/bg_rtcw_ai.c
     ${SOURCE_DIR}/game/bg_pmove.c
     ${SOURCE_DIR}/game/bg_slidemove.c
     ${SOURCE_DIR}/game/bg_lib.c
@@ -31,6 +32,7 @@ set(CGAME_SOURCES
     ${SOURCE_DIR}/cgame/cg_snapshot.c
     ${SOURCE_DIR}/cgame/cg_view.c
     ${SOURCE_DIR}/cgame/cg_weapons.c
+    ${SOURCE_DIR}/cgame/cg_rtcw_ai.c
 )
 
 set(CGAME_BINARY_SOURCES ${SOURCE_DIR}/cgame/cg_syscalls.c)
@@ -46,6 +48,7 @@ set(GAME_SOURCES
     ${SOURCE_DIR}/game/ai_team.c
     ${SOURCE_DIR}/game/ai_vcmd.c
     ${SOURCE_DIR}/game/bg_misc.c
+    ${SOURCE_DIR}/game/bg_rtcw_ai.c
     ${SOURCE_DIR}/game/bg_pmove.c
     ${SOURCE_DIR}/game/bg_slidemove.c
     ${SOURCE_DIR}/game/bg_lib.c
@@ -70,6 +73,7 @@ set(GAME_SOURCES
     ${SOURCE_DIR}/game/g_trigger.c
     ${SOURCE_DIR}/game/g_utils.c
     ${SOURCE_DIR}/game/g_weapon.c
+    ${SOURCE_DIR}/game/g_rtcw_ai.c
 )
 
 set(GAME_BINARY_SOURCES ${SOURCE_DIR}/game/g_syscalls.c)

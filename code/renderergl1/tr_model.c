@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "tr_local.h"
 #include "../renderercommon/tr_mdc_decompress.h"
+#include "../renderercommon/tr_mds.h"
 
 #define	LL(x) x=LittleLong(x)
 
@@ -189,6 +190,45 @@ qhandle_t R_RegisterIQM(const char *name, model_t *mod)
 	return mod->index;
 }
 
+static int R_MdsFindShaderIndexGL1( const char *shaderName ) {
+	shader_t *sh = R_FindShader( shaderName, LIGHTMAP_NONE, qtrue );
+	return ( sh && !sh->defaultShader ) ? sh->index : 0;
+}
+
+/*
+====================
+R_RegisterMDS
+====================
+*/
+qhandle_t R_RegisterMDS( const char *name, model_t *mod ) {
+	union {
+		unsigned *u;
+		void *v;
+	} buf;
+	int filesize;
+	mdsHeader_t *mds;
+
+	filesize = ri.FS_ReadFile( name, (void **)&buf.v );
+	if ( !buf.u ) {
+		mod->type = MOD_BAD;
+		return 0;
+	}
+
+	mds = R_MdsLoadHeader( buf.v, filesize, name, SF_MDS, R_MdsFindShaderIndexGL1 );
+	ri.FS_FreeFile( buf.v );
+
+	if ( !mds ) {
+		mod->type = MOD_BAD;
+		return 0;
+	}
+
+	mod->type = MOD_MDS;
+	mod->dataSize += mds->ofsEnd;
+	mod->modelData = mds;
+	mod->numLods = 1;
+	return mod->index;
+}
+
 
 typedef struct
 {
@@ -202,6 +242,7 @@ static modelExtToLoaderMap_t modelLoaders[ ] =
 {
 	{ "iqm", R_RegisterIQM },
 	{ "mdr", R_RegisterMDR },
+	{ "mds", R_RegisterMDS },
 	{ "md3", R_RegisterMD3 },
 	{ "mdc", R_RegisterMD3 }
 };
@@ -1038,6 +1079,10 @@ int R_LerpTag( orientation_t *tag, qhandle_t handle, int startFrame, int endFram
 			start = R_GetAnimTag((mdrHeader_t *) model->modelData, startFrame, tagName, &start_space);
 			end = R_GetAnimTag((mdrHeader_t *) model->modelData, endFrame, tagName, &end_space);
 		}
+		else if( model->type == MOD_MDS ) {
+			return R_MdsLerpTagSimple( tag, (const mdsHeader_t *)model->modelData,
+					startFrame, endFrame, frac, tagName );
+		}
 		else if( model->type == MOD_IQM ) {
 			return R_IQMLerpTag( tag, model->modelData,
 					startFrame, endFrame,
@@ -1071,6 +1116,22 @@ int R_LerpTag( orientation_t *tag, qhandle_t handle, int startFrame, int endFram
 	VectorNormalize( tag->axis[1] );
 	VectorNormalize( tag->axis[2] );
 	return qtrue;
+}
+
+int R_LerpTagEntity( orientation_t *tag, const refEntity_t *refent,
+					 const char *tagName, int startIndex ) {
+	model_t *model;
+
+	if ( !tag || !refent || !tagName ) {
+		return -1;
+	}
+	model = R_GetModelByHandle( refent->hModel );
+	if ( model && model->type == MOD_MDS ) {
+		return R_MdsGetBoneTag( tag, (const mdsHeader_t *)model->modelData,
+			startIndex, refent, tagName );
+	}
+	return R_LerpTag( tag, refent->hModel, refent->oldframe, refent->frame,
+		1.0f - refent->backlerp, tagName ) ? 0 : -1;
 }
 
 
@@ -1111,6 +1172,14 @@ void R_ModelBounds( qhandle_t handle, vec3_t mins, vec3_t maxs ) {
 		VectorCopy( frame->bounds[1], maxs );
 		
 		return;
+	} else if (model->type == MOD_MDS) {
+		const mdsHeader_t *header = (const mdsHeader_t *)model->modelData;
+		const mdsFrame_t *frame = R_MdsGetFrame( header, 0 );
+		if ( frame ) {
+			VectorCopy( frame->bounds[0], mins );
+			VectorCopy( frame->bounds[1], maxs );
+			return;
+		}
 	} else if(model->type == MOD_IQM) {
 		iqmData_t *iqmData;
 		

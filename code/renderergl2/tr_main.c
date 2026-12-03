@@ -1603,6 +1603,9 @@ static void R_AddEntitySurface (int entityNum)
 			case MOD_MDR:
 				R_MDRAddAnimSurfaces( ent );
 				break;
+			case MOD_MDS:
+				R_MDSAddAnimSurfaces( ent );
+				break;
 			case MOD_IQM:
 				R_AddIQMSurfaces( ent );
 				break;
@@ -1906,6 +1909,19 @@ void R_RenderPshadowMaps(const refdef_t *fd)
 					mdrFrame_t *frame = ( mdrFrame_t * ) ( ( byte * ) header + header->ofsFrames + frameSize * ent->e.frame);
 
 					radius = frame->radius;
+				}
+				break;
+				case MOD_MDS:
+				{
+					const mdsHeader_t *header = (const mdsHeader_t *)model->modelData;
+					int stride = (int)( sizeof( mdsFrame_t ) - sizeof( mdsBoneFrameCompressed_t )
+						+ header->numBones * sizeof( mdsBoneFrameCompressed_t ) );
+					int fn = ent->e.frame;
+					const mdsFrame_t *frame;
+					if ( fn < 0 ) fn = 0;
+					else if ( fn >= header->numFrames ) fn = header->numFrames - 1;
+					frame = (const mdsFrame_t *)( (const byte *)header + header->ofsFrames + stride * fn );
+					radius = frame->radius * scale;
 				}
 				break;
 				case MOD_IQM:

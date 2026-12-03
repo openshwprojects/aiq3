@@ -821,6 +821,7 @@ typedef enum {
 	ET_DLIGHT,				// RTCW dlight animated dynamic lightstyle
 	ET_PROP,				// RTCW carried interactive prop (chair)
 	ET_FLAMETHROWER_CHUNK,	// RTCW server-side flame damage chunk
+	ET_AI_CHARACTER,		// RTCW skeletal / multi-part AI character
 
 	ET_EVENTS				// any of the EV_* events can be added freestanding
 							// by setting eType to ET_EVENTS + eventNum

@@ -521,3 +521,229 @@ void MC_UnCompress(float mat[3][4],const unsigned char * comp)
 	val-=1<<(MC_BITS_VECT-1);
 	mat[2][2]=((float)(val))*MC_SCALE_VECT;
 }
+
+#include "../renderercommon/tr_mds.h"
+
+static int R_MDSCullModel( const mdsHeader_t *header, trRefEntity_t *ent ) {
+	vec3_t bounds[2];
+	const mdsFrame_t *oldFrame, *newFrame;
+	int i;
+
+	newFrame = R_MdsGetFrame( header, ent->e.frame );
+	oldFrame = R_MdsGetFrame( header, ent->e.oldframe );
+	if ( !newFrame || !oldFrame ) {
+		return CULL_OUT;
+	}
+
+	if ( !ent->e.nonNormalizedAxes ) {
+		if ( ent->e.frame == ent->e.oldframe ) {
+			switch ( R_CullLocalPointAndRadius( newFrame->localOrigin, newFrame->radius ) ) {
+			case CULL_OUT:
+				tr.pc.c_sphere_cull_md3_out++;
+				return CULL_OUT;
+			case CULL_IN:
+				tr.pc.c_sphere_cull_md3_in++;
+				return CULL_IN;
+			case CULL_CLIP:
+				tr.pc.c_sphere_cull_md3_clip++;
+				break;
+			}
+		} else {
+			int sphereCull = R_CullLocalPointAndRadius( newFrame->localOrigin, newFrame->radius );
+			int sphereCullB = ( newFrame == oldFrame )
+				? sphereCull
+				: R_CullLocalPointAndRadius( oldFrame->localOrigin, oldFrame->radius );
+			if ( sphereCull == sphereCullB ) {
+				if ( sphereCull == CULL_OUT ) {
+					tr.pc.c_sphere_cull_md3_out++;
+					return CULL_OUT;
+				} else if ( sphereCull == CULL_IN ) {
+					tr.pc.c_sphere_cull_md3_in++;
+					return CULL_IN;
+				}
+				tr.pc.c_sphere_cull_md3_clip++;
+			}
+		}
+	}
+
+	for ( i = 0; i < 3; i++ ) {
+		bounds[0][i] = oldFrame->bounds[0][i] < newFrame->bounds[0][i] ? oldFrame->bounds[0][i] : newFrame->bounds[0][i];
+		bounds[1][i] = oldFrame->bounds[1][i] > newFrame->bounds[1][i] ? oldFrame->bounds[1][i] : newFrame->bounds[1][i];
+	}
+
+	switch ( R_CullLocalBox( bounds ) ) {
+	case CULL_IN:
+		tr.pc.c_box_cull_md3_in++;
+		return CULL_IN;
+	case CULL_CLIP:
+		tr.pc.c_box_cull_md3_clip++;
+		return CULL_CLIP;
+	case CULL_OUT:
+	default:
+		tr.pc.c_box_cull_md3_out++;
+		return CULL_OUT;
+	}
+}
+
+static int R_MDSComputeFogNum( const mdsHeader_t *header, trRefEntity_t *ent ) {
+	int i, j;
+	fog_t *fog;
+	const mdsFrame_t *mdsFrame;
+	vec3_t localOrigin;
+
+	if ( tr.refdef.rdflags & RDF_NOWORLDMODEL ) {
+		return 0;
+	}
+
+	mdsFrame = R_MdsGetFrame( header, ent->e.frame );
+	if ( !mdsFrame ) {
+		return 0;
+	}
+	VectorAdd( ent->e.origin, mdsFrame->localOrigin, localOrigin );
+	for ( i = 1; i < tr.world->numfogs; i++ ) {
+		if ( i == tr.world->globalFogIndex ) {
+			continue;
+		}
+		fog = &tr.world->fogs[i];
+		for ( j = 0; j < 3; j++ ) {
+			if ( localOrigin[j] - mdsFrame->radius >= fog->bounds[1][j] ) {
+				break;
+			}
+			if ( localOrigin[j] + mdsFrame->radius <= fog->bounds[0][j] ) {
+				break;
+			}
+		}
+		if ( j == 3 ) {
+			return i;
+		}
+	}
+
+	if ( tr.world->globalFogIndex > 0 && !( ent->e.renderfx & RF_DEPTHHACK ) ) {
+		return tr.world->globalFogIndex;
+	}
+
+	return 0;
+}
+
+void R_MDSAddAnimSurfaces( trRefEntity_t *ent ) {
+	const mdsHeader_t *header;
+	mdsSurface_t *surface;
+	shader_t *shader;
+	skin_t *skin;
+	int i, j, fogNum, cull, cubemapIndex;
+	qboolean personalModel;
+
+	header = (const mdsHeader_t *)tr.currentModel->modelData;
+	if ( !header || header->numFrames < 1 ) {
+		return;
+	}
+
+	personalModel = ( ent->e.renderfx & RF_THIRD_PERSON )
+		&& !( tr.viewParms.isPortal || ( tr.viewParms.flags & ( VPF_SHADOWMAP | VPF_DEPTHSHADOW ) ) );
+
+	if ( ent->e.renderfx & RF_WRAP_FRAMES ) {
+		ent->e.frame %= header->numFrames;
+		ent->e.oldframe %= header->numFrames;
+		ent->e.torsoFrame %= header->numFrames;
+		ent->e.oldTorsoFrame %= header->numFrames;
+	}
+
+	cull = R_MDSCullModel( header, ent );
+	if ( cull == CULL_OUT ) {
+		return;
+	}
+
+	if ( !personalModel || r_shadows->integer > 1 ) {
+		R_SetupEntityLighting( &tr.refdef, ent );
+	}
+
+	fogNum = R_MDSComputeFogNum( header, ent );
+	cubemapIndex = R_CubemapForPoint( ent->e.origin );
+
+	surface = (mdsSurface_t *)( (byte *)header + header->ofsSurfaces );
+	for ( i = 0; i < header->numSurfaces; i++ ) {
+		if ( !Q_stricmp( surface->name, "h_blink" ) && !( ent->e.renderfx & RF_BLINK ) ) {
+			surface = (mdsSurface_t *)( (byte *)surface + surface->ofsEnd );
+			continue;
+		}
+
+		if ( ent->e.customShader ) {
+			shader = R_GetShaderByHandle( ent->e.customShader );
+		} else if ( ent->e.customSkin > 0 && ent->e.customSkin < tr.numSkins ) {
+			skin = R_GetSkinByHandle( ent->e.customSkin );
+			shader = tr.defaultShader;
+			for ( j = 0; j < skin->numSurfaces; j++ ) {
+				if ( !strcmp( skin->surfaces[j].name, surface->name ) ) {
+					shader = skin->surfaces[j].shader;
+					break;
+				}
+			}
+		} else if ( surface->shaderIndex > 0 ) {
+			shader = R_GetShaderByHandle( surface->shaderIndex );
+		} else {
+			shader = tr.defaultShader;
+		}
+
+		if ( !personalModel && r_shadows->integer == 2 && fogNum == 0
+			&& !( ent->e.renderfx & ( RF_NOSHADOW | RF_DEPTHHACK ) )
+			&& shader->sort == SS_OPAQUE ) {
+			R_AddDrawSurf( (void *)surface, tr.shadowShader, 0, qfalse, qfalse, 0 );
+		}
+
+		if ( r_shadows->integer == 3 && fogNum == 0
+			&& ( ent->e.renderfx & RF_SHADOW_PLANE )
+			&& shader->sort == SS_OPAQUE ) {
+			R_AddDrawSurf( (void *)surface, tr.projectionShadowShader, 0, qfalse, qfalse, 0 );
+		}
+
+		if ( !personalModel ) {
+			R_AddDrawSurf( (void *)surface, shader, fogNum, qfalse, qfalse, cubemapIndex );
+		}
+
+		surface = (mdsSurface_t *)( (byte *)surface + surface->ofsEnd );
+	}
+}
+
+void RB_MDSSurfaceAnim( mdsSurface_t *surface ) {
+	static vec4_t s_mdsFloatNormals[MDS_MAX_VERTS];
+	static unsigned int s_mdsTempIndexes[SHADER_MAX_INDEXES];
+	const refEntity_t *refent = &backEnd.currentEntity->e;
+	const mdsHeader_t *header = (const mdsHeader_t *)( (const byte *)surface + surface->ofsHeader );
+	const mdsFrame_t *frame = R_MdsGetFrame( header, refent->frame );
+	vec3_t worldOrigin;
+	float lodScale;
+	int baseVertex;
+	int baseIndex;
+	int addedVerts;
+	int j;
+
+	if ( !frame ) {
+		return;
+	}
+
+	RB_CHECKOVERFLOW( surface->numVerts, surface->numTriangles * 3 );
+
+	VectorAdd( refent->origin, frame->localOrigin, worldOrigin );
+	lodScale = R_MdsCalcLod( refent, worldOrigin, frame->radius, header->lodBias, header->lodScale,
+		backEnd.viewParms.or.origin, backEnd.viewParms.or.axis[0],
+		backEnd.viewParms.projectionMatrix, r_lodscale->value, r_lodbias->value );
+
+	baseVertex = tess.numVertexes;
+	baseIndex = tess.numIndexes;
+	addedVerts = R_MdsTessellateSurface( surface, refent, lodScale,
+		SHADER_MAX_VERTEXES, SHADER_MAX_INDEXES,
+		baseVertex, baseIndex,
+		s_mdsTempIndexes, &tess.numIndexes,
+		(float *)tess.xyz[baseVertex],
+		(float *)s_mdsFloatNormals,
+		(float *)tess.texCoords[baseVertex], 2 );
+
+	for ( j = baseIndex; j < tess.numIndexes; j++ ) {
+		tess.indexes[j] = (glIndex_t)s_mdsTempIndexes[j];
+	}
+	for ( j = 0; j < addedVerts; j++ ) {
+		R_VaoPackNormal( tess.normal[baseVertex + j], s_mdsFloatNormals[j] );
+	}
+
+	tess.numVertexes += addedVerts;
+}

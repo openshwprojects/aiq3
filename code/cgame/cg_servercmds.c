@@ -342,6 +342,13 @@ static void CG_ConfigStringModified( void ) {
 #endif
 	} else if ( num == CS_INTERMISSION ) {
 		cg.intermissionStarted = atoi( str );
+	} else if ( num == CS_ITEMS ) {
+		int i;
+		for ( i = 1; i < bg_numItems; i++ ) {
+			if ( str[i] == '1' && !cg_items[i].registered ) {
+				CG_RegisterItemVisuals( i );
+			}
+		}
 	} else if ( num >= CS_MODELS && num < CS_MODELS+MAX_MODELS ) {
 		cgs.gameModels[ num-CS_MODELS ] = trap_R_RegisterModel( str );
 	} else if ( num >= CS_SOUNDS && num < CS_SOUNDS+MAX_SOUNDS ) {

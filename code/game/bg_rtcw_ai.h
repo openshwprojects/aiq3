@@ -1,0 +1,94 @@
+/*
+===========================================================================
+Copyright (C) 1999-2010 id Software LLC, a ZeniMax Media company.
+
+Shared RTCW AI character definitions, wolfanim.cfg frame table helpers,
+and multi-part character metadata used by both qagame and cgame.
+===========================================================================
+*/
+#ifndef BG_RTCW_AI_H
+#define BG_RTCW_AI_H
+
+#include "../qcommon/q_shared.h"
+
+/* entityState_t->generic1 marker for raw /spawn <modelpath> preview entities */
+#define RTCW_SPAWNMODEL_PREVIEW		0x41
+
+typedef enum {
+	RTCW_AICHAR_NONE = 0,
+	RTCW_AICHAR_LOPER,
+	RTCW_AICHAR_SOLDIER,
+	RTCW_AICHAR_AMERICAN,
+	RTCW_AICHAR_ZOMBIE,
+	RTCW_AICHAR_WARZOMBIE,
+	RTCW_AICHAR_VENOM,
+	RTCW_AICHAR_ELITEGUARD,
+	RTCW_AICHAR_BLACKGUARD,
+	RTCW_AICHAR_PARTISAN,
+	RTCW_AICHAR_CIVILIAN,
+	RTCW_AICHAR_SUPERSOLDIER,
+	RTCW_AICHAR_STIMSOLDIER_DUAL,
+	RTCW_AICHAR_STIMSOLDIER_ROCKET,
+	RTCW_AICHAR_STIMSOLDIER_TESLA,
+	RTCW_AICHAR_PROTOSOLDIER,
+	RTCW_AICHAR_HELGA,
+	RTCW_AICHAR_HEINRICH,
+	RTCW_AICHAR_Q3_SARGE,
+	RTCW_AICHAR_COUNT
+} rtcwAiChar_t;
+
+typedef enum {
+	RTCW_AITEAM_NAZI = 0,
+	RTCW_AITEAM_ALLIES,
+	RTCW_AITEAM_MONSTER,
+	RTCW_AITEAM_NEUTRAL
+} rtcwAiTeam_t;
+
+typedef struct {
+	rtcwAiChar_t	charId;
+	const char		*classname;
+	const char		*shortAlias;
+	const char		*displayName;
+	const char		*modelDir;
+	const char		*defaultSkin;
+	vec3_t			mins;
+	vec3_t			maxs;
+	int				defaultHealth;
+	int				defaultWeapon;
+	rtcwAiTeam_t	defaultTeam;
+	qboolean		isSkeletal;
+	qboolean		hasSpinner;
+	const char		*ambientLoopSound;
+} rtcwAiCharDef_t;
+
+typedef struct {
+	char			name[48];
+	int				firstFrame;
+	int				numFrames;
+	int				loopFrames;
+	int				frameLerp;
+	int				moveSpeed;
+} rtcwAnimSpan_t;
+
+#define RTCW_MAX_WOLFANIMS		256
+#define RTCW_AI_ANIM_MASK		0xFFFF
+#define RTCW_AI_ANIM_TOGGLEBIT	0x10000
+
+typedef struct {
+	qboolean		valid;
+	qboolean		isSkeletal;
+	int				version;
+	int				numAnims;
+	int				baseFrame;
+	int				legsIdleIndex;
+	int				torsoStandIndex;
+	rtcwAnimSpan_t	anims[RTCW_MAX_WOLFANIMS];
+} rtcwWolfAnimTable_t;
+
+const rtcwAiCharDef_t *BG_RtcwGetAiCharDef( int charId );
+rtcwAiChar_t BG_RtcwFindAiCharByName( const char *name );
+
+qboolean BG_RtcwParseWolfAnimText( const char *text, rtcwWolfAnimTable_t *outTable );
+int BG_RtcwFindWolfAnimIndex( const rtcwWolfAnimTable_t *table, const char *animName );
+
+#endif

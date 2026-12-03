@@ -1,0 +1,277 @@
+/*
+===========================================================================
+Copyright (C) 1999-2010 id Software LLC, a ZeniMax Media company.
+
+Shared RTCW AI character definitions and wolfanim.cfg parser used by
+both qagame and cgame.
+===========================================================================
+*/
+#include "../qcommon/q_shared.h"
+#include "bg_public.h"
+#include "bg_rtcw_ai.h"
+
+static const rtcwAiCharDef_t s_rtcwAiCharDefs[RTCW_AICHAR_COUNT] = {
+	{
+		RTCW_AICHAR_NONE, "", "", "None", "", "default",
+		{ -16.0f, -16.0f, -24.0f }, { 16.0f, 16.0f, 48.0f },
+		100, WP_NONE, RTCW_AITEAM_NEUTRAL, qfalse, qfalse, NULL
+	},
+	{
+		RTCW_AICHAR_LOPER, "ai_loper", "loper", "Loper", "loper", "default",
+		{ -32.0f, -32.0f, -24.0f }, { 32.0f, 32.0f, 48.0f },
+		500, WP_NONE, RTCW_AITEAM_MONSTER, qtrue, qtrue, "sound/world/electloop.wav"
+	},
+	{
+		RTCW_AICHAR_SOLDIER, "ai_soldier", "soldier", "Soldier", "infantryss", "default",
+		{ -16.0f, -16.0f, -24.0f }, { 16.0f, 16.0f, 48.0f },
+		100, WP_MP40, RTCW_AITEAM_NAZI, qtrue, qfalse, NULL
+	},
+	{
+		RTCW_AICHAR_AMERICAN, "ai_american", "american", "Allied Soldier", "american", "default",
+		{ -16.0f, -16.0f, -24.0f }, { 16.0f, 16.0f, 48.0f },
+		100, WP_THOMPSON, RTCW_AITEAM_ALLIES, qtrue, qfalse, NULL
+	},
+	{
+		RTCW_AICHAR_ZOMBIE, "ai_zombie", "zombie", "Zombie", "zombie", "default",
+		{ -16.0f, -16.0f, -24.0f }, { 16.0f, 16.0f, 48.0f },
+		180, WP_NONE, RTCW_AITEAM_MONSTER, qtrue, qfalse, NULL
+	},
+	{
+		RTCW_AICHAR_WARZOMBIE, "ai_warzombie", "warzombie", "Warrior Zombie", "warrior", "crypt2",
+		{ -16.0f, -16.0f, -24.0f }, { 16.0f, 16.0f, 48.0f },
+		180, WP_NONE, RTCW_AITEAM_MONSTER, qtrue, qfalse, NULL
+	},
+	{
+		RTCW_AICHAR_VENOM, "ai_venom", "venom", "Venom Trooper", "venom", "default",
+		{ -16.0f, -16.0f, -24.0f }, { 16.0f, 16.0f, 48.0f },
+		240, WP_FLAMETHROWER, RTCW_AITEAM_NAZI, qtrue, qfalse, NULL
+	},
+	{
+		RTCW_AICHAR_ELITEGUARD, "ai_eliteguard", "eliteguard", "Elite Guard", "eliteguard", "default",
+		{ -16.0f, -16.0f, -24.0f }, { 16.0f, 16.0f, 48.0f },
+		120, WP_STEN, RTCW_AITEAM_NAZI, qtrue, qfalse, NULL
+	},
+	{
+		RTCW_AICHAR_BLACKGUARD, "ai_blackguard", "blackguard", "Black Guard", "blackguard", "default",
+		{ -16.0f, -16.0f, -24.0f }, { 16.0f, 16.0f, 48.0f },
+		160, WP_FG42, RTCW_AITEAM_NAZI, qtrue, qfalse, NULL
+	},
+	{
+		RTCW_AICHAR_PARTISAN, "ai_partisan", "partisan", "Partisan", "partisan", "default",
+		{ -16.0f, -16.0f, -24.0f }, { 16.0f, 16.0f, 48.0f },
+		100, WP_MP40, RTCW_AITEAM_ALLIES, qtrue, qfalse, NULL
+	},
+	{
+		RTCW_AICHAR_CIVILIAN, "ai_civilian", "civilian", "Civilian", "civilian", "default",
+		{ -16.0f, -16.0f, -24.0f }, { 16.0f, 16.0f, 48.0f },
+		80, WP_LUGER, RTCW_AITEAM_NEUTRAL, qtrue, qfalse, NULL
+	},
+	{
+		RTCW_AICHAR_SUPERSOLDIER, "ai_supersoldier", "supersoldier", "Super Soldier", "supersoldier", "default",
+		{ -32.0f, -32.0f, -24.0f }, { 32.0f, 32.0f, 64.0f },
+		800, WP_VENOM, RTCW_AITEAM_NAZI, qtrue, qfalse, NULL
+	},
+	{
+		RTCW_AICHAR_STIMSOLDIER_DUAL, "ai_stimsoldier_dual", "stimsoldier", "Stim Soldier", "stim", "default",
+		{ -32.0f, -32.0f, -24.0f }, { 32.0f, 32.0f, 64.0f },
+		300, WP_MP40, RTCW_AITEAM_NAZI, qtrue, qfalse, NULL
+	},
+	{
+		RTCW_AICHAR_STIMSOLDIER_ROCKET, "ai_stimsoldier_rocket", "stimsoldier_rocket", "Stim Soldier (Rocket)", "stim", "default",
+		{ -32.0f, -32.0f, -24.0f }, { 32.0f, 32.0f, 64.0f },
+		300, WP_PANZERFAUST, RTCW_AITEAM_NAZI, qtrue, qfalse, NULL
+	},
+	{
+		RTCW_AICHAR_STIMSOLDIER_TESLA, "ai_stimsoldier_tesla", "stimsoldier_tesla", "Stim Soldier (Tesla)", "stim", "default",
+		{ -32.0f, -32.0f, -24.0f }, { 32.0f, 32.0f, 64.0f },
+		300, WP_TESLA, RTCW_AITEAM_NAZI, qtrue, qfalse, NULL
+	},
+	{
+		RTCW_AICHAR_PROTOSOLDIER, "ai_protosoldier", "protosoldier", "Proto-Soldier", "protosoldier", "default",
+		{ -32.0f, -32.0f, -24.0f }, { 32.0f, 32.0f, 64.0f },
+		500, WP_VENOM, RTCW_AITEAM_NAZI, qtrue, qfalse, NULL
+	},
+	{
+		RTCW_AICHAR_HELGA, "ai_boss_helga", "helga", "Helga von Bulow", "beast", "default",
+		{ -32.0f, -32.0f, -24.0f }, { 32.0f, 32.0f, 64.0f },
+		1000, WP_NONE, RTCW_AITEAM_MONSTER, qtrue, qfalse, NULL
+	},
+	{
+		RTCW_AICHAR_HEINRICH, "ai_boss_heinrich", "heinrich", "Heinrich I", "heinrich", "default",
+		{ -32.0f, -32.0f, -24.0f }, { 32.0f, 32.0f, 96.0f },
+		2000, WP_NONE, RTCW_AITEAM_MONSTER, qtrue, qfalse, NULL
+	},
+	{
+		RTCW_AICHAR_Q3_SARGE, "sarge", "ai_sarge", "Sarge", "sarge", "default",
+		{ -15.0f, -15.0f, -24.0f }, { 15.0f, 15.0f, 32.0f },
+		125, WP_MACHINEGUN, RTCW_AITEAM_NAZI, qfalse, qfalse, NULL
+	}
+};
+
+const rtcwAiCharDef_t *BG_RtcwGetAiCharDef( int charId ) {
+	if ( charId <= RTCW_AICHAR_NONE || charId >= RTCW_AICHAR_COUNT ) {
+		return NULL;
+	}
+	return &s_rtcwAiCharDefs[charId];
+}
+
+rtcwAiChar_t BG_RtcwFindAiCharByName( const char *name ) {
+	int i;
+
+	if ( !name || !name[0] ) {
+		return RTCW_AICHAR_NONE;
+	}
+	for ( i = 1; i < RTCW_AICHAR_COUNT; i++ ) {
+		if ( !Q_stricmp( name, s_rtcwAiCharDefs[i].classname )
+			|| !Q_stricmp( name, s_rtcwAiCharDefs[i].shortAlias ) ) {
+			return (rtcwAiChar_t)i;
+		}
+	}
+	if ( !Q_stricmp( name, "infantryss" ) || !Q_stricmp( name, "nazi" ) ) {
+		return RTCW_AICHAR_SOLDIER;
+	}
+	return RTCW_AICHAR_NONE;
+}
+
+static qboolean BG_RtcwIsNumberToken( const char *tok ) {
+	int i = 0;
+
+	if ( !tok || !tok[0] ) {
+		return qfalse;
+	}
+	if ( tok[0] == '-' || tok[0] == '+' ) {
+		i = 1;
+	}
+	if ( !tok[i] ) {
+		return qfalse;
+	}
+	for ( ; tok[i]; i++ ) {
+		if ( ( tok[i] < '0' || tok[i] > '9' ) && tok[i] != '.' ) {
+			return qfalse;
+		}
+	}
+	return qtrue;
+}
+
+qboolean BG_RtcwParseWolfAnimText( const char *text, rtcwWolfAnimTable_t *outTable ) {
+	char *text_p;
+	char *token;
+	qboolean inAnims = qfalse;
+
+	if ( !outTable ) {
+		return qfalse;
+	}
+	Com_Memset( outTable, 0, sizeof( *outTable ) );
+	outTable->legsIdleIndex = -1;
+	outTable->torsoStandIndex = -1;
+
+	if ( !text || !text[0] ) {
+		return qfalse;
+	}
+
+	text_p = (char *)text;
+	while ( 1 ) {
+		token = COM_Parse( &text_p );
+		if ( !token || !token[0] ) {
+			break;
+		}
+
+		if ( !inAnims ) {
+			if ( !Q_stricmp( token, "VERSION" ) ) {
+				token = COM_ParseExt( &text_p, qfalse );
+				outTable->version = atoi( token );
+				continue;
+			}
+			if ( !Q_stricmp( token, "SKELETAL" ) ) {
+				outTable->isSkeletal = qtrue;
+				continue;
+			}
+			if ( !Q_stricmp( token, "STARTANIMS" ) ) {
+				inAnims = qtrue;
+				continue;
+			}
+			continue;
+		}
+
+		if ( !Q_stricmp( token, "ENDANIMS" ) ) {
+			break;
+		}
+
+		/*
+		 * Note: Loper wolfanim.cfg has a typo "both dead3" (space instead of underscore)
+		 * on two lines, so merge non-numeric name continuations before the 5 numbers.
+		 */
+		{
+			char animName[48];
+			char nextTok[MAX_QPATH];
+			int firstFrame, numFrames, loopFrames, fps, moveSpeed;
+
+			Q_strncpyz( animName, token, sizeof( animName ) );
+			token = COM_ParseExt( &text_p, qfalse );
+			if ( !token[0] ) {
+				continue;
+			}
+			if ( !BG_RtcwIsNumberToken( token ) ) {
+				Q_strncpyz( nextTok, token, sizeof( nextTok ) );
+				Q_strcat( animName, sizeof( animName ), "_" );
+				Q_strcat( animName, sizeof( animName ), nextTok );
+				token = COM_ParseExt( &text_p, qfalse );
+				if ( !BG_RtcwIsNumberToken( token ) ) {
+					SkipRestOfLine( &text_p );
+					continue;
+				}
+			}
+
+			firstFrame = atoi( token );
+			token = COM_ParseExt( &text_p, qfalse );
+			numFrames = atoi( token );
+			token = COM_ParseExt( &text_p, qfalse );
+			loopFrames = atoi( token );
+			token = COM_ParseExt( &text_p, qfalse );
+			fps = atoi( token );
+			token = COM_ParseExt( &text_p, qfalse );
+			moveSpeed = token[0] ? atoi( token ) : 0;
+			SkipRestOfLine( &text_p );
+
+			if ( !Q_stricmp( animName, "base_frame" ) ) {
+				outTable->baseFrame = firstFrame;
+				continue;
+			}
+
+			if ( outTable->numAnims < RTCW_MAX_WOLFANIMS ) {
+				int idx = outTable->numAnims++;
+				rtcwAnimSpan_t *sp = &outTable->anims[idx];
+
+				Q_strncpyz( sp->name, animName, sizeof( sp->name ) );
+				sp->firstFrame = firstFrame;
+				sp->numFrames = numFrames;
+				sp->loopFrames = loopFrames;
+				sp->frameLerp = ( fps > 0 ) ? ( 1000 / fps ) : 100;
+				sp->moveSpeed = moveSpeed;
+
+				if ( !Q_stricmp( animName, "legs_idle" ) && outTable->legsIdleIndex < 0 ) {
+					outTable->legsIdleIndex = idx;
+				} else if ( !Q_stricmp( animName, "torso_stand" ) && outTable->torsoStandIndex < 0 ) {
+					outTable->torsoStandIndex = idx;
+				}
+			}
+		}
+	}
+
+	outTable->valid = ( outTable->numAnims > 0 ) ? qtrue : qfalse;
+	return outTable->valid;
+}
+
+int BG_RtcwFindWolfAnimIndex( const rtcwWolfAnimTable_t *table, const char *animName ) {
+	int i;
+
+	if ( !table || !table->valid || !animName || !animName[0] ) {
+		return -1;
+	}
+	for ( i = 0; i < table->numAnims; i++ ) {
+		if ( !Q_stricmp( table->anims[i].name, animName ) ) {
+			return i;
+		}
+	}
+	return -1;
+}

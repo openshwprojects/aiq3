@@ -1592,6 +1592,11 @@ qhandle_t RE_RegisterSkin( const char *name ) {
 		if ( strstr( token, "tag_" ) ) {
 			continue;
 		}
+
+		if ( !Q_stricmpn( token, "md3_", 4 ) || !Q_stricmp( token, "playerscale" ) ) {
+			CommaParse( &text_p );
+			continue;
+		}
 		
 		// parse the shader name
 		token = CommaParse( &text_p );

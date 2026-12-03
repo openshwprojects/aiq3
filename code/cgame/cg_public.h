@@ -165,6 +165,7 @@ typedef enum {
 	// 1.32
 	CG_FS_SEEK,
 	CG_FS_GETORIGINPATH,
+	CG_R_LERPTAG_ENT,
 
 /*
 	CG_LOADCAMERA,

@@ -54,6 +54,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define	RF_SHADOW_PLANE		0x0100		// use refEntity->shadowPlane
 #define	RF_WRAP_FRAMES		0x0200		// mod the model frames by the maxframes to allow continuous
 										// animation without needing to know the frame count
+#define	RF_BLINK			0x0400		// render RTCW h_blink eyelid overlay surface
 
 // refdef flags
 #define RDF_NOWORLDMODEL	0x0001		// used for player configuration screen
@@ -117,6 +118,12 @@ typedef struct {
 	// extra sprite information
 	float		radius;
 	float		rotation;
+
+	// RTCW skeletal (.mds) upper-body animation & aim orientation
+	int			torsoFrame;
+	int			oldTorsoFrame;
+	float		torsoBacklerp;
+	vec3_t		torsoAxis[3];
 } refEntity_t;
 
 

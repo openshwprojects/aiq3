@@ -1997,6 +1997,10 @@ void ClientCommand( int clientNum ) {
 		return;
 	else if (Q_stricmp (cmd, "stats") == 0)
 		Cmd_Stats_f( ent );
+	else if (Q_stricmp (cmd, "spawn") == 0)
+		Cmd_Spawn_f( ent );
+	else if (Q_stricmp (cmd, "spawn_clear") == 0)
+		Cmd_SpawnClear_f( ent );
 	else
 		trap_SendServerCommand( clientNum, va("print \"unknown cmd %s\n\"", cmd ) );
 }

@@ -297,6 +297,133 @@ typedef struct {
 /*
 ==============================================================================
 
+MDS file format (RTCW skeletal models)
+
+==============================================================================
+*/
+
+#define MDS_IDENT			(('W'<<24)+('S'<<16)+('D'<<8)+'M')
+#define MDS_VERSION			4
+#define MDS_MAX_VERTS		6000
+#define MDS_MAX_TRIANGLES	8192
+#define MDS_MAX_BONES		128
+#define MDS_MAX_SURFACES	32
+#define MDS_MAX_TAGS		128
+
+#define MDS_TRANSLATION_SCALE	( 1.0f / 64.0f )
+
+typedef struct {
+	int			boneIndex;		// index into boneReferences
+	float		boneWeight;
+	vec3_t		offset;
+} mdsWeight_t;
+
+typedef struct {
+	vec3_t		normal;
+	vec2_t		texCoords;
+	int			numWeights;
+	int			fixedParent;	// stay equi-distant from this parent
+	float		fixedDist;
+	mdsWeight_t	weights[1];		// variable sized
+} mdsVertex_t;
+
+typedef struct {
+	int			indexes[3];
+} mdsTriangle_t;
+
+typedef struct {
+	int			ident;
+
+	char		name[MAX_QPATH];	// polyset name
+	char		shader[MAX_QPATH];
+	int			shaderIndex;		// for in-game use
+
+	int			minLod;
+
+	int			ofsHeader;			// negative offset back to mdsHeader_t
+
+	int			numVerts;
+	int			ofsVerts;
+
+	int			numTriangles;
+	int			ofsTriangles;
+
+	int			ofsCollapseMap;		// numVerts * int
+
+	int			numBoneReferences;
+	int			ofsBoneReferences;
+
+	int			ofsEnd;				// next surface follows
+} mdsSurface_t;
+
+typedef struct {
+	short		angles[4];		// compressed bone angles
+	short		ofsAngles[2];	// PITCH/YAW direction from parent bone
+} mdsBoneFrameCompressed_t;
+
+typedef struct {
+	float		matrix[3][3];
+	vec3_t		translation;
+} mdsBoneFrame_t;
+
+typedef struct {
+	vec3_t		bounds[2];
+	vec3_t		localOrigin;
+	float		radius;
+	vec3_t		parentOffset;
+	mdsBoneFrameCompressed_t bones[1];	// [numBones]
+} mdsFrame_t;
+
+typedef struct {
+	int			numSurfaces;
+	int			ofsSurfaces;
+	int			ofsEnd;
+} mdsLOD_t;
+
+typedef struct {
+	char		name[MAX_QPATH];
+	float		torsoWeight;
+	int			boneIndex;
+} mdsTag_t;
+
+#define BONEFLAG_TAG		1	// bone represents an attachment tag
+
+typedef struct {
+	char		name[MAX_QPATH];
+	int			parent;
+	float		torsoWeight;
+	float		parentDist;
+	int			flags;
+} mdsBoneInfo_t;
+
+typedef struct {
+	int			ident;
+	int			version;
+
+	char		name[MAX_QPATH];
+
+	float		lodScale;
+	float		lodBias;
+
+	int			numFrames;
+	int			numBones;
+	int			ofsFrames;			// mdsFrame_t[numFrames]
+	int			ofsBones;			// mdsBoneInfo_t[numBones]
+	int			torsoParent;
+
+	int			numSurfaces;
+	int			ofsSurfaces;
+
+	int			numTags;
+	int			ofsTags;			// mdsTag_t[numTags]
+
+	int			ofsEnd;
+} mdsHeader_t;
+
+
+/*
+==============================================================================
+
   .BSP file format
 
 ==============================================================================
