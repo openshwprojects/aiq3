@@ -733,6 +733,11 @@ typedef struct {
 
 	//qboolean cameraMode;		// if rendering from a loaded camera
 
+	int			screenFadeStartTime;
+	int			screenFadeDuration;
+	float		screenFadeStartAlpha;
+	float		screenFadeTargetAlpha;
+	float		screenFadeCurrentAlpha;
 
 	// development tool
 	refEntity_t		testModelEntity;

@@ -906,17 +906,300 @@ static qboolean G_ScriptAction_FoundSecret( gentity_t *ent, char *params ) {
 	return qtrue;
 }
 
-static qboolean G_ScriptAction_ChangeLevel( gentity_t *ent, char *params ) {
+#define RTCW_PERSIST_MAGIC 0x57535052 /* 'RPSW' */
+
+typedef struct {
+	int		magic;
+	int		persId;
+	char	nextMap[MAX_QPATH];
+	int		health;
+	int		armor;
+	int		weapon;
+	int		weapons[MAX_WEAPONS / ( sizeof( int ) * 8 )];
+	int		ammo[MAX_WEAPONS];
+	int		ammoclip[MAX_WEAPONS];
+	int		holdable;
+} rtcwPersistPlayer_t;
+
+qboolean G_RtcwSavePersistant( const char *nextMap ) {
+	rtcwPersistPlayer_t	data;
+	fileHandle_t		f;
+	gentity_t			*player;
+	gclient_t			*cl;
+
+	if ( !nextMap || !nextMap[0] ) {
+		return qfalse;
+	}
+	player = &g_entities[0];
+	if ( !player->inuse || !player->client ) {
+		return qfalse;
+	}
+	cl = player->client;
+
+	memset( &data, 0, sizeof( data ) );
+	data.magic = RTCW_PERSIST_MAGIC;
+	data.persId = ( trap_Milliseconds() & 0x3fffffff ) ^ ( ( level.time + 1 ) * 2654435761u & 0x3fffffff );
+	if ( data.persId == 0 ) {
+		data.persId = 1;
+	}
+	Q_strncpyz( data.nextMap, nextMap, sizeof( data.nextMap ) );
+
+	data.health = player->health > 0 ? player->health : cl->ps.stats[STAT_HEALTH];
+	if ( data.health < 1 ) {
+		data.health = 100;
+	}
+	data.armor = cl->ps.stats[STAT_ARMOR];
+	data.weapon = cl->ps.weapon;
+	memcpy( data.weapons, cl->ps.weapons, sizeof( data.weapons ) );
+	memcpy( data.ammo, cl->ps.ammo, sizeof( data.ammo ) );
+	memcpy( data.ammoclip, cl->ps.ammoclip, sizeof( data.ammoclip ) );
+	data.holdable = cl->ps.stats[STAT_HOLDABLE_ITEM];
+
+	if ( trap_FS_FOpenFile( "save/current.psw", &f, FS_WRITE ) < 0 ) {
+		G_Printf( S_COLOR_YELLOW "WARNING: G_RtcwSavePersistant: could not open save/current.psw\n" );
+		return qfalse;
+	}
+	trap_FS_Write( &data, sizeof( data ), f );
+	trap_FS_FCloseFile( f );
+
+	trap_Cvar_Set( "persid", va( "%i", data.persId ) );
+	return qtrue;
+}
+
+qboolean G_RtcwLoadPersistant( gentity_t *ent ) {
+	rtcwPersistPlayer_t	data;
+	fileHandle_t		f;
+	int					len;
+	int					expectedPersId;
+	char				currentMap[MAX_QPATH];
+	gclient_t			*cl;
+	int					w;
+
+	if ( !ent || !ent->client ) {
+		return qfalse;
+	}
+
+	expectedPersId = trap_Cvar_VariableIntegerValue( "persid" );
+	if ( expectedPersId == 0 ) {
+		return qfalse;
+	}
+
+	// Consume persid so manual map loads later do not stale-load old campaign data
+	trap_Cvar_Set( "persid", "0" );
+
+	len = trap_FS_FOpenFile( "save/current.psw", &f, FS_READ );
+	if ( len < (int)sizeof( data ) ) {
+		if ( len >= 0 && f ) {
+			trap_FS_FCloseFile( f );
+		}
+		return qfalse;
+	}
+
+	memset( &data, 0, sizeof( data ) );
+	trap_FS_Read( &data, sizeof( data ), f );
+	trap_FS_FCloseFile( f );
+
+	if ( data.magic != RTCW_PERSIST_MAGIC || data.persId != expectedPersId ) {
+		return qfalse;
+	}
+
+	trap_Cvar_VariableStringBuffer( "mapname", currentMap, sizeof( currentMap ) );
+	if ( Q_stricmp( currentMap, data.nextMap ) != 0 ) {
+		return qfalse;
+	}
+
+	cl = ent->client;
+	ent->health = data.health;
+	cl->ps.stats[STAT_HEALTH] = data.health;
+	cl->ps.stats[STAT_ARMOR] = data.armor;
+	memcpy( cl->ps.weapons, data.weapons, sizeof( cl->ps.weapons ) );
+	memcpy( cl->ps.ammo, data.ammo, sizeof( cl->ps.ammo ) );
+	memcpy( cl->ps.ammoclip, data.ammoclip, sizeof( cl->ps.ammoclip ) );
+	cl->ps.stats[STAT_HOLDABLE_ITEM] = data.holdable;
+
+	if ( data.weapon > WP_NONE && data.weapon < WP_NUM_WEAPONS && BG_PlayerHasWeapon( &cl->ps, data.weapon ) ) {
+		cl->ps.weapon = data.weapon;
+		cl->ps.weaponstate = WEAPON_READY;
+	}
+
+	for ( w = 1; w < WP_NUM_WEAPONS; w++ ) {
+		if ( BG_PlayerHasWeapon( &cl->ps, w ) ) {
+			G_EnsureItemRegistered( BG_FindItemForWeapon( w ) );
+		}
+	}
+
+	trap_SetConfigstring( CS_SCREENFADE, va( "0 %i 600", level.time ) );
+	return qtrue;
+}
+
+static qboolean G_ScriptAction_ObjectivesNeeded( gentity_t *ent, char *params ) {
+	char *pString, *tok;
+
+	(void)ent;
+	if ( params && params[0] ) {
+		pString = params;
+		tok = COM_ParseExt( &pString, qfalse );
+		if ( tok[0] ) {
+			level.numObjectives = atoi( tok );
+		}
+	}
+	return qtrue;
+}
+
+static qboolean G_ScriptAction_SavePersistant( gentity_t *ent, char *params ) {
 	char *pString, *mapTok;
+
 	(void)ent;
 	if ( params && params[0] ) {
 		pString = params;
 		mapTok = COM_ParseExt( &pString, qfalse );
 		if ( mapTok[0] ) {
-			trap_SendServerCommand( -1, va( "cp \"Mission Complete! Next Map: %s\n\"", mapTok ) );
-			trap_SendServerCommand( -1, va( "print \"^2Mission Complete! (changelevel %s)\n\"", mapTok ) );
+			G_RtcwSavePersistant( mapTok );
 		}
 	}
+	return qtrue;
+}
+
+static qboolean G_ScriptAction_EndGame( gentity_t *ent, char *params ) {
+	(void)ent;
+	(void)params;
+	if ( !level.changeLevelPending ) {
+		level.changeLevelPending = qtrue;
+		level.changeLevelEndgame = qtrue;
+		level.changeLevelStartTime = level.time;
+		level.changeLevelTime = level.time + 1500;
+		trap_SetConfigstring( CS_SCREENFADE, va( "1 %i 1200", level.time + 100 ) );
+	}
+	return qtrue;
+}
+
+static qboolean G_ScriptAction_EndRound( gentity_t *ent, char *params ) {
+	extern void LogExit( const char *string );
+	(void)ent;
+	(void)params;
+	LogExit( "Wolf EndRound." );
+	return qtrue;
+}
+
+static qboolean G_ScriptAction_ChangeLevel( gentity_t *ent, char *params ) {
+	char			*pString;
+	char			*tok;
+	char			mapName[MAX_QPATH];
+	qboolean		savePersist;
+	qboolean		silent;
+	qboolean		endgame;
+	qboolean		hasExplicitTime;
+	int				exitTime;
+	int				delayMs;
+	int				i;
+	fileHandle_t	bspFile;
+
+	(void)ent;
+	if ( !params || !params[0] ) {
+		return qtrue;
+	}
+	if ( level.changeLevelPending ) {
+		return qtrue;
+	}
+	if ( g_entities[0].inuse && g_entities[0].client && g_entities[0].health <= 0 ) {
+		return qtrue;
+	}
+
+	pString = params;
+	tok = COM_ParseExt( &pString, qfalse );
+	if ( !tok[0] ) {
+		return qtrue;
+	}
+	Q_strncpyz( mapName, tok, sizeof( mapName ) );
+
+	savePersist = qfalse;
+	silent = qfalse;
+	hasExplicitTime = qfalse;
+	exitTime = 2200;
+
+	while ( 1 ) {
+		tok = COM_ParseExt( &pString, qfalse );
+		if ( !tok[0] ) {
+			break;
+		}
+		if ( !Q_stricmp( tok, "persistent" ) || !Q_stricmp( tok, "persistant" ) ) {
+			savePersist = qtrue;
+		} else if ( !Q_stricmp( tok, "silent" ) ) {
+			silent = qtrue;
+		} else if ( tok[0] >= '0' && tok[0] <= '9' ) {
+			hasExplicitTime = qtrue;
+			exitTime = atoi( tok );
+		}
+	}
+
+	endgame = ( Q_stricmp( mapName, "gamefinished" ) == 0 ) ? qtrue : qfalse;
+
+	if ( !endgame ) {
+		// Enforce required mission objectives during normal play (unless noclip/setviewpos was used)
+		if ( level.numObjectives > 0 && level.playerScriptEnt
+			&& g_entities[0].inuse && g_entities[0].client
+			&& !g_entities[0].client->noclip && !level.playerUsedTeleportCheat ) {
+			for ( i = 0; i < level.numObjectives && i < 16; i++ ) {
+				if ( !( level.playerScriptEnt->count & ( 1 << i ) ) ) {
+					if ( level.time >= level.nextObjectiveWarnTime ) {
+						level.nextObjectiveWarnTime = level.time + 3000;
+						trap_SendServerCommand( -1, "cp \"Objectives Not Complete!\n\"" );
+						trap_SendServerCommand( -1, "print \"^3Objectives Not Complete!\n\"" );
+					}
+					return qtrue;
+				}
+			}
+		}
+
+		bspFile = 0;
+		if ( trap_FS_FOpenFile( va( "maps/%s.bsp", mapName ), &bspFile, FS_READ ) < 0 ) {
+			if ( level.time >= level.nextObjectiveWarnTime ) {
+				level.nextObjectiveWarnTime = level.time + 5000;
+				G_Printf( S_COLOR_YELLOW "WARNING: changelevel cannot find maps/%s.bsp\n", mapName );
+			}
+			return qtrue;
+		}
+		if ( bspFile ) {
+			trap_FS_FCloseFile( bspFile );
+		}
+
+		if ( savePersist ) {
+			G_RtcwSavePersistant( mapName );
+		}
+	}
+
+	if ( hasExplicitTime && exitTime <= 500 ) {
+		delayMs = exitTime < 50 ? 50 : exitTime;
+	} else if ( silent ) {
+		delayMs = ( hasExplicitTime && exitTime < 1500 ) ? exitTime : 1200;
+	} else {
+		delayMs = ( hasExplicitTime && exitTime < 2200 ) ? exitTime : 2200;
+	}
+
+	level.changeLevelPending = qtrue;
+	level.changeLevelEndgame = endgame;
+	Q_strncpyz( level.nextMapName, mapName, sizeof( level.nextMapName ) );
+	level.changeLevelStartTime = level.time;
+	level.changeLevelTime = level.time + delayMs;
+
+	if ( g_entities[0].inuse && g_entities[0].client ) {
+		g_entities[0].flags |= FL_GODMODE;
+		VectorClear( g_entities[0].client->ps.velocity );
+	}
+
+	if ( !silent && !endgame ) {
+		trap_SendServerCommand( -1, "mu_play sound/music/l_complete_1.wav" );
+		trap_SendServerCommand( -1, va( "cp \"Mission Complete!\nLoading %s...\n\"", mapName ) );
+		trap_SendServerCommand( -1, va( "print \"^2Mission Complete! Loading %s...\n\"", mapName ) );
+	} else if ( endgame ) {
+		trap_SendServerCommand( -1, "cp \"Victory! Mission Accomplished!\n\"" );
+		trap_SendServerCommand( -1, "print \"^2Victory! Mission Accomplished!\n\"" );
+	}
+
+	if ( delayMs >= 250 ) {
+		trap_SetConfigstring( CS_SCREENFADE, va( "1 %i %i", level.time + 100, delayMs - 150 ) );
+	}
+
 	return qtrue;
 }
 
@@ -948,14 +1231,14 @@ static g_script_stack_action_t gScriptActions[] = {
 	{ "missionfailed",			G_ScriptAction_Noop },
 	{ "missionsuccess",			G_ScriptAction_ObjectiveMet },
 	{ "objectivemet",			G_ScriptAction_ObjectiveMet },
-	{ "objectivesneeded",		G_ScriptAction_Noop },
+	{ "objectivesneeded",		G_ScriptAction_ObjectivesNeeded },
 	{ "foundsecret",			G_ScriptAction_FoundSecret },
 	{ "abort_if_loadgame",		G_ScriptAction_Noop },
 	{ "cvar",					G_ScriptAction_Noop },
 	{ "giveweapon",				G_RtcwAiScriptAction_GiveWeapon },
 	{ "takeweapon",				G_RtcwAiScriptAction_TakeWeapon },
 	{ "selectweapon",			G_RtcwAiScriptAction_SelectWeapon },
-	{ "suggestweapon",			G_RtcwAiScriptAction_SelectWeapon },
+	{ "suggestweapon",			G_RtcwAiScriptAction_SuggestWeapon },
 	{ "giveinventory",			G_ScriptAction_Noop },
 	{ "setammo",				G_RtcwAiScriptAction_SetAmmo },
 	{ "setclip",				G_RtcwAiScriptAction_SetClip },
@@ -975,6 +1258,9 @@ static g_script_stack_action_t gScriptActions[] = {
 	{ "anim_condition",			G_ScriptAction_Noop },
 	{ "headlook",				G_ScriptAction_Noop },
 	{ "zoom",					G_ScriptAction_Noop },
+	{ "savepersistant",			G_ScriptAction_SavePersistant },
+	{ "endgame",				G_ScriptAction_EndGame },
+	{ "wm_endround",			G_ScriptAction_EndRound },
 	{ "changelevel",			G_ScriptAction_ChangeLevel },
 	{ "teleport",				G_RtcwAiScriptAction_Teleport },
 	{ "mu_start",				G_ScriptAction_Noop },

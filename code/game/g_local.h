@@ -521,6 +521,16 @@ typedef struct {
 	qboolean	playerStartFired;
 	qboolean	cameraInterruptFired;
 	int			dlightStartTime;
+	int			numObjectives;
+	int			nextObjectiveWarnTime;
+	qboolean	playerUsedTeleportCheat;
+	qboolean	persistantChecked;
+	qboolean	persistantLoaded;
+	qboolean	changeLevelPending;
+	qboolean	changeLevelEndgame;
+	int			changeLevelStartTime;
+	int			changeLevelTime;
+	char		nextMapName[MAX_QPATH];
 } level_locals_t;
 
 
@@ -664,6 +674,8 @@ void G_Script_ScriptEvent( gentity_t *ent, const char *eventStr, const char *par
 qboolean G_Script_ScriptRun( gentity_t *ent );
 void G_PlayerScript_Init( void );
 void G_PlayerScript_Event( const char *eventStr, const char *params );
+qboolean G_RtcwSavePersistant( const char *nextMap );
+qboolean G_RtcwLoadPersistant( gentity_t *ent );
 qboolean G_ResolveSoundScript( const char *name, char *outBuf, int outSize );
 void SP_script_mover( gentity_t *ent );
 void SP_script_model_med( gentity_t *ent );
@@ -1125,6 +1137,7 @@ qboolean G_RtcwAiScriptAction_MoveType( gentity_t *ent, char *params );
 qboolean G_RtcwAiScriptAction_GiveWeapon( gentity_t *ent, char *params );
 qboolean G_RtcwAiScriptAction_TakeWeapon( gentity_t *ent, char *params );
 qboolean G_RtcwAiScriptAction_SelectWeapon( gentity_t *ent, char *params );
+qboolean G_RtcwAiScriptAction_SuggestWeapon( gentity_t *ent, char *params );
 qboolean G_RtcwAiScriptAction_SetAmmo( gentity_t *ent, char *params );
 qboolean G_RtcwAiScriptAction_SetClip( gentity_t *ent, char *params );
 qboolean G_RtcwAiScriptAction_SetArmor( gentity_t *ent, char *params );

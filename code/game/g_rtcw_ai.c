@@ -4153,6 +4153,30 @@ qboolean G_RtcwAiScriptAction_SelectWeapon( gentity_t *ent, char *params ) {
 	return qtrue;
 }
 
+qboolean G_RtcwAiScriptAction_SuggestWeapon( gentity_t *ent, char *params ) {
+	char *pString, *token;
+	int weapon;
+
+	if ( !ent || !params || !params[0] ) {
+		return qtrue;
+	}
+	pString = params;
+	token = COM_ParseExt( &pString, qfalse );
+	weapon = G_RtcwFindWeaponByScriptToken( token );
+	if ( weapon <= WP_NONE ) {
+		return qtrue;
+	}
+
+	if ( ent == level.playerScriptEnt && g_entities[0].inuse && g_entities[0].client ) {
+		playerState_t *ps = &g_entities[0].client->ps;
+		if ( BG_PlayerHasWeapon( ps, weapon ) && ( ps->weapon <= WP_NONE || ps->weapon == WP_RTCW_KNIFE ) ) {
+			ps->weapon = weapon;
+			ps->weaponstate = WEAPON_READY;
+		}
+	}
+	return qtrue;
+}
+
 qboolean G_RtcwAiScriptAction_SetAmmo( gentity_t *ent, char *params ) {
 	char *pString, *tokName, *tokAmt;
 	int i, amt, weapon = WP_NONE;

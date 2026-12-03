@@ -1789,6 +1789,50 @@ void G_RunThink (gentity_t *ent) {
 
 /*
 ================
+G_CheckLevelChange
+
+Executes pending RTCW changelevel transitions after victory fanfare / screen fade.
+================
+*/
+static void G_CheckLevelChange( void ) {
+	qboolean	skipPressed;
+	char		*cmdFmt;
+
+	if ( !level.changeLevelPending ) {
+		return;
+	}
+
+	skipPressed = qfalse;
+	if ( level.time - level.changeLevelStartTime >= 600
+		&& g_entities[0].inuse && g_entities[0].client ) {
+		int buttons = g_entities[0].client->pers.cmd.buttons;
+		if ( buttons & ( BUTTON_ATTACK | BUTTON_USE_HOLDABLE ) ) {
+			skipPressed = qtrue;
+		}
+	}
+
+	if ( !skipPressed && level.time < level.changeLevelTime ) {
+		return;
+	}
+
+	level.changeLevelPending = qfalse;
+	level.restarted = qtrue;
+
+	if ( level.changeLevelEndgame ) {
+		trap_SendConsoleCommand( EXEC_APPEND, "disconnect\n" );
+		return;
+	}
+
+	if ( g_gametype.integer == GT_SINGLE_PLAYER ) {
+		cmdFmt = g_cheats.integer ? "spdevmap %s\n" : "spmap %s\n";
+	} else {
+		cmdFmt = g_cheats.integer ? "devmap %s\n" : "map %s\n";
+	}
+	trap_SendConsoleCommand( EXEC_APPEND, va( cmdFmt, level.nextMapName ) );
+}
+
+/*
+================
 G_RunFrame
 
 Advances the non-player objects in the world
@@ -1816,6 +1860,14 @@ void G_RunFrame( int levelTime ) {
 		&& g_entities[0].inuse && g_entities[0].client
 		&& g_entities[0].client->pers.connected == CON_CONNECTED ) {
 		level.playerStartFired = qtrue;
+		if ( level.persistantLoaded ) {
+			int w;
+			for ( w = 1; w < WP_NUM_WEAPONS; w++ ) {
+				if ( BG_PlayerHasWeapon( &g_entities[0].client->ps, w ) ) {
+					G_EnsureItemRegistered( BG_FindItemForWeapon( w ) );
+				}
+			}
+		}
 		G_PlayerScript_Event( "spawn", "" );
 		G_PlayerScript_Event( "playerstart", "" );
 	}
@@ -1906,6 +1958,7 @@ void G_RunFrame( int levelTime ) {
 
 	// see if it is time to end the level
 	CheckExitRules();
+	G_CheckLevelChange();
 
 	// update to team status?
 	CheckTeamStatus();

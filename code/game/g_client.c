@@ -1191,6 +1191,12 @@ void ClientSpawn(gentity_t *ent) {
 	// health will count down towards max_health in Q3; RTCW starts at max_health (100)
 	if ( G_IsRtcwArchive() ) {
 		ent->health = client->ps.stats[STAT_HEALTH] = client->ps.stats[STAT_MAX_HEALTH];
+		if ( index == 0 && !level.persistantChecked ) {
+			level.persistantChecked = qtrue;
+			if ( G_RtcwLoadPersistant( ent ) ) {
+				level.persistantLoaded = qtrue;
+			}
+		}
 	} else {
 		ent->health = client->ps.stats[STAT_HEALTH] = client->ps.stats[STAT_MAX_HEALTH] + 25;
 	}

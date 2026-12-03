@@ -205,6 +205,56 @@ static void CG_ParseWarmup( void ) {
 
 /*
 ================
+CG_ParseScreenFade
+================
+*/
+static void CG_ParseScreenFade( void ) {
+	const char	*info;
+	char		*p;
+	char		*token;
+	float		targetAlpha;
+	int			startTime;
+	int			duration;
+
+	info = CG_ConfigString( CS_SCREENFADE );
+	if ( !info || !info[0] ) {
+		cg.screenFadeStartTime = 0;
+		cg.screenFadeDuration = 0;
+		cg.screenFadeStartAlpha = 0.0f;
+		cg.screenFadeTargetAlpha = 0.0f;
+		cg.screenFadeCurrentAlpha = 0.0f;
+		return;
+	}
+
+	p = (char *)info;
+	token = COM_Parse( &p );
+	targetAlpha = atof( token );
+	token = COM_Parse( &p );
+	startTime = atoi( token );
+	token = COM_Parse( &p );
+	duration = atoi( token );
+
+	if ( targetAlpha < 0.0f ) {
+		targetAlpha = 0.0f;
+	} else if ( targetAlpha > 1.0f ) {
+		targetAlpha = 1.0f;
+	}
+
+	// If fading in from black at the start of a newly loaded map before any frames drew,
+	// start at full black (1.0) so the fade-in transitions smoothly.
+	if ( targetAlpha == 0.0f && cg.clientFrame <= 2 && cg.screenFadeCurrentAlpha == 0.0f ) {
+		cg.screenFadeStartAlpha = 1.0f;
+		cg.screenFadeCurrentAlpha = 1.0f;
+	} else {
+		cg.screenFadeStartAlpha = cg.screenFadeCurrentAlpha;
+	}
+	cg.screenFadeTargetAlpha = targetAlpha;
+	cg.screenFadeStartTime = startTime;
+	cg.screenFadeDuration = duration;
+}
+
+/*
+================
 CG_SetConfigValues
 
 Called on load to set the initial values from configure strings
@@ -228,6 +278,7 @@ void CG_SetConfigValues( void ) {
 	}
 #endif
 	cg.warmup = atoi( CG_ConfigString( CS_WARMUP ) );
+	CG_ParseScreenFade();
 }
 
 /*
@@ -342,6 +393,8 @@ static void CG_ConfigStringModified( void ) {
 #endif
 	} else if ( num == CS_INTERMISSION ) {
 		cg.intermissionStarted = atoi( str );
+	} else if ( num == CS_SCREENFADE ) {
+		CG_ParseScreenFade();
 	} else if ( num == CS_ITEMS ) {
 		int i;
 		for ( i = 1; i < bg_numItems; i++ ) {
@@ -1120,6 +1173,31 @@ static void CG_ServerCommand( void ) {
 	// the menu system during development
 	if ( !strcmp( cmd, "clientLevelShot" ) ) {
 		cg.levelShot = qtrue;
+		return;
+	}
+
+	if ( !strcmp( cmd, "mu_play" ) ) {
+		sfxHandle_t sfx = trap_S_RegisterSound( CG_Argv( 1 ), qfalse );
+		if ( sfx ) {
+			trap_S_StartLocalSound( sfx, CHAN_AUTO );
+		}
+		return;
+	}
+
+	if ( !strcmp( cmd, "mu_start" ) ) {
+		const char *track = CG_Argv( 1 );
+		if ( track && track[0] ) {
+			trap_S_StartBackgroundTrack( track, track );
+		}
+		return;
+	}
+
+	if ( !strcmp( cmd, "mu_stop" ) ) {
+		trap_S_StartBackgroundTrack( "", "" );
+		return;
+	}
+
+	if ( !strcmp( cmd, "mu_fade" ) || !strcmp( cmd, "snd_fade" ) ) {
 		return;
 	}
 

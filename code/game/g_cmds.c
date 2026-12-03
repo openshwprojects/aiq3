@@ -474,6 +474,7 @@ void Cmd_Noclip_f( gentity_t *ent ) {
 		msg = "noclip ON\n";
 	}
 	ent->client->noclip = !ent->client->noclip;
+	level.playerUsedTeleportCheat = qtrue;
 
 	trap_SendServerCommand( ent-g_entities, va("print \"%s\"", msg));
 }
@@ -1736,6 +1737,8 @@ void Cmd_SetViewpos_f( gentity_t *ent ) {
 		trap_SendServerCommand( ent-g_entities, "print \"usage: setviewpos x y z yaw\n\"");
 		return;
 	}
+
+	level.playerUsedTeleportCheat = qtrue;
 
 	VectorClear( angles );
 	for ( i = 0 ; i < 3 ; i++ ) {

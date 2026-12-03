@@ -2752,6 +2752,42 @@ void CG_DrawTimedMenus( void ) {
 #endif
 /*
 =================
+CG_DrawScreenFade
+=================
+*/
+static void CG_DrawScreenFade( void ) {
+	float	alpha;
+	float	frac;
+	vec4_t	color;
+
+	if ( cg.screenFadeDuration > 0 && cg.time >= cg.screenFadeStartTime ) {
+		frac = (float)( cg.time - cg.screenFadeStartTime ) / (float)cg.screenFadeDuration;
+		if ( frac >= 1.0f ) {
+			cg.screenFadeCurrentAlpha = cg.screenFadeTargetAlpha;
+			cg.screenFadeDuration = 0;
+		} else {
+			cg.screenFadeCurrentAlpha = cg.screenFadeStartAlpha
+				+ ( cg.screenFadeTargetAlpha - cg.screenFadeStartAlpha ) * frac;
+		}
+	}
+
+	alpha = cg.screenFadeCurrentAlpha;
+	if ( alpha <= 0.001f ) {
+		return;
+	}
+
+	color[0] = 0.0f;
+	color[1] = 0.0f;
+	color[2] = 0.0f;
+	color[3] = alpha > 1.0f ? 1.0f : alpha;
+	trap_R_SetColor( color );
+	trap_R_DrawStretchPic( 0, 0, cgs.glconfig.vidWidth, cgs.glconfig.vidHeight,
+		0, 0, 1, 1, cgs.media.whiteShader );
+	trap_R_SetColor( NULL );
+}
+
+/*
+=================
 CG_Draw2D
 =================
 */
@@ -2849,6 +2885,8 @@ static void CG_Draw2D(stereoFrame_t stereoFrame)
 		CG_DrawWarmup();
 	}
 
+	CG_DrawScreenFade();
+
 	// don't draw center string if scoreboard is up
 	cg.scoreBoardShowing = CG_DrawScoreboard();
 	if ( !cg.scoreBoardShowing) {
@@ -2858,11 +2896,11 @@ static void CG_Draw2D(stereoFrame_t stereoFrame)
 
 
 /*
-=====================
+=================
 CG_DrawActive
 
 Perform all drawing needed to completely fill the screen
-=====================
+=================
 */
 void CG_DrawActive( stereoFrame_t stereoView ) {
 	// optionally draw the info screen instead
