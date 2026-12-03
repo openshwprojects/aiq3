@@ -24,6 +24,7 @@ typedef enum {
 typedef enum {
 	AI_ACT_NONE = 0,
 	AI_ACT_MELEE_STRIKE,
+	AI_ACT_RELOAD,
 	AI_ACT_ZOMBIE_SPIRIT,
 	AI_ACT_LOPER_MELEE,
 	AI_ACT_LOPER_LEAP_PREP,
@@ -112,6 +113,10 @@ typedef struct {
 	float				strafeSign;
 	int					lastHitMod;
 	rtcwImpactPoint_t	lastImpactPoint;
+	int					clipAmmo;
+	int					burstShotsLeft;
+	int					nextShotTime;
+	int					nextBurstTime;
 } svRtcwAiState_t;
 
 static svRtcwCharCache_t	s_svCharCache[RTCW_AICHAR_COUNT];
@@ -746,6 +751,7 @@ static void G_RtcwAiDie( gentity_t *self, gentity_t *inflictor, gentity_t *attac
 	}
 
 	self->s.eFlags |= EF_DEAD;
+	self->s.eFlags &= ~EF_FIRING;
 	self->s.loopSound = 0;
 	self->s.generic1 &= ~( RTCW_AIFLAG_ELECTRIC_ZAP | RTCW_AIFLAG_GROUND_ZAP );
 	self->s.otherEntityNum = ENTITYNUM_NONE;
@@ -1292,12 +1298,196 @@ static void G_RtcwRunZombieBrain( gentity_t *ent, svRtcwAiState_t *st,
 	}
 }
 
+typedef struct {
+	int			clipSize;
+	int			burstMin;
+	int			burstMax;
+	int			shotIntervalMs;
+	int			burstCooldownMinMs;
+	int			burstCooldownJitterMs;
+	float		minComfortDist;
+	float		maxHoldDist;
+	float		maxFireDist;
+	float		spreadScale;
+	qboolean	continuousStream;
+	qboolean	usesClips;
+} rtcwAiWeaponProfile_t;
+
+static qboolean G_RtcwGetAiWeaponProfile( int weapon, rtcwAiWeaponProfile_t *p ) {
+	Com_Memset( p, 0, sizeof( *p ) );
+	if ( weapon <= WP_NONE || weapon == WP_RTCW_KNIFE || weapon == WP_GAUNTLET ) {
+		return qfalse;
+	}
+
+	switch ( weapon ) {
+	case WP_MP40:
+	case WP_THOMPSON:
+	case WP_STEN:
+	case WP_MACHINEGUN:
+		p->clipSize = ( weapon == WP_THOMPSON ) ? 30 : 32;
+		p->burstMin = 4;
+		p->burstMax = 7;
+		p->shotIntervalMs = ( weapon == WP_THOMPSON ) ? 120 : 110;
+		p->burstCooldownMinMs = 620;
+		p->burstCooldownJitterMs = 450;
+		p->minComfortDist = 145.0f;
+		p->maxHoldDist = 420.0f;
+		p->maxFireDist = 1050.0f;
+		p->spreadScale = ( weapon == WP_STEN ) ? 0.42f : 0.54f;
+		p->usesClips = qtrue;
+		return qtrue;
+
+	case WP_FG42:
+	case WP_FG42SCOPE:
+		p->clipSize = 20;
+		p->burstMin = 3;
+		p->burstMax = 5;
+		p->shotIntervalMs = 105;
+		p->burstCooldownMinMs = 600;
+		p->burstCooldownJitterMs = 420;
+		p->minComfortDist = 175.0f;
+		p->maxHoldDist = 520.0f;
+		p->maxFireDist = 1200.0f;
+		p->spreadScale = 0.38f;
+		p->usesClips = qtrue;
+		return qtrue;
+
+	case WP_MAUSER:
+	case WP_SNIPERRIFLE:
+	case WP_GARAND:
+	case WP_SNOOPERSCOPE:
+	case WP_RAILGUN:
+		p->clipSize = ( weapon == WP_GARAND || weapon == WP_SNOOPERSCOPE ) ? 8 : 5;
+		p->burstMin = 1;
+		p->burstMax = 1;
+		p->shotIntervalMs = 1150;
+		p->burstCooldownMinMs = 1250;
+		p->burstCooldownJitterMs = 450;
+		p->minComfortDist = 200.0f;
+		p->maxHoldDist = 680.0f;
+		p->maxFireDist = 1500.0f;
+		p->spreadScale = 0.22f;
+		p->usesClips = ( weapon != WP_RAILGUN ) ? qtrue : qfalse;
+		return qtrue;
+
+	case WP_LUGER:
+	case WP_SILENCER:
+	case WP_COLT:
+	case WP_AKIMBO:
+		p->clipSize = ( weapon == WP_AKIMBO ) ? 16 : 8;
+		p->burstMin = 2;
+		p->burstMax = 3;
+		p->shotIntervalMs = 360;
+		p->burstCooldownMinMs = 680;
+		p->burstCooldownJitterMs = 420;
+		p->minComfortDist = 125.0f;
+		p->maxHoldDist = 360.0f;
+		p->maxFireDist = 850.0f;
+		p->spreadScale = 0.46f;
+		p->usesClips = qtrue;
+		return qtrue;
+
+	case WP_PANZERFAUST:
+	case WP_ROCKET_LAUNCHER:
+	case WP_BFG:
+		p->clipSize = 1;
+		p->burstMin = 1;
+		p->burstMax = 1;
+		p->shotIntervalMs = 2200;
+		p->burstCooldownMinMs = 2400;
+		p->burstCooldownJitterMs = 600;
+		p->minComfortDist = 210.0f;
+		p->maxHoldDist = 620.0f;
+		p->maxFireDist = 1350.0f;
+		p->spreadScale = 0.25f;
+		p->usesClips = qfalse;
+		return qtrue;
+
+	case WP_SHOTGUN:
+		p->clipSize = 8;
+		p->burstMin = 1;
+		p->burstMax = 1;
+		p->shotIntervalMs = 1000;
+		p->burstCooldownMinMs = 1000;
+		p->burstCooldownJitterMs = 350;
+		p->minComfortDist = 120.0f;
+		p->maxHoldDist = 320.0f;
+		p->maxFireDist = 750.0f;
+		p->spreadScale = 0.50f;
+		p->usesClips = qfalse;
+		return qtrue;
+
+	case WP_PLASMAGUN:
+		p->clipSize = 40;
+		p->burstMin = 4;
+		p->burstMax = 6;
+		p->shotIntervalMs = 130;
+		p->burstCooldownMinMs = 650;
+		p->burstCooldownJitterMs = 400;
+		p->minComfortDist = 160.0f;
+		p->maxHoldDist = 460.0f;
+		p->maxFireDist = 1100.0f;
+		p->spreadScale = 0.35f;
+		p->usesClips = qfalse;
+		return qtrue;
+
+	case WP_VENOM:
+		p->clipSize = 500;
+		p->burstMin = 8;
+		p->burstMax = 14;
+		p->shotIntervalMs = 80;
+		p->burstCooldownMinMs = 850;
+		p->burstCooldownJitterMs = 450;
+		p->minComfortDist = 170.0f;
+		p->maxHoldDist = 480.0f;
+		p->maxFireDist = 1050.0f;
+		p->spreadScale = 0.62f;
+		p->continuousStream = qtrue;
+		p->usesClips = qfalse;
+		return qtrue;
+
+	case WP_FLAMETHROWER:
+		p->clipSize = 200;
+		p->burstMin = 10;
+		p->burstMax = 16;
+		p->shotIntervalMs = 100;
+		p->burstCooldownMinMs = 700;
+		p->burstCooldownJitterMs = 400;
+		p->minComfortDist = 115.0f;
+		p->maxHoldDist = 250.0f;
+		p->maxFireDist = 340.0f;
+		p->spreadScale = 0.30f;
+		p->continuousStream = qtrue;
+		p->usesClips = qfalse;
+		return qtrue;
+
+	case WP_TESLA:
+	case WP_LIGHTNING:
+		p->clipSize = 200;
+		p->burstMin = 8;
+		p->burstMax = 12;
+		p->shotIntervalMs = 100;
+		p->burstCooldownMinMs = 750;
+		p->burstCooldownJitterMs = 400;
+		p->minComfortDist = 130.0f;
+		p->maxHoldDist = 300.0f;
+		p->maxFireDist = ( weapon == WP_LIGHTNING ) ? 680.0f : 380.0f;
+		p->spreadScale = 0.25f;
+		p->continuousStream = qtrue;
+		p->usesClips = qfalse;
+		return qtrue;
+
+	default:
+		return qfalse;
+	}
+}
+
 /*
 ==================
 G_RtcwRunHumanBrain
 
-wolfanim.script-driven alert/combat locomotion, German callouts, tactical strafe,
-and close-quarters boot-kick for human RTCW soldiers (ranged gunfire lands in part030).
+wolfanim.script-driven alert/combat locomotion, German callouts, 3rd-person ranged
+gunfire (bursts, aimed rifle shots, pistols, rockets), reload cycles, and melee boot-kick.
 ==================
 */
 static void G_RtcwRunHumanBrain( gentity_t *ent, svRtcwAiState_t *st,
@@ -1310,11 +1500,14 @@ static void G_RtcwRunHumanBrain( gentity_t *ent, svRtcwAiState_t *st,
 	float dist3d = 99999.0f;
 	qboolean hasLos = qfalse;
 	qboolean onGround = ( ent->s.groundEntityNum != ENTITYNUM_NONE );
+	rtcwAiWeaponProfile_t wprof;
+	qboolean hasGun = G_RtcwGetAiWeaponProfile( ent->s.weapon, &wprof );
 
-	foundEnemy = G_RtcwAiFindBestEnemy( ent, st, 1300.0f );
+	foundEnemy = G_RtcwAiFindBestEnemy( ent, st, 1450.0f );
 	if ( foundEnemy >= 0 ) {
 		if ( st->brainState == AI_BRAIN_RELAXED ) {
 			st->brainState = AI_BRAIN_COMBAT;
+			st->nextBurstTime = level.time + 380;
 			G_RtcwAiPlayRandomSfx( ent, cc->sfxSight, cc->numSfxSight );
 			st->nextVoiceTime = level.time + 5500 + ( rand() % 3000 );
 			if ( cc->animScript ) {
@@ -1324,7 +1517,7 @@ static void G_RtcwRunHumanBrain( gentity_t *ent, svRtcwAiState_t *st,
 				G_RtcwAiBuildAnimQuery( ent, st, RTCW_ASTATE_COMBAT, RTCW_AMOVE_IDLE, 0, &sq );
 				if ( G_RtcwSelectStateChangeAnim( cc->animScript, RTCW_ASTATE_ALERT, RTCW_ASTATE_COMBAT,
 					&sq, &sLegs, &sTorso, &sDur, sAlias, sizeof( sAlias ) ) ) {
-					int clampDur = ( sDur > 550 ) ? 550 : sDur;
+					int clampDur = ( sDur > 500 ) ? 500 : sDur;
 					if ( sLegs >= 0 ) G_RtcwAiSetLegsAnim( ent, st, cc, sLegs, qtrue, clampDur );
 					if ( sTorso >= 0 ) G_RtcwAiSetTorsoAnim( ent, st, cc, sTorso, qtrue, clampDur );
 				}
@@ -1347,6 +1540,7 @@ static void G_RtcwRunHumanBrain( gentity_t *ent, svRtcwAiState_t *st,
 	}
 
 	if ( st->action == AI_ACT_MELEE_STRIKE ) {
+		ent->s.eFlags &= ~EF_FIRING;
 		if ( onGround ) {
 			st->velocity[0] *= 0.6f;
 			st->velocity[1] *= 0.6f;
@@ -1371,7 +1565,27 @@ static void G_RtcwRunHumanBrain( gentity_t *ent, svRtcwAiState_t *st,
 		return;
 	}
 
+	if ( st->action == AI_ACT_RELOAD ) {
+		ent->s.eFlags &= ~EF_FIRING;
+		if ( onGround ) {
+			st->velocity[0] = 0.0f;
+			st->velocity[1] = 0.0f;
+		}
+		if ( enemy ) {
+			G_RtcwAiTurnTowardYaw( ent, st->idealYaw, def->yawSpeed * 0.9f, dt );
+		}
+		if ( level.time >= st->actionEndTime ) {
+			st->action = AI_ACT_NONE;
+			st->clipAmmo = hasGun ? wprof.clipSize : 0;
+			st->burstShotsLeft = 0;
+			st->nextBurstTime = level.time + 220;
+		}
+		return;
+	}
+
 	if ( !enemy ) {
+		ent->s.eFlags &= ~EF_FIRING;
+		VectorClear( ent->s.angles2 );
 		if ( onGround ) {
 			st->velocity[0] = 0.0f;
 			st->velocity[1] = 0.0f;
@@ -1387,17 +1601,44 @@ static void G_RtcwRunHumanBrain( gentity_t *ent, svRtcwAiState_t *st,
 
 	G_RtcwAiTurnTowardYaw( ent, st->idealYaw, def->yawSpeed, dt );
 
+	/* Smooth entity-relative upper-torso pitch & yaw toward target */
+	if ( hasGun && hasLos && dist2d > 8.0f ) {
+		vec3_t muzzleEst, targChest, aimVec, aimAng;
+		float relPitch, relYaw;
+
+		VectorCopy( ent->r.currentOrigin, muzzleEst );
+		muzzleEst[2] += 30.0f;
+		VectorCopy( enemy->r.currentOrigin, targChest );
+		targChest[2] += ( enemy->r.maxs[2] > 12.0f ) ? ( enemy->r.maxs[2] * 0.55f ) : 16.0f;
+		VectorSubtract( targChest, muzzleEst, aimVec );
+		vectoangles( aimVec, aimAng );
+
+		relPitch = AngleNormalize180( aimAng[PITCH] );
+		if ( relPitch < -32.0f ) relPitch = -32.0f;
+		else if ( relPitch > 32.0f ) relPitch = 32.0f;
+
+		relYaw = AngleNormalize180( aimAng[YAW] - ent->r.currentAngles[YAW] );
+		if ( relYaw < -40.0f ) relYaw = -40.0f;
+		else if ( relYaw > 40.0f ) relYaw = 40.0f;
+
+		ent->s.angles2[PITCH] = relPitch;
+		ent->s.angles2[YAW] = relYaw;
+	} else {
+		VectorClear( ent->s.angles2 );
+	}
+
 	/* Close-quarters boot kick when adjacent to enemy */
-	if ( onGround && hasLos && dist2d <= 78.0f && fabs( toEnemy[2] ) < 56.0f
+	if ( onGround && hasLos && dist2d <= 68.0f && fabs( toEnemy[2] ) < 56.0f
 		&& level.time >= st->nextMeleeTime && cc->animSoldierKick >= 0 ) {
 		int dur = BG_RtcwWolfAnimDurationMs( &cc->animTable.anims[cc->animSoldierKick] );
 		if ( dur < 500 ) dur = 800;
 
+		ent->s.eFlags &= ~EF_FIRING;
 		st->action = AI_ACT_MELEE_STRIKE;
 		st->actionStartTime = level.time;
 		st->actionEndTime = level.time + dur;
 		st->actionHitDelayMs = dur / 3;
-		st->actionDamage = 16;
+		st->actionDamage = 14;
 		st->actionMod = MOD_RTCW_KNIFE;
 		st->actionHitDone = qfalse;
 		G_RtcwAiSetLegsAnim( ent, st, cc, cc->animSoldierKick, qtrue, dur );
@@ -1406,35 +1647,165 @@ static void G_RtcwRunHumanBrain( gentity_t *ent, svRtcwAiState_t *st,
 		return;
 	}
 
+	/* Reload empty magazine */
+	if ( hasGun && wprof.usesClips && st->clipAmmo <= 0 ) {
+		int rLegs = -1, rTorso = -1, rDur = 1450;
+		char rSnd[48];
+
+		ent->s.eFlags &= ~EF_FIRING;
+		if ( cc->animScript ) {
+			rtcwAnimQuery_t rq;
+			G_RtcwAiBuildAnimQuery( ent, st, RTCW_ASTATE_COMBAT, RTCW_AMOVE_IDLE, 0, &rq );
+			if ( G_RtcwSelectEventAnim( cc->animScript, &cc->animTable, RTCW_AEVENT_RELOAD, &rq,
+				&rLegs, &rTorso, &rDur, rSnd, sizeof( rSnd ) ) ) {
+				if ( rDur < 750 ) rDur = 1350;
+				if ( rDur > 2100 ) rDur = 2100;
+				if ( rTorso >= 0 ) {
+					G_RtcwAiSetTorsoAnim( ent, st, cc, rTorso, qtrue, rDur );
+				}
+				G_RtcwAiPlaySoundAlias( ent, rSnd );
+			}
+		}
+		G_RtcwAiApplyLocomotionAnim( ent, st, cc, RTCW_ASTATE_COMBAT, RTCW_AMOVE_IDLE, 0 );
+		G_AddEvent( ent, EV_FILL_CLIP, 0 );
+		st->action = AI_ACT_RELOAD;
+		st->actionStartTime = level.time;
+		st->actionEndTime = level.time + rDur;
+		return;
+	}
+
+	/* Tactical movement & stance selection */
 	if ( onGround ) {
 		AngleVectors( ent->r.currentAngles, fwd, right, NULL );
 		if ( level.time >= st->nextTacticTime ) {
-			st->tacticMode = rand() % 3;
+			st->tacticMode = rand() % 4;
 			st->strafeSign = ( rand() & 1 ) ? 1.0f : -1.0f;
 			st->nextTacticTime = level.time + 1100 + ( rand() % 900 );
 		}
 
-		if ( dist2d > 140.0f || !hasLos ) {
+		if ( !hasGun ) {
+			if ( dist2d > 140.0f || !hasLos ) {
+				vec3_t steer;
+				VectorMA( fwd, ( level.time < st->blockedTime ? 0.7f : 0.25f ) * st->strafeSign, right, steer );
+				VectorNormalize( steer );
+				st->velocity[0] = steer[0] * def->runSpeed;
+				st->velocity[1] = steer[1] * def->runSpeed;
+				G_RtcwAiApplyLocomotionAnim( ent, st, cc, RTCW_ASTATE_COMBAT, RTCW_AMOVE_RUN, 0 );
+			} else if ( st->tacticMode == 0 ) {
+				st->velocity[0] = right[0] * st->strafeSign * ( def->runSpeed * 0.72f );
+				st->velocity[1] = right[1] * st->strafeSign * ( def->runSpeed * 0.72f );
+				G_RtcwAiApplyLocomotionAnim( ent, st, cc, RTCW_ASTATE_ALERT,
+					st->strafeSign > 0.0f ? RTCW_AMOVE_STRAFERIGHT : RTCW_AMOVE_STRAFELEFT, 0 );
+			} else {
+				st->velocity[0] = fwd[0] * ( def->runSpeed * 0.85f );
+				st->velocity[1] = fwd[1] * ( def->runSpeed * 0.85f );
+				G_RtcwAiApplyLocomotionAnim( ent, st, cc, RTCW_ASTATE_COMBAT, RTCW_AMOVE_RUN, 0 );
+			}
+		} else if ( !hasLos || dist2d > wprof.maxHoldDist ) {
 			vec3_t steer;
 			if ( level.time < st->blockedTime ) {
 				VectorMA( fwd, 0.7f * st->strafeSign, right, steer );
 			} else {
-				VectorMA( fwd, 0.25f * st->strafeSign, right, steer );
+				VectorMA( fwd, 0.18f * st->strafeSign, right, steer );
 			}
 			VectorNormalize( steer );
 			st->velocity[0] = steer[0] * def->runSpeed;
 			st->velocity[1] = steer[1] * def->runSpeed;
 			G_RtcwAiApplyLocomotionAnim( ent, st, cc, RTCW_ASTATE_COMBAT, RTCW_AMOVE_RUN, 0 );
-		} else if ( st->tacticMode == 0 ) {
-			st->velocity[0] = right[0] * st->strafeSign * ( def->runSpeed * 0.72f );
-			st->velocity[1] = right[1] * st->strafeSign * ( def->runSpeed * 0.72f );
+		} else if ( dist2d < wprof.minComfortDist && wprof.burstMax <= 3 ) {
+			st->velocity[0] = -fwd[0] * ( def->walkSpeed * 1.15f );
+			st->velocity[1] = -fwd[1] * ( def->walkSpeed * 1.15f );
+			G_RtcwAiApplyLocomotionAnim( ent, st, cc, RTCW_ASTATE_COMBAT, RTCW_AMOVE_WALKBK, 0 );
+		} else if ( st->tacticMode == 1 && wprof.burstMax >= 2 && !wprof.continuousStream ) {
+			st->velocity[0] = right[0] * st->strafeSign * ( def->walkSpeed * 1.35f );
+			st->velocity[1] = right[1] * st->strafeSign * ( def->walkSpeed * 1.35f );
 			G_RtcwAiApplyLocomotionAnim( ent, st, cc, RTCW_ASTATE_ALERT,
 				st->strafeSign > 0.0f ? RTCW_AMOVE_STRAFERIGHT : RTCW_AMOVE_STRAFELEFT, 0 );
 		} else {
-			st->velocity[0] = fwd[0] * ( def->runSpeed * 0.85f );
-			st->velocity[1] = fwd[1] * ( def->runSpeed * 0.85f );
-			G_RtcwAiApplyLocomotionAnim( ent, st, cc, RTCW_ASTATE_COMBAT, RTCW_AMOVE_RUN, 0 );
+			/* Braced combat firing stance (stand_machinegun / stand_rifle / stand_pistolB / stand_bazooka) */
+			st->velocity[0] = 0.0f;
+			st->velocity[1] = 0.0f;
+			G_RtcwAiApplyLocomotionAnim( ent, st, cc, RTCW_ASTATE_COMBAT, RTCW_AMOVE_IDLE, 0 );
 		}
+	}
+
+	/* Ranged weapon burst & shot execution */
+	if ( hasGun && hasLos && dist2d <= wprof.maxFireDist ) {
+		float yawDiff = (float)fabs( AngleNormalize180( st->idealYaw - ent->r.currentAngles[YAW] ) );
+		if ( yawDiff <= 28.0f ) {
+			if ( st->burstShotsLeft <= 0 && level.time >= st->nextBurstTime ) {
+				int span = wprof.burstMax - wprof.burstMin + 1;
+				st->burstShotsLeft = wprof.burstMin + ( span > 1 ? ( rand() % span ) : 0 );
+				if ( wprof.usesClips && st->burstShotsLeft > st->clipAmmo ) {
+					st->burstShotsLeft = st->clipAmmo;
+				}
+				st->nextShotTime = level.time;
+			}
+
+			if ( st->burstShotsLeft > 0 && level.time >= st->nextShotTime ) {
+				vec3_t muzzleOrg, targChest, aimVec, aimAngles, aimFwd, aimRight;
+				int fLegs = -1, fTorso = -1, fDur = 0;
+				char fSnd[48];
+
+				AngleVectors( ent->r.currentAngles, aimFwd, aimRight, NULL );
+				VectorCopy( ent->r.currentOrigin, muzzleOrg );
+				muzzleOrg[2] += 30.0f;
+				VectorMA( muzzleOrg, 18.0f, aimFwd, muzzleOrg );
+				VectorMA( muzzleOrg, 5.0f, aimRight, muzzleOrg );
+
+				VectorCopy( enemy->r.currentOrigin, targChest );
+				targChest[2] += ( enemy->r.maxs[2] > 12.0f ) ? ( enemy->r.maxs[2] * 0.55f ) : 16.0f;
+				VectorSubtract( targChest, muzzleOrg, aimVec );
+				vectoangles( aimVec, aimAngles );
+
+				if ( cc->animScript ) {
+					rtcwAnimQuery_t fq;
+					G_RtcwAiBuildAnimQuery( ent, st, RTCW_ASTATE_COMBAT, st->scriptMoveType, RTCW_ACOND_FIRING, &fq );
+					if ( G_RtcwSelectEventAnim( cc->animScript, &cc->animTable, RTCW_AEVENT_FIREWEAPON, &fq,
+						&fLegs, &fTorso, &fDur, fSnd, sizeof( fSnd ) ) ) {
+						if ( fTorso >= 0 && fTorso < cc->animTable.numAnims ) {
+							qboolean oneShotClip = ( cc->animTable.anims[fTorso].loopFrames == 0 ) ? qtrue : qfalse;
+							int lockMs = fDur > 0 ? fDur : ( wprof.shotIntervalMs + 90 );
+							if ( lockMs < wprof.shotIntervalMs + 60 ) {
+								lockMs = wprof.shotIntervalMs + 60;
+							}
+							G_RtcwAiSetTorsoAnim( ent, st, cc, fTorso, oneShotClip, lockMs );
+						}
+						G_RtcwAiPlaySoundAlias( ent, fSnd );
+					}
+				}
+
+				if ( wprof.continuousStream ) {
+					if ( !( ent->s.eFlags & EF_FIRING ) ) {
+						G_AddEvent( ent, EV_FIRE_WEAPON, 0 );
+					}
+					ent->s.eFlags |= EF_FIRING;
+				} else {
+					int ev = ( wprof.usesClips && st->clipAmmo == 1 ) ? EV_FIRE_WEAPON_LASTSHOT : EV_FIRE_WEAPON;
+					G_AddEvent( ent, ev, 0 );
+				}
+
+				G_FireAiWeapon( ent, muzzleOrg, aimAngles, wprof.spreadScale );
+
+				if ( wprof.usesClips && st->clipAmmo > 0 ) {
+					st->clipAmmo--;
+				}
+				st->burstShotsLeft--;
+				st->nextShotTime = level.time + wprof.shotIntervalMs;
+				if ( st->burstShotsLeft <= 0 ) {
+					ent->s.eFlags &= ~EF_FIRING;
+					st->nextBurstTime = level.time + wprof.burstCooldownMinMs
+						+ ( wprof.burstCooldownJitterMs > 0 ? ( rand() % wprof.burstCooldownJitterMs ) : 0 );
+				}
+				return;
+			}
+		} else {
+			st->burstShotsLeft = 0;
+			ent->s.eFlags &= ~EF_FIRING;
+		}
+	} else {
+		st->burstShotsLeft = 0;
+		ent->s.eFlags &= ~EF_FIRING;
 	}
 }
 
@@ -1728,6 +2099,7 @@ void G_RunRtcwAiCharacter( gentity_t *ent ) {
 	cc = G_RtcwEnsureCharCache( def->charId );
 
 	if ( !st->active ) {
+		rtcwAiWeaponProfile_t initProf;
 		Com_Memset( st, 0, sizeof( *st ) );
 		st->active = qtrue;
 		st->charId = def->charId;
@@ -1737,6 +2109,9 @@ void G_RunRtcwAiCharacter( gentity_t *ent ) {
 		st->strafeSign = 1.0f;
 		st->legsAnimIdx = cc ? cc->animLegsIdle : -1;
 		st->torsoAnimIdx = cc ? cc->animTorsoStand : -1;
+		if ( G_RtcwGetAiWeaponProfile( ent->s.weapon, &initProf ) ) {
+			st->clipAmmo = initProf.clipSize;
+		}
 	}
 
 	if ( st->brainState != AI_BRAIN_DEAD && !( ent->s.eFlags & EF_DEAD ) ) {
@@ -1933,7 +2308,14 @@ gentity_t *G_SpawnRtcwCharacterEntity( const vec3_t origin, const vec3_t angles,
 		return NULL;
 	}
 
-	chosenWeapon = ( weaponOverride > WP_NONE ) ? weaponOverride : def->defaultWeapon;
+	chosenWeapon = ( weaponOverride >= 0 ) ? weaponOverride : def->defaultWeapon;
+	if ( chosenWeapon > WP_NONE ) {
+		gitem_t *wItem = BG_FindItemForWeapon( (weapon_t)chosenWeapon );
+		if ( wItem ) {
+			RegisterItem( wItem );
+			SaveRegisteredItems();
+		}
+	}
 	cc = G_RtcwEnsureCharCache( charId );
 	if ( cc && cc->animTable.valid ) {
 		baseFrame = cc->animTable.baseFrame;
@@ -2004,6 +2386,12 @@ gentity_t *G_SpawnRtcwCharacterEntity( const vec3_t origin, const vec3_t angles,
 		st->strafeSign = ( rand() & 1 ) ? 1.0f : -1.0f;
 		st->legsAnimIdx = legsAnimIdx;
 		st->torsoAnimIdx = torsoAnimIdx;
+		{
+			rtcwAiWeaponProfile_t initProf;
+			if ( G_RtcwGetAiWeaponProfile( chosenWeapon, &initProf ) ) {
+				st->clipAmmo = initProf.clipSize;
+			}
+		}
 	}
 
 	return ai;
@@ -2037,15 +2425,44 @@ static gitem_t *G_RtcwFindSpawnableItem( const char *name ) {
 
 static int G_RtcwResolveWeaponArg( const char *arg ) {
 	gitem_t *item;
+	char prefixed[MAX_QPATH];
 
 	if ( !arg || !arg[0] ) {
+		return -1;
+	}
+	if ( !Q_stricmp( arg, "none" ) || !Q_stricmp( arg, "unarmed" ) ) {
 		return WP_NONE;
 	}
+
 	item = BG_FindItemForWeaponAlias( arg, G_DetectActiveVfsGame(), qfalse );
 	if ( item && item->giType == IT_WEAPON ) {
 		return item->giTag;
 	}
-	return WP_NONE;
+
+	Com_sprintf( prefixed, sizeof( prefixed ), "wp_%s", arg );
+	item = BG_FindItemForWeaponAlias( prefixed, G_DetectActiveVfsGame(), qfalse );
+	if ( item && item->giType == IT_WEAPON ) {
+		return item->giTag;
+	}
+
+	if ( !Q_stricmp( arg, "mp40" ) ) return WP_MP40;
+	if ( !Q_stricmp( arg, "thompson" ) ) return WP_THOMPSON;
+	if ( !Q_stricmp( arg, "sten" ) ) return WP_STEN;
+	if ( !Q_stricmp( arg, "mauser" ) || !Q_stricmp( arg, "rifle" ) ) return WP_MAUSER;
+	if ( !Q_stricmp( arg, "sniper" ) || !Q_stricmp( arg, "sniperrifle" ) ) return WP_SNIPERRIFLE;
+	if ( !Q_stricmp( arg, "garand" ) || !Q_stricmp( arg, "snooper" ) ) return WP_GARAND;
+	if ( !Q_stricmp( arg, "fg42" ) ) return WP_FG42;
+	if ( !Q_stricmp( arg, "luger" ) || !Q_stricmp( arg, "pistol" ) ) return WP_LUGER;
+	if ( !Q_stricmp( arg, "silencer" ) || !Q_stricmp( arg, "sp5" ) ) return WP_SILENCER;
+	if ( !Q_stricmp( arg, "colt" ) ) return WP_COLT;
+	if ( !Q_stricmp( arg, "akimbo" ) ) return WP_AKIMBO;
+	if ( !Q_stricmp( arg, "panzer" ) || !Q_stricmp( arg, "panzerfaust" ) ) return WP_PANZERFAUST;
+	if ( !Q_stricmp( arg, "venom" ) ) return WP_VENOM;
+	if ( !Q_stricmp( arg, "flamer" ) || !Q_stricmp( arg, "flamethrower" ) ) return WP_FLAMETHROWER;
+	if ( !Q_stricmp( arg, "tesla" ) ) return WP_TESLA;
+	if ( !Q_stricmp( arg, "knife" ) ) return WP_RTCW_KNIFE;
+
+	return -1;
 }
 
 void Cmd_Spawn_f( gentity_t *ent ) {
@@ -2116,20 +2533,49 @@ void Cmd_Spawn_f( gentity_t *ent ) {
 	charId = BG_RtcwFindAiCharByName( arg1 );
 	if ( charId != RTCW_AICHAR_NONE ) {
 		const rtcwAiCharDef_t *def = BG_RtcwGetAiCharDef( (int)charId );
-		qboolean passive = ( !Q_stricmp( arg2, "passive" ) || !Q_stricmp( arg2, "idle" ) ) ? qtrue : qfalse;
-		int weapOverride = passive ? WP_NONE : G_RtcwResolveWeaponArg( arg2 );
+		char arg3[MAX_QPATH];
+		qboolean passive = qfalse;
+		int weapOverride = -1;
 		float spawnDist = ( def->maxs[0] > 24.0f ) ? 156.0f : 132.0f;
 		gentity_t *ai;
+
+		arg3[0] = '\0';
+		if ( trap_Argc() >= 4 ) {
+			trap_Argv( 3, arg3, sizeof( arg3 ) );
+		}
+		if ( !Q_stricmp( arg2, "passive" ) || !Q_stricmp( arg2, "idle" ) ) {
+			passive = qtrue;
+			if ( arg3[0] ) {
+				weapOverride = G_RtcwResolveWeaponArg( arg3 );
+			}
+		} else {
+			if ( arg2[0] ) {
+				weapOverride = G_RtcwResolveWeaponArg( arg2 );
+			}
+			if ( !Q_stricmp( arg3, "passive" ) || !Q_stricmp( arg3, "idle" ) ) {
+				passive = qtrue;
+			}
+		}
 
 		G_RtcwFindSpawnPointInFront( ent, spawnDist, def->mins, def->maxs, -def->mins[2], spawnOrigin, spawnAngles );
 		ai = G_SpawnRtcwCharacterEntity( spawnOrigin, spawnAngles, charId, weapOverride, qfalse );
 		if ( ai ) {
+			const char *weapLabel = "";
+			char weapTag[64];
+			weapTag[0] = '\0';
+			if ( ai->s.weapon > WP_NONE ) {
+				gitem_t *wi = BG_FindItemForWeapon( (weapon_t)ai->s.weapon );
+				if ( wi && wi->pickup_name ) {
+					Com_sprintf( weapTag, sizeof( weapTag ), " [%s]", wi->pickup_name );
+					weapLabel = weapTag;
+				}
+			}
 			if ( passive && ai->s.number >= 0 && ai->s.number < MAX_GENTITIES ) {
 				s_svAiStates[ai->s.number].passive = qtrue;
 			}
 			trap_SendServerCommand( ent - g_entities,
-				va( "print \"Spawned %s (%s)%s at (%.0f %.0f %.0f)\n\"",
-					def->displayName, def->classname,
+				va( "print \"Spawned %s (%s)%s%s at (%.0f %.0f %.0f)\n\"",
+					def->displayName, def->classname, weapLabel,
 					passive ? " [passive]" : "",
 					spawnOrigin[0], spawnOrigin[1], spawnOrigin[2] ) );
 		}

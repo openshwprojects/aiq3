@@ -2597,7 +2597,9 @@ void CG_AddPlayerWeapon( refEntity_t *parent, playerState_t *ps, centity_t *cent
 
 	// set custom shading for railgun refire rate
 	if( weaponNum == WP_RAILGUN ) {
-		clientInfo_t *ci = &cgs.clientinfo[cent->currentState.clientNum];
+		int railClient = ( cent->currentState.clientNum >= 0 && cent->currentState.clientNum < MAX_CLIENTS )
+			? cent->currentState.clientNum : 0;
+		clientInfo_t *ci = &cgs.clientinfo[railClient];
 		if( cent->pe.railFireTime + 1500 > cg.time ) {
 			int scale = 255 * ( cg.time - cent->pe.railFireTime ) / 1500;
 			gun.shaderRGBA[0] = ( ci->c1RGBA[0] * scale ) >> 8;
@@ -2627,8 +2629,7 @@ void CG_AddPlayerWeapon( refEntity_t *parent, playerState_t *ps, centity_t *cent
 		}
 	}
 
-	trap_R_LerpTag(&lerped, parent->hModel, parent->oldframe, parent->frame,
-		1.0 - parent->backlerp, "tag_weapon");
+	trap_R_LerpTagEntity( &lerped, parent, "tag_weapon", 0 );
 	VectorCopy(parent->origin, gun.origin);
 
 	VectorMA(gun.origin, lerped.origin[0], parent->axis[0], gun.origin);
@@ -2643,6 +2644,24 @@ void CG_AddPlayerWeapon( refEntity_t *parent, playerState_t *ps, centity_t *cent
 
 	MatrixMultiply(lerped.axis, ((refEntity_t *)parent)->axis, gun.axis);
 	gun.backlerp = parent->backlerp;
+
+	if ( !ps ) {
+		orientation_t checkBrass;
+		refEntity_t brassTag;
+
+		memset( &brassTag, 0, sizeof( brassTag ) );
+		if ( trap_R_LerpTag( &checkBrass, gun.hModel, gun.oldframe, gun.frame, 1.0f - gun.backlerp, "tag_brass" ) ) {
+			CG_PositionEntityOnTag( &brassTag, &gun, gun.hModel, "tag_brass" );
+		} else {
+			VectorCopy( gun.origin, brassTag.origin );
+			VectorMA( brassTag.origin, 6.0f, gun.axis[0], brassTag.origin );
+			VectorMA( brassTag.origin, -4.0f, gun.axis[1], brassTag.origin );
+			VectorMA( brassTag.origin, 2.0f, gun.axis[2], brassTag.origin );
+		}
+		VectorCopy( brassTag.origin, cent->pe.ejectBrassOrigin );
+		cent->pe.ejectBrassLeft = qfalse;
+		cent->pe.hasEjectBrassOrigin = qtrue;
+	}
 
 	CG_AddWeaponWithPowerups( &gun, cent->currentState.powerups );
 
@@ -2732,9 +2751,11 @@ void CG_AddPlayerWeapon( refEntity_t *parent, playerState_t *ps, centity_t *cent
 
 	// colorize the railgun blast
 	if ( weaponNum == WP_RAILGUN ) {
+		int railClient = ( cent->currentState.clientNum >= 0 && cent->currentState.clientNum < MAX_CLIENTS )
+			? cent->currentState.clientNum : 0;
 		clientInfo_t	*ci;
 
-		ci = &cgs.clientinfo[ cent->currentState.clientNum ];
+		ci = &cgs.clientinfo[ railClient ];
 		flash.shaderRGBA[0] = 255 * ci->color1[0];
 		flash.shaderRGBA[1] = 255 * ci->color1[1];
 		flash.shaderRGBA[2] = 255 * ci->color1[2];
@@ -3311,6 +3332,9 @@ void CG_FireWeapon( centity_t *cent ) {
 	if ( ent->weapon >= WP_NUM_WEAPONS ) {
 		CG_Error( "CG_FireWeapon: ent->weapon >= WP_NUM_WEAPONS" );
 		return;
+	}
+	if ( !cg_weapons[ ent->weapon ].registered ) {
+		CG_RegisterWeapon( ent->weapon );
 	}
 	weap = &cg_weapons[ ent->weapon ];
 

@@ -90,11 +90,11 @@ unsigned int G_RtcwWeaponToScriptMask( int weapon ) {
 		return WBIT_VENOM;
 	case WP_TESLA:
 	case WP_LIGHTNING:
-		return WBIT_TESLA;
+		return WBIT_TESLA | WBIT_MP40;
 	case WP_PANZERFAUST:
 	case WP_ROCKET_LAUNCHER:
 	case WP_BFG:
-		return WBIT_PANZERFAUST;
+		return WBIT_PANZERFAUST | WBIT_MP40;
 	case WP_RTCW_GRENADE:
 	case WP_GRENADE_LAUNCHER:
 		return WBIT_GRENADE;
@@ -236,7 +236,8 @@ static unsigned int G_RtcwResolveWeaponPhrase( const char *phrase, const rtcwScr
 	if ( !Q_stricmp( phrase, "mauser rifle" ) || !Q_stricmp( phrase, "mauser" ) ) return WBIT_MAUSER;
 	if ( !Q_stricmp( phrase, "sniper scope" ) || !Q_stricmp( phrase, "sniper rifle" ) ) return WBIT_SNIPER;
 	if ( !Q_stricmp( phrase, "snooper rifle" ) || !Q_stricmp( phrase, "garand" ) ) return WBIT_GARAND;
-	if ( !Q_stricmp( phrase, "fg42" ) || !Q_stricmp( phrase, "fg42 paratroop rifle" ) ) return WBIT_FG42;
+	if ( !Q_stricmp( phrase, "fg42" ) || !Q_stricmp( phrase, "fg42 paratroop rifle" )
+		|| !Q_stricmp( phrase, "fg42 scope" ) ) return WBIT_FG42;
 	if ( !Q_stricmp( phrase, "flamethrower" ) ) return WBIT_FLAMETHROWER;
 	if ( !Q_stricmp( phrase, "venom" ) ) return WBIT_VENOM;
 	if ( !Q_stricmp( phrase, "tesla gun" ) || !Q_stricmp( phrase, "tesla" ) ) return WBIT_TESLA;
@@ -842,6 +843,17 @@ qboolean G_RtcwSelectMoveAnim( const rtcwAnimScript_t *script, const rtcwWolfAni
 		return qfalse;
 	}
 
+	if ( animTable && animTable->valid && query->state == RTCW_ASTATE_COMBAT
+		&& query->moveType == RTCW_AMOVE_IDLE
+		&& ( query->weapon == WP_PANZERFAUST || query->weapon == WP_ROCKET_LAUNCHER ) ) {
+		int bazIdx = BG_RtcwFindWolfAnimIndex( animTable, "stand_bazooka" );
+		if ( bazIdx >= 0 ) {
+			if ( outLegsIdx ) *outLegsIdx = bazIdx;
+			if ( outTorsoIdx ) *outTorsoIdx = bazIdx;
+			return qtrue;
+		}
+	}
+
 	mv = query->moveType;
 	for ( sTry = 0; sTry < 3; sTry++ ) {
 		rtcwAnimState_t st = stateFallbacks[query->state][sTry];
@@ -908,6 +920,16 @@ qboolean G_RtcwSelectEventAnim( const rtcwAnimScript_t *script, const rtcwWolfAn
 
 	if ( !script || !script->valid || eventType < 0 || eventType >= RTCW_AEVENT_COUNT ) {
 		return qfalse;
+	}
+
+	if ( animTable && animTable->valid && eventType == RTCW_AEVENT_FIREWEAPON
+		&& ( query->weapon == WP_PANZERFAUST || query->weapon == WP_ROCKET_LAUNCHER ) ) {
+		int bazFire = BG_RtcwFindWolfAnimIndex( animTable, "firing_bazooka" );
+		if ( bazFire >= 0 ) {
+			if ( outTorsoIdx ) *outTorsoIdx = bazFire;
+			if ( outDurationMs ) *outDurationMs = BG_RtcwWolfAnimDurationMs( &animTable->anims[bazFire] );
+			return qtrue;
+		}
 	}
 
 	ch = G_RtcwEvalBlock( script, &script->eventBlocks[eventType], query, qfalse );

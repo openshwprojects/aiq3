@@ -594,6 +594,9 @@ void weapon_railgun_fire (gentity_t *ent) {
 	tent->s.clientNum = ent->s.clientNum;
 
 	// give the shooter a reward sound if they have made two railgun hits in a row
+	if ( !ent->client ) {
+		return;
+	}
 	if ( hits == 0 ) {
 		// complete miss
 		ent->client->accurateCount = 0;
@@ -1161,6 +1164,111 @@ void FireWeapon( gentity_t *ent ) {
 	default:
 // FIXME		G_Error( "Bad ent->s.weapon" );
 		break;
+	}
+}
+
+/*
+===============
+G_FireAiWeapon
+
+Shared server weapon dispatch for non-client ET_AI_CHARACTER entities.
+===============
+*/
+void G_FireAiWeapon( gentity_t *ent, const vec3_t muzzleOrg, const vec3_t aimAngles, float spreadScale ) {
+	if ( !ent ) {
+		return;
+	}
+
+	s_quadFactor = 1.0f;
+	AngleVectors( aimAngles, forward, right, up );
+	VectorCopy( muzzleOrg, muzzle );
+	SnapVector( muzzle );
+
+	if ( spreadScale < 0.05f ) {
+		spreadScale = 0.05f;
+	} else if ( spreadScale > 1.5f ) {
+		spreadScale = 1.5f;
+	}
+
+	switch ( ent->s.weapon ) {
+	case WP_LUGER:
+		Bullet_Fire( ent, 550.0f * spreadScale, 10, MOD_LUGER );
+		return;
+	case WP_SILENCER:
+		Bullet_Fire( ent, 650.0f * spreadScale, 10, MOD_SILENCER );
+		return;
+	case WP_COLT:
+		Bullet_Fire( ent, 600.0f * spreadScale, 12, MOD_COLT );
+		return;
+	case WP_AKIMBO:
+		Bullet_Fire( ent, 650.0f * spreadScale, 12, MOD_AKIMBO );
+		return;
+	case WP_MP40:
+		Bullet_Fire( ent, 520.0f * spreadScale, 8, MOD_MP40 );
+		return;
+	case WP_THOMPSON:
+		Bullet_Fire( ent, 560.0f * spreadScale, 10, MOD_THOMPSON );
+		return;
+	case WP_STEN:
+		Bullet_Fire( ent, 380.0f * spreadScale, 9, MOD_STEN );
+		return;
+	case WP_MAUSER:
+		Bullet_Fire( ent, 220.0f * spreadScale, 26, MOD_MAUSER );
+		return;
+	case WP_SNIPERRIFLE:
+		Bullet_Fire( ent, 90.0f * spreadScale, 42, MOD_SNIPERRIFLE );
+		return;
+	case WP_GARAND:
+		Bullet_Fire( ent, 240.0f * spreadScale, 24, MOD_GARAND );
+		return;
+	case WP_SNOOPERSCOPE:
+		Bullet_Fire( ent, 90.0f * spreadScale, 38, MOD_SNOOPERSCOPE );
+		return;
+	case WP_FG42:
+	case WP_FG42SCOPE:
+		Bullet_Fire( ent, 420.0f * spreadScale, 12, MOD_FG42 );
+		return;
+	case WP_VENOM:
+		Bullet_Fire( ent, 750.0f * spreadScale, 12, MOD_VENOM );
+		return;
+	case WP_PANZERFAUST:
+	case WP_ROCKET_LAUNCHER:
+		Weapon_RocketLauncher_Fire( ent );
+		return;
+	case WP_RTCW_GRENADE:
+	case WP_RTCW_PINEAPPLE:
+	case WP_RTCW_DYNAMITE:
+	case WP_GRENADE_LAUNCHER:
+		weapon_grenadelauncher_fire( ent );
+		return;
+	case WP_FLAMETHROWER:
+		if ( !( trap_PointContents( muzzle, ent->s.number ) & MASK_WATER ) ) {
+			fire_flamechunk( ent, muzzle, forward );
+		}
+		return;
+	case WP_TESLA:
+		Tesla_Fire( ent );
+		return;
+	case WP_LIGHTNING:
+		Weapon_LightningFire( ent );
+		return;
+	case WP_SHOTGUN:
+		weapon_supershotgun_fire( ent );
+		return;
+	case WP_MACHINEGUN:
+		Bullet_Fire( ent, 360.0f * spreadScale, 7, MOD_MACHINEGUN );
+		return;
+	case WP_PLASMAGUN:
+		Weapon_Plasmagun_Fire( ent );
+		return;
+	case WP_RAILGUN:
+		weapon_railgun_fire( ent );
+		return;
+	case WP_BFG:
+		BFG_Fire( ent );
+		return;
+	default:
+		return;
 	}
 }
 

@@ -750,23 +750,64 @@ void CG_RtcwAiCharacter( centity_t *cent ) {
 		trap_R_AddRefEntityToScene( &acc );
 	}
 
-	for ( i = 0; i < media->numAccs; i++ ) {
-		const refEntity_t *parentRef = !Q_stricmp( media->accs[i].tagName, "tag_mouth" ) ? &head : &body;
-		orientation_t checkTag;
+	{
+		qboolean hasSkinWeapon = qfalse;
+		qboolean drawRealWeapon = ( !( es->eFlags & EF_DEAD ) && es->weapon > WP_NONE ) ? qtrue : qfalse;
 
-		if ( trap_R_LerpTagEntity( &checkTag, parentRef, media->accs[i].tagName, 0 ) < 0 ) {
-			continue;
+		for ( i = 0; i < media->numAccs; i++ ) {
+			const refEntity_t *parentRef = !Q_stricmp( media->accs[i].tagName, "tag_mouth" ) ? &head : &body;
+			qboolean isSkinWeap = !Q_stricmp( media->accs[i].tagName, "tag_weapon" ) ? qtrue : qfalse;
+			orientation_t checkTag;
+
+			if ( isSkinWeap ) {
+				hasSkinWeapon = qtrue;
+				if ( es->eFlags & EF_DEAD ) {
+					continue;
+				}
+			}
+
+			if ( trap_R_LerpTagEntity( &checkTag, parentRef, media->accs[i].tagName, 0 ) < 0 ) {
+				continue;
+			}
+
+			Com_Memset( &acc, 0, sizeof( acc ) );
+			acc.reType = RT_MODEL;
+			acc.hModel = media->accs[i].model;
+			acc.customSkin = media->accs[i].skin;
+			acc.renderfx = RF_LIGHTING_ORIGIN;
+			VectorCopy( lightOrigin, acc.lightingOrigin );
+			AxisClear( acc.axis );
+			CG_PositionEntityOnTag( &acc, parentRef, parentRef->hModel, (char *)media->accs[i].tagName );
+			trap_R_AddRefEntityToScene( &acc );
+
+			/* Built-in cybernetic guns (Super Soldier / Proto-Soldier) muzzle flash on acc tag_flash */
+			if ( isSkinWeap && drawRealWeapon && cg.time - cent->muzzleFlashTime <= MUZZLE_FLASH_TIME ) {
+				weaponInfo_t *wi;
+				CG_RegisterWeapon( es->weapon );
+				wi = &cg_weapons[es->weapon];
+				if ( wi->flashModel ) {
+					refEntity_t flash;
+					vec3_t fAngles;
+					Com_Memset( &flash, 0, sizeof( flash ) );
+					flash.reType = RT_MODEL;
+					flash.hModel = wi->flashModel;
+					flash.renderfx = RF_LIGHTING_ORIGIN;
+					VectorCopy( lightOrigin, flash.lightingOrigin );
+					VectorSet( fAngles, 0.0f, 0.0f, crandom() * 10.0f );
+					AnglesToAxis( fAngles, flash.axis );
+					CG_PositionRotatedEntityOnTag( &flash, &acc, acc.hModel, "tag_flash" );
+					trap_R_AddRefEntityToScene( &flash );
+					if ( wi->flashDlightColor[0] || wi->flashDlightColor[1] || wi->flashDlightColor[2] ) {
+						trap_R_AddLightToScene( flash.origin, 260 + ( rand() & 31 ),
+							wi->flashDlightColor[0], wi->flashDlightColor[1], wi->flashDlightColor[2] );
+					}
+				}
+			}
 		}
 
-		Com_Memset( &acc, 0, sizeof( acc ) );
-		acc.reType = RT_MODEL;
-		acc.hModel = media->accs[i].model;
-		acc.customSkin = media->accs[i].skin;
-		acc.renderfx = RF_LIGHTING_ORIGIN;
-		VectorCopy( lightOrigin, acc.lightingOrigin );
-		AxisClear( acc.axis );
-		CG_PositionEntityOnTag( &acc, parentRef, parentRef->hModel, (char *)media->accs[i].tagName );
-		trap_R_AddRefEntityToScene( &acc );
+		if ( drawRealWeapon && !hasSkinWeapon ) {
+			CG_AddPlayerWeapon( &body, NULL, cent, TEAM_FREE );
+		}
 	}
 
 	if ( es->modelindex == RTCW_AICHAR_LOPER ) {
