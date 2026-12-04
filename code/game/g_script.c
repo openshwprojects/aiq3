@@ -1614,7 +1614,7 @@ static g_script_stack_action_t gScriptActions[] = {
 	{ "fireattarget",			G_RtcwAiScriptAction_Attack },
 	{ "attrib",					G_RtcwAiScriptAction_Attrib },
 	{ "deny",					G_RtcwAiScriptAction_Deny },
-	{ "explicit_routing",		G_ScriptAction_Noop },
+	{ "explicit_routing",		G_RtcwAiScriptAction_ExplicitRouting },
 	{ "noavoid",				G_ScriptAction_Noop },
 	{ "avoid",					G_ScriptAction_Noop },
 	{ "anim_condition",			G_ScriptAction_Noop },

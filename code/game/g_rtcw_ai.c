@@ -165,6 +165,7 @@ typedef struct {
 	qboolean			scriptGoalCast;
 	qboolean			scriptGoalCrouch;
 	qboolean			scriptGoalNoAttack;
+	qboolean			explicitRouting;
 	int					scriptMoveMode;
 	int					scriptFireTargetEnt;
 	int					scriptLookEnt;
@@ -1885,13 +1886,28 @@ static qboolean G_RtcwAiSetCrouchHull( gentity_t *ent, const rtcwAiCharDef_t *de
 static float G_RtcwAiGetActiveWalkSpeed( const svRtcwAiState_t *st, const rtcwAiCharDef_t *def,
 	const svRtcwCharCache_t *cc );
 
+/* Explicit marker routing is a successful direct steering result, separate
+ * from a cached AAS reachability. Cast goals and combat still use AAS. */
+#define RTCW_ROUTE_EXPLICIT 2
+
 /* AAS supplies only the next steering point: gravity, steps, doors and entity
  * collisions remain owned by the shared actor physics. An unavailable hull
  * keeps the scriptless fallback; a known but unreachable goal must wait. */
 static int G_RtcwAiRouteDirection( gentity_t *ent, svRtcwAiState_t *st,
-	vec3_t goal, vec3_t direction, float *distance ) {
+	vec3_t goal, vec3_t direction, float *distance, const gentity_t *goalEnt ) {
 	vec3_t delta;
 	qboolean refresh;
+
+	/* iortcw's AIFL_EXPLICIT_ROUTING applies only to authored ai_markers.
+	 * The shared step-slide mover still enforces all physical collision. */
+	if ( st->explicitRouting && goalEnt && goalEnt->classname
+		&& !Q_stricmp( goalEnt->classname, "ai_marker" ) ) {
+		VectorSubtract( goal, ent->r.currentOrigin, direction );
+		direction[2] = 0.0f;
+		*distance = VectorNormalize( direction );
+		st->routeCrouchTime = 0;
+		return RTCW_ROUTE_EXPLICIT;
+	}
 
 	VectorSubtract( goal, st->routeGoal, delta );
 	refresh = level.time >= st->routeNextTime || VectorLengthSquared( delta ) > 256.0f
@@ -1949,10 +1965,11 @@ static int G_RtcwAiRouteDirection( gentity_t *ent, svRtcwAiState_t *st,
 /* Distance alone can report arrival through a wall or on another floor. Keep
  * the original fallback on maps without navigation, and test the final short
  * segment against world/door solids on maps with compatible AAS. */
-static qboolean G_RtcwAiNearbyGoalClear( gentity_t *ent, svRtcwAiState_t *st, vec3_t goal ) {
+static qboolean G_RtcwAiNearbyGoalClear( gentity_t *ent, svRtcwAiState_t *st,
+	vec3_t goal, const gentity_t *goalEnt ) {
 	vec3_t direction, start, end;
 	float distance;
-	int routeStatus = G_RtcwAiRouteDirection( ent, st, goal, direction, &distance );
+	int routeStatus = G_RtcwAiRouteDirection( ent, st, goal, direction, &distance, goalEnt );
 	trace_t tr;
 
 	if ( routeStatus < 0 ) return qtrue;
@@ -1971,7 +1988,7 @@ static void G_RtcwAiRouteChase( gentity_t *ent, svRtcwAiState_t *st,
 	const rtcwAiCharDef_t *def, const svRtcwCharCache_t *cc, vec3_t goal, float dt ) {
 	vec3_t direction;
 	float distance, speed;
-	int routeStatus = G_RtcwAiRouteDirection( ent, st, goal, direction, &distance );
+	int routeStatus = G_RtcwAiRouteDirection( ent, st, goal, direction, &distance, NULL );
 	qboolean crouch;
 
 	if ( routeStatus < 0 ) return;
@@ -2027,9 +2044,9 @@ static qboolean G_RtcwRunFriendlyFollowLeader( gentity_t *ent, svRtcwAiState_t *
 	VectorSubtract( leader->r.currentOrigin, ent->r.currentOrigin, toLeader );
 	VectorSet( flatDir, toLeader[0], toLeader[1], 0.0f );
 	dist2d = VectorNormalize( flatDir );
-	routeStatus = G_RtcwAiRouteDirection( ent, st, leader->r.currentOrigin, flatDir, &routeDistance );
+	routeStatus = G_RtcwAiRouteDirection( ent, st, leader->r.currentOrigin, flatDir, &routeDistance, NULL );
 	routeDetour = routeStatus >= 0 && ( !routeStatus || fabs( toLeader[2] ) > 48.0f
-		|| ( dist2d < spacing + 135.0f && !G_RtcwAiNearbyGoalClear( ent, st, leader->r.currentOrigin ) ) );
+		|| ( dist2d < spacing + 135.0f && !G_RtcwAiNearbyGoalClear( ent, st, leader->r.currentOrigin, NULL ) ) );
 	followDist = routeDetour && dist2d < spacing + 136.0f ? spacing + 136.0f : dist2d;
 
 	/* Lateral separation from fellow friendly squadmates so multiple friends stand side-by-side */
@@ -3813,10 +3830,10 @@ static qboolean G_RtcwRunScriptedOverride( gentity_t *ent, svRtcwAiState_t *st,
 			VectorSet( flatDir, toGoal[0], toGoal[1], 0.0f );
 			dist2d = VectorNormalize( flatDir );
 			fireTarget = G_RtcwAiMovementFireTarget( ent, st, flatDir );
-			routeStatus = G_RtcwAiRouteDirection( ent, st, goalOrigin, flatDir, &routeDistance );
+			routeStatus = G_RtcwAiRouteDirection( ent, st, goalOrigin, flatDir, &routeDistance, goal );
 			stopDistance = st->scriptGoalCast ? 64.0f : 0.0f;
 			if ( routeStatus > 0 && ( dist2d > 128.0f
-				|| !G_RtcwAiNearbyGoalClear( ent, st, goalOrigin ) ) ) stopDistance = 0.0f;
+				|| !G_RtcwAiNearbyGoalClear( ent, st, goalOrigin, goal ) ) ) stopDistance = 0.0f;
 
 			if ( ( routeStatus < 0 && dist2d > 2.0f ) || ( routeStatus > 0 && routeDistance > 0.1f ) ) {
 				VectorCopy( flatDir, steer );
@@ -3855,7 +3872,8 @@ static qboolean G_RtcwRunScriptedOverride( gentity_t *ent, svRtcwAiState_t *st,
 							moveSpd = def->runSpeed;
 						}
 						if ( !st->scriptGoalNoStop && dt > 0.001f
-							&& ( routeStatus < 0 || !st->route.reachability || stopDistance > 0.0f )
+							&& ( routeStatus < 0 || routeStatus == RTCW_ROUTE_EXPLICIT
+								|| !st->route.reachability || stopDistance > 0.0f )
 							&& moveSpd * dt > dist2d - stopDistance ) {
 							moveSpd = ( dist2d - stopDistance ) / dt;
 							if ( moveSpd < 0.0f ) moveSpd = 0.0f;
@@ -4909,7 +4927,7 @@ static qboolean G_RtcwAiScriptMoveTo( gentity_t *ent, char *params, int moveMode
 	dz = (float)fabs( goal->r.currentOrigin[2] - ent->r.currentOrigin[2] );
 	dist2d = (float)sqrt( dx * dx + dy * dy );
 	reachDist = isCast ? 64.0f : ( noStop ? 32.0f : 8.0f );
-	routeStatus = G_RtcwAiRouteDirection( ent, st, goal->r.currentOrigin, routeDirection, &routeDistance );
+	routeStatus = G_RtcwAiRouteDirection( ent, st, goal->r.currentOrigin, routeDirection, &routeDistance, goal );
 	VectorSubtract( ent->r.currentOrigin, st->scriptGoalProgressOrigin, progress );
 	if ( VectorLengthSquared( progress ) >= 1024.0f ) {
 		st->scriptGoalProgressTime = level.time;
@@ -4925,7 +4943,8 @@ static qboolean G_RtcwAiScriptMoveTo( gentity_t *ent, char *params, int moveMode
 			ent->aiName ? ent->aiName : "<unnamed>", goalName,
 			ent->r.currentOrigin[0], ent->r.currentOrigin[1], ent->r.currentOrigin[2],
 			goal->r.currentOrigin[0], goal->r.currentOrigin[1], goal->r.currentOrigin[2],
-			routeStatus < 0 ? "no AAS fallback" : "AAS goal remains pending" );
+			routeStatus < 0 ? "no AAS fallback" :
+			( routeStatus == RTCW_ROUTE_EXPLICIT ? "explicit marker remains pending" : "AAS goal remains pending" ) );
 		st->scriptGoalWarningTime = level.time;
 		if ( routeStatus < 0 ) {
 			st->scriptGoalEnt = -1;
@@ -4934,7 +4953,7 @@ static qboolean G_RtcwAiScriptMoveTo( gentity_t *ent, char *params, int moveMode
 		}
 	}
 	if ( dist2d <= reachDist && dz <= ( isCast ? 48.0f : 72.0f )
-		&& G_RtcwAiNearbyGoalClear( ent, st, goal->r.currentOrigin ) ) {
+		&& G_RtcwAiNearbyGoalClear( ent, st, goal->r.currentOrigin, goal ) ) {
 		if ( !st->scriptGoalNoStop ) {
 			st->velocity[0] = 0.0f;
 			st->velocity[1] = 0.0f;
@@ -5311,6 +5330,37 @@ qboolean G_RtcwAiScriptAction_MoveType( gentity_t *ent, char *params ) {
 		st->scriptMoveMode = 2;
 	} else if ( !Q_stricmp( token, "run" ) || !Q_stricmp( token, "default" ) ) {
 		st->scriptMoveMode = 0;
+	}
+	return qtrue;
+}
+
+qboolean G_RtcwAiScriptAction_ExplicitRouting( gentity_t *ent, char *params ) {
+	svRtcwAiState_t *st;
+	char *pString, *token;
+	qboolean enabled;
+
+	if ( !ent || ent->s.eType != ET_AI_CHARACTER || !params || !params[0] ) {
+		return qtrue;
+	}
+	st = &s_svAiStates[ent->s.number];
+	if ( !st->active ) {
+		return qtrue;
+	}
+	pString = params;
+	token = COM_ParseExt( &pString, qfalse );
+	if ( !Q_stricmp( token, "on" ) ) {
+		enabled = qtrue;
+	} else if ( !Q_stricmp( token, "off" ) ) {
+		enabled = qfalse;
+	} else {
+		G_Printf( "RTCW AI explicit_routing: expected on or off, got '%s'\n", token );
+		return qtrue;
+	}
+	if ( st->explicitRouting != enabled ) {
+		st->explicitRouting = enabled;
+		st->routeValid = qfalse;
+		st->routeNextTime = 0;
+		st->routeCrouchTime = 0;
 	}
 	return qtrue;
 }
@@ -5701,7 +5751,7 @@ qboolean G_RtcwAiScriptAction_Mount( gentity_t *ent, char *params ) {
 	VectorSubtract( gunnerPos, ent->r.currentOrigin, toGunner );
 	toGunner[2] = 0.0f;
 	if ( VectorLength( toGunner ) > 48.0f
-		|| !G_RtcwAiNearbyGoalClear( ent, st, gunnerPos ) ) {
+		|| !G_RtcwAiNearbyGoalClear( ent, st, gunnerPos, NULL ) ) {
 		// still walking up to the gun
 		st->scriptGoalEnt = gun->s.number;
 		st->scriptFollowEnt = -1;

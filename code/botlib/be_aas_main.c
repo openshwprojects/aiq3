@@ -243,7 +243,72 @@ static float AAS_ActorHullVolume(vec3_t mins, vec3_t maxs)
 	return best;
 }
 
-static int AAS_ActorPointArea(vec3_t origin)
+/* RTCW's BotPointAreaNum also searches around destinations outside AAS, for
+ * example an authored marker exactly on the expanded wall boundary. Keep the
+ * endpoint itself: this only finds the adjacent area used to approach it. */
+static int AAS_ActorNearbyPointArea(vec3_t origin, vec3_t mins, vec3_t maxs,
+	int travelFlags)
+{
+	static const int offsets[] = { 0, 1, 8, 16, 32 };
+	static const int directions[8][2] = {
+		{ 0, 1 }, { 0, -1 }, { 1, 0 }, { -1, 0 },
+		{ 1, 1 }, { 1, -1 }, { -1, 1 }, { -1, -1 }
+	};
+	int elevation, offset, direction, area, presence, box, axis, fits;
+	vec3_t start, end;
+	bsp_trace_t trace;
+	aas_areasettings_t *settings;
+	aas_bbox_t *bbox;
+
+	VectorCopy(origin, start);
+	// Match the normal point lookup's floor clearance. Script marker origins
+	// often touch the floor exactly, within the collision trace epsilon.
+	start[2] += 1;
+	for (elevation = 0; elevation < 2; elevation++) {
+		for (offset = 0; offset < ARRAY_LEN(offsets); offset++) {
+			if (!elevation && !offset) continue; // already tested the exact column
+			for (direction = 0; direction < (offset ? 8 : 1); direction++) {
+				VectorCopy(start, end);
+				end[0] += offsets[offset] * directions[direction][0];
+				end[1] += offsets[offset] * directions[direction][1];
+				end[2] += elevation * 9; // at most 10 units above the real endpoint
+				area = AAS_PointAreaNum(end);
+				if (area <= 0 || area >= aasworld.numareas) continue;
+				settings = &aasworld.areasettings[area];
+				if (!settings->numreachableareas || !settings->cluster ||
+					(settings->areaflags & AREA_DISABLED) ||
+					(AAS_AreaContentsTravelFlags(area) & ~travelFlags)) continue;
+				presence = PRESENCE_NORMAL;
+				if (travelFlags & TFL_CROUCH) presence |= PRESENCE_CROUCH;
+				presence &= settings->presencetype;
+				fits = 0;
+				for (box = 0; box < aasworld.numbboxes; box++) {
+					bbox = &aasworld.bboxes[box];
+					if (!(bbox->presencetype & presence)) continue;
+					for (axis = 0; axis < 3; axis++) {
+						if (mins[axis] < bbox->mins[axis] - 0.1f ||
+							maxs[axis] > bbox->maxs[axis] + 0.1f) break;
+					}
+					if (axis == 3) {
+						fits = 1;
+						break;
+					}
+				}
+				if (!fits) continue;
+				// AAS_TraceAreas alone skips solid leaves. A physical hull sweep
+				// also sees live doors/props and prevents selecting through a wall.
+				// Exclude BODY so this works for the querying actor's own origin.
+				botimport.Trace(&trace, start, mins, maxs, end, -1,
+					CONTENTS_SOLID | CONTENTS_PLAYERCLIP);
+				if (!trace.startsolid && !trace.allsolid && trace.fraction == 1.0f) return area;
+			}
+		}
+	}
+	return 0;
+}
+
+static int AAS_ActorPointArea(vec3_t origin, vec3_t mins, vec3_t maxs,
+	int travelFlags)
 {
 	int area, candidate;
 	vec3_t start, end;
@@ -264,7 +329,8 @@ static int AAS_ActorPointArea(vec3_t origin)
 			if (candidate && aasworld.areasettings[candidate].numreachableareas) return candidate;
 		}
 	}
-	return area;
+	if (area) return area;
+	return AAS_ActorNearbyPointArea(origin, mins, maxs, travelFlags);
 }
 
 // Most compiled crouch passages use WALK reaches into crouch-only areas, not
@@ -322,12 +388,12 @@ int AAS_ActorRoute(int world, vec3_t start, vec3_t goal, vec3_t mins, vec3_t max
 	if (selected < 0) goto done;
 	AAS_SetCurrentWorld(selected);
 	route->world = selected;
-	route->startArea = AAS_ActorPointArea(start);
-	route->goalArea = AAS_ActorPointArea(goal);
+	if (!travelFlags) travelFlags = TFL_WALK | TFL_CROUCH | TFL_WALKOFFLEDGE | TFL_AIR | TFL_WATER;
+	route->startArea = AAS_ActorPointArea(start, mins, maxs, travelFlags);
+	route->goalArea = AAS_ActorPointArea(goal, mins, maxs, travelFlags);
 	if (!route->startArea || !route->goalArea) goto done;
 	if ((aasworld.areasettings[route->startArea].areaflags |
 		aasworld.areasettings[route->goalArea].areaflags) & AREA_DISABLED) goto done;
-	if (!travelFlags) travelFlags = TFL_WALK | TFL_CROUCH | TFL_WALKOFFLEDGE | TFL_AIR | TFL_WATER;
 	if (route->startArea == route->goalArea) {
 		if (!AAS_ActorRoutePresence(route, route->goalArea, mins, maxs, travelFlags)) goto done;
 		VectorCopy(goal, route->waypoint);

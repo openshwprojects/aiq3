@@ -1203,6 +1203,7 @@ qboolean G_RtcwAiScriptAction_PlayAnim( gentity_t *ent, char *params );
 qboolean G_RtcwAiScriptAction_ClearAnim( gentity_t *ent, char *params );
 qboolean G_RtcwAiScriptAction_StateType( gentity_t *ent, char *params );
 qboolean G_RtcwAiScriptAction_MoveType( gentity_t *ent, char *params );
+qboolean G_RtcwAiScriptAction_ExplicitRouting( gentity_t *ent, char *params );
 qboolean G_RtcwAiScriptAction_GiveWeapon( gentity_t *ent, char *params );
 qboolean G_RtcwAiScriptAction_TakeWeapon( gentity_t *ent, char *params );
 qboolean G_RtcwAiScriptAction_SelectWeapon( gentity_t *ent, char *params );
