@@ -1618,7 +1618,7 @@ static g_script_stack_action_t gScriptActions[] = {
 	{ "noavoid",				G_RtcwAiScriptAction_NoAvoid },
 	{ "avoid",					G_RtcwAiScriptAction_Avoid },
 	{ "anim_condition",			G_RtcwAiScriptAction_AnimCondition },
-	{ "headlook",				G_ScriptAction_Noop },
+	{ "headlook",				G_RtcwAiScriptAction_HeadLook },
 	{ "zoom",					G_ScriptAction_Noop },
 	{ "savepersistant",			G_ScriptAction_SavePersistant },
 	{ "endgame",				G_ScriptAction_EndGame },

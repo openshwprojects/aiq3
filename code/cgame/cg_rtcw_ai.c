@@ -67,10 +67,24 @@ typedef struct {
 } cgRtcwAnimTrack_t;
 
 typedef struct {
+	qboolean		initialized;
+	qboolean		enabled;
+	unsigned int	seed;
+	int				lastTime;
+	int				teleportBit;
+	int				pauseUntil;
+	int				nextDebugTime;
+	float			speed;
+	vec3_t			offset;
+	vec3_t			ideal;
+} cgRtcwHeadLook_t;
+
+typedef struct {
 	int					trailMarker;
 	int					charId;
 	cgRtcwAnimTrack_t	legs;
 	cgRtcwAnimTrack_t	torso;
+	cgRtcwHeadLook_t	headLook;
 	qboolean			dead;
 	qboolean			holdDeathPose;
 	int					lastStepFrame;
@@ -1277,6 +1291,137 @@ static void CG_RtcwRenderAndShedArmor( centity_t *cent, cgRtcwAiEntState_t *st,
 	}
 }
 
+/* RTCW headlook is an ambient glance, not a change to the actor's aim. Keep a
+ * private generator so visibility, blinks and other actors cannot change it. */
+static float CG_RtcwHeadLookRandom( cgRtcwHeadLook_t *look ) {
+	look->seed = 1664525u * look->seed + 1013904223u;
+	return (float)( ( look->seed >> 16 ) & 65535u ) / 65535.0f;
+}
+
+static void CG_RtcwUpdateHeadLook( cgRtcwHeadLook_t *look, int entNum, int time,
+	int teleportBit, qboolean enabled, qboolean dead, qboolean paused ) {
+	int elapsed;
+	int stepTime;
+	int remaining;
+	int i;
+	float dt;
+	float distance;
+	float desiredSpeed;
+	float oldSpeed;
+	float step;
+	float difference;
+
+	elapsed = time - look->lastTime;
+	if ( !look->initialized || elapsed < 0 || elapsed > 500
+		|| teleportBit != look->teleportBit ) {
+		Com_Memset( look, 0, sizeof( *look ) );
+		look->initialized = qtrue;
+		look->seed = 0x9e3779b9u ^ ( (unsigned int)entNum * 2246822519u );
+		look->teleportBit = teleportBit;
+		elapsed = 0;
+	}
+	look->lastTime = time;
+	if ( dead ) {
+		/* Corpse re-entry into PVS must yield the same settled pose. */
+		VectorClear( look->offset );
+		VectorClear( look->ideal );
+		look->enabled = qfalse;
+		look->pauseUntil = 0;
+		look->speed = 0.0f;
+		return;
+	}
+	if ( paused ) {
+		if ( look->pauseUntil ) {
+			look->pauseUntil += elapsed;
+		}
+		return;
+	}
+	if ( enabled != look->enabled ) {
+		look->enabled = enabled;
+		look->pauseUntil = 0;
+		look->speed = 0.0f;
+		VectorClear( look->ideal );
+	}
+	if ( !enabled ) {
+		/* Original RTCW returns to the authored pose at 100 degrees/second. */
+		step = 100.0f * elapsed * 0.001f;
+		for ( i = 0; i < 3; i++ ) {
+			if ( look->offset[i] > step ) {
+				look->offset[i] -= step;
+			} else if ( look->offset[i] < -step ) {
+				look->offset[i] += step;
+			} else {
+				look->offset[i] = 0.0f;
+			}
+		}
+		return;
+	}
+
+	/* Small integration slices keep low-frame-rate cinematics smooth without
+	 * advancing twice when the same entity is submitted at the same time. */
+	remaining = elapsed;
+	while ( remaining > 0 ) {
+		stepTime = time - remaining;
+		if ( look->pauseUntil > stepTime ) {
+			i = look->pauseUntil - stepTime;
+			if ( i > remaining ) {
+				i = remaining;
+			}
+			remaining -= i;
+			continue;
+		}
+		if ( VectorCompare( look->offset, look->ideal ) ) {
+			look->ideal[PITCH] = -9.375f + 15.0f * CG_RtcwHeadLookRandom( look );
+			look->ideal[YAW] = -30.0f + 60.0f * CG_RtcwHeadLookRandom( look );
+			look->ideal[ROLL] = 0.0f;
+			look->pauseUntil = 0;
+			look->speed = 0.0f;
+		}
+		i = remaining > 10 ? 10 : remaining;
+		dt = (float)i * 0.001f;
+		remaining -= i;
+		distance = 0.0f;
+		for ( i = 0; i < 3; i++ ) {
+			difference = (float)fabs( look->ideal[i] - look->offset[i] );
+			if ( difference > distance ) {
+				distance = difference;
+			}
+		}
+		desiredSpeed = (float)sqrt( 2.0f * 40.0f * distance );
+		if ( desiredSpeed > 60.0f ) {
+			desiredSpeed = 60.0f;
+		}
+		oldSpeed = look->speed;
+		if ( look->speed < desiredSpeed ) {
+			look->speed += 40.0f * dt;
+			if ( look->speed > desiredSpeed ) {
+				look->speed = desiredSpeed;
+			}
+		} else {
+			look->speed -= 40.0f * dt;
+			if ( look->speed < desiredSpeed ) {
+				look->speed = desiredSpeed;
+			}
+		}
+		step = 0.5f * ( oldSpeed + look->speed ) * dt;
+		for ( i = 0; i < 3; i++ ) {
+			difference = look->ideal[i] - look->offset[i];
+			if ( difference > step ) {
+				look->offset[i] += step;
+			} else if ( difference < -step ) {
+				look->offset[i] -= step;
+			} else {
+				look->offset[i] = look->ideal[i];
+			}
+		}
+		if ( VectorCompare( look->offset, look->ideal ) ) {
+			look->pauseUntil = time - remaining + 1500
+				+ (int)( 1500.0f * CG_RtcwHeadLookRandom( look ) );
+			look->speed = 0.0f;
+		}
+	}
+}
+
 void CG_RtcwAiCharacter( centity_t *cent ) {
 	const entityState_t *es;
 	const cgRtcwCharMedia_t *media;
@@ -1348,6 +1493,15 @@ void CG_RtcwAiCharacter( centity_t *cent ) {
 		dtMs = 0;
 	}
 	st->lastRenderTime = cg.time;
+	CG_RtcwUpdateHeadLook( &st->headLook, entNum, cg.time,
+		es->eFlags & EF_TELEPORT_BIT, ( es->eFlags & EF_RTCW_HEADLOOK ) != 0,
+		st->dead, cg_paused.integer != 0 );
+	if ( cg_debugAnim.integer >= 3 && cg.time >= st->headLook.nextDebugTime ) {
+		CG_Printf( "RTCW headlook %d: enabled %d dead %d offset %.2f %.2f at %d\n",
+			entNum, ( es->eFlags & EF_RTCW_HEADLOOK ) != 0, st->dead,
+			st->headLook.offset[PITCH], st->headLook.offset[YAW], cg.time );
+		st->headLook.nextDebugTime = cg.time + 1000;
+	}
 
 	VectorCopy( cent->lerpOrigin, lightOrigin );
 	lightOrigin[2] += 16.0f;
@@ -1446,12 +1600,13 @@ void CG_RtcwAiCharacter( centity_t *cent ) {
 			}
 		}
 		VectorCopy( lightOrigin, head.lightingOrigin );
-		if ( media->torsoModel && !( es->eFlags & EF_DEAD ) && es->angles2[PITCH] != 0.0f ) {
+		{
 			vec3_t hAngles;
-			VectorSet( hAngles, es->angles2[PITCH] * 0.25f, 0.0f, 0.0f );
+			VectorCopy( st->headLook.offset, hAngles );
+			if ( media->torsoModel && !( es->eFlags & EF_DEAD ) ) {
+				hAngles[PITCH] += es->angles2[PITCH] * 0.25f;
+			}
 			AnglesToAxis( hAngles, head.axis );
-		} else {
-			AxisClear( head.axis );
 		}
 		CG_PositionRotatedEntityOnTag( &head, upperRef, upperRef->hModel, "tag_head" );
 		trap_R_AddRefEntityToScene( &head );

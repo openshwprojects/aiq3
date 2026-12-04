@@ -168,6 +168,8 @@ typedef struct {
 	float				innerDetectRadius;
 	float				aimAccuracy;
 	float				hearingScale;
+	float				tactical;
+	qboolean			noHeadLook;
 	int					nosightEndTime;
 	int					noattackEndTime;
 	int					scriptGoalEnt;
@@ -219,6 +221,41 @@ static char					s_svAiSkinSpecs[MAX_LOCATIONS][MAX_QPATH];
 /* Per-observer memory, like RTCW's AIVIS_INSPECTED. Reused entity slots are
  * cleared explicitly so a later corpse in the same slot can be investigated. */
 static unsigned int		s_svInspectedBodies[MAX_GENTITIES][MAX_GENTITIES / 32];
+
+/* iortcw aiDefaults uses tactical >= 0.5 for ambient head movement.
+ * Named cinematic humans inherit the ordinary soldier/civilian behavior. */
+static float G_RtcwAiDefaultTactical( int charId ) {
+	switch ( charId ) {
+	case RTCW_AICHAR_ELITEGUARD:
+	case RTCW_AICHAR_BLACKGUARD: return 1.0f;
+	case RTCW_AICHAR_VENOM: return 0.2f;
+	case RTCW_AICHAR_LOPER:
+	case RTCW_AICHAR_STIMSOLDIER_DUAL:
+	case RTCW_AICHAR_STIMSOLDIER_ROCKET:
+	case RTCW_AICHAR_STIMSOLDIER_TESLA:
+	case RTCW_AICHAR_PROTOSOLDIER: return 0.1f;
+	case RTCW_AICHAR_ZOMBIE:
+	case RTCW_AICHAR_WARZOMBIE:
+	case RTCW_AICHAR_DARKKNIGHT:
+	case RTCW_AICHAR_FEMZOMBIE:
+	case RTCW_AICHAR_SUPERSOLDIER:
+	case RTCW_AICHAR_HELGA:
+	case RTCW_AICHAR_HEINRICH: return 0.0f;
+	default: return 0.8f;
+	}
+}
+
+/* Head glances are client presentation, never a change to body facing, aim,
+ * sight tests or navigation. Recompute the transmitted permission each think. */
+static void G_RtcwAiUpdateHeadLook( gentity_t *ent, const svRtcwAiState_t *st ) {
+	if ( ent->s.eType != ET_AI_CHARACTER ) return;
+	ent->s.eFlags &= ~EF_RTCW_HEADLOOK;
+	if ( st->active && ent->health > 0 && !( ent->s.eFlags & ( EF_DEAD | EF_FIRING ) )
+		&& st->brainState != AI_BRAIN_DEAD && st->enemyNum < 0 && st->tactical >= 0.5f
+		&& !st->noHeadLook && !st->scriptForceFire && st->mountedGunEnt < 0 ) {
+		ent->s.eFlags |= EF_RTCW_HEADLOOK;
+	}
+}
 
 /* Script ownership changes cancel an old climb/platform approach. A launched
  * jump must retain its validated landing, while ordinary gravity still applies. */
@@ -4610,6 +4647,7 @@ void G_RunRtcwAiCharacter( gentity_t *ent ) {
 		st->innerDetectRadius = 160.0f;
 		st->aimAccuracy = 0.5f;
 		st->hearingScale = 1.0f;
+		st->tactical = G_RtcwAiDefaultTactical( st->charId );
 		st->strafeSign = 1.0f;
 		st->legsAnimIdx = cc ? cc->animLegsIdle : -1;
 		st->torsoAnimIdx = cc ? cc->animTorsoStand : -1;
@@ -4685,6 +4723,7 @@ void G_RunRtcwAiCharacter( gentity_t *ent ) {
 		}
 		st->blockedTime = level.time + 450;
 	}
+	G_RtcwAiUpdateHeadLook( ent, st );
 }
 
 static qboolean G_RtcwLooksLikeModelPath( const char *arg ) {
@@ -4959,6 +4998,7 @@ static gentity_t *G_RtcwMaterializeCharacterOnEntity( gentity_t *ai,
 		st->innerDetectRadius = mapScripted ? 192.0f : 256.0f;
 		st->aimAccuracy = 0.5f;
 		st->hearingScale = 1.0f;
+		st->tactical = G_RtcwAiDefaultTactical( st->charId );
 		st->strafeSign = ( rand() & 1 ) ? 1.0f : -1.0f;
 		st->legsAnimIdx = legsAnimIdx;
 		st->torsoAnimIdx = torsoAnimIdx;
@@ -5383,6 +5423,8 @@ void G_RtcwAiApplyScriptAttribute( gentity_t *ent, const char *key, const char *
 		if ( fval >= 0.0f ) {
 			st->hearingScale = fval;
 		}
+	} else if ( !Q_stricmp( key, "tactical" ) ) {
+		if ( fval >= 0.0f && fval <= 1.0f ) st->tactical = fval;
 	}
 }
 
@@ -6403,6 +6445,23 @@ qboolean G_RtcwAiScriptAction_NoAvoid( gentity_t *ent, char *params ) {
 qboolean G_RtcwAiScriptAction_Avoid( gentity_t *ent, char *params ) {
 	(void)params;
 	if ( ent && ent->s.eType == ET_AI_CHARACTER ) s_svAiStates[ent->s.number].noAvoid = qfalse;
+	return qtrue;
+}
+
+qboolean G_RtcwAiScriptAction_HeadLook( gentity_t *ent, char *params ) {
+	svRtcwAiState_t *st;
+	char *text = params, *token;
+	if ( !ent || ent->s.eType != ET_AI_CHARACTER || ent->s.number < 0
+		|| ent->s.number >= MAX_GENTITIES ) return qtrue;
+	st = &s_svAiStates[ent->s.number];
+	token = params ? COM_ParseExt( &text, qfalse ) : "";
+	if ( !Q_stricmp( token, "on" ) ) st->noHeadLook = qfalse;
+	else if ( !Q_stricmp( token, "off" ) ) st->noHeadLook = qtrue;
+	else {
+		G_Printf( "RTCW AI: headlook requires on/off\n" );
+		return qtrue;
+	}
+	G_RtcwAiUpdateHeadLook( ent, st );
 	return qtrue;
 }
 

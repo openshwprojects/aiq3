@@ -1220,6 +1220,7 @@ qboolean G_RtcwAiScriptAction_FireAtTarget( gentity_t *ent, char *params );
 qboolean G_RtcwAiScriptAction_NoAvoid( gentity_t *ent, char *params );
 qboolean G_RtcwAiScriptAction_Avoid( gentity_t *ent, char *params );
 qboolean G_RtcwAiScriptAction_AnimCondition( gentity_t *ent, char *params );
+qboolean G_RtcwAiScriptAction_HeadLook( gentity_t *ent, char *params );
 qboolean G_RtcwAiScriptAction_Teleport( gentity_t *ent, char *params );
 qboolean G_RtcwAiScriptAction_Mount( gentity_t *ent, char *params );
 qboolean G_RtcwAiScriptAction_Unmount( gentity_t *ent, char *params );

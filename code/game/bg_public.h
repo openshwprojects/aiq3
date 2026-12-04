@@ -295,6 +295,9 @@ typedef enum {
 #define EF_VIEWING_CAMERA	0x00200000		// RTCW viewing through a scripted cutscene camera
 #define EF_TAGCONNECT		0x00400000		// RTCW entity attached to a parent entity's MD3/MDC/MDS tag
 #define EF_MG42_ACTIVE		0x00800000		// RTCW player / AI manning a mounted misc_mg42 (also set on the gun)
+/* Type-specific alias: ET_AI_CHARACTER has no Quake III award sprites.
+ * Keep the existing 24-bit snapshot layout and ET_PLAYER award bits intact. */
+#define EF_RTCW_HEADLOOK		EF_AWARD_ASSIST
 
 // NOTE: may not have more than 16
 typedef enum {
