@@ -3,6 +3,7 @@ include_guard(GLOBAL)
 set(RENDERER_COMMON_SOURCES
     ${SOURCE_DIR}/renderercommon/tr_font.c
     ${SOURCE_DIR}/renderercommon/tr_image_bmp.c
+    ${SOURCE_DIR}/renderercommon/tr_image_dds_s3tc.c
     ${SOURCE_DIR}/renderercommon/tr_image_jpg.c
     ${SOURCE_DIR}/renderercommon/tr_image_pcx.c
     ${SOURCE_DIR}/renderercommon/tr_image_png.c
@@ -22,6 +23,7 @@ set(SDL_RENDERER_SOURCES
 
 set(DYNAMIC_RENDERER_SOURCES
     ${SOURCE_DIR}/renderercommon/tr_subs.c
+    ${SOURCE_DIR}/qcommon/bsp_cod1.c
     ${SOURCE_DIR}/qcommon/q_shared.c
     ${SOURCE_DIR}/qcommon/q_math.c
 )

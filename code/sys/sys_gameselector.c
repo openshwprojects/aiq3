@@ -41,6 +41,13 @@ static const gameSelectorEntry_t s_gameEntries[] = {
 		"W:\\GAMES\\RTCW",
 		"Main",
 		"aiq3_rtcw"
+	},
+	{
+		"cod",
+		"Call of Duty",
+		"W:\\GAMES\\Call of Duty\\Call of Duty",
+		"Main",
+		"aiq3_cod"
 	}
 };
 
@@ -102,7 +109,7 @@ void Sys_PrintGameSelectorEntries( void )
 {
 	int i;
 
-	fprintf( stdout, "Configured aiq3 game paths (pass comma/+ list such as --game q3,rtcw or --game rtcw,q3 to mount multiple):\n" );
+	fprintf( stdout, "Configured aiq3 game paths (pass comma/+ list such as --game q3,rtcw or --game cod,q3 to mount multiple):\n" );
 	for ( i = 0; i < (int)ARRAY_LEN( s_gameEntries ); i++ ) {
 		const gameSelectorEntry_t *e = &s_gameEntries[i];
 		qboolean exists = Sys_GameSelectorPathExists( e );
@@ -428,6 +435,8 @@ static HWND Sys_CreateWinSelectorWindow( HINSTANCE hInst, winSelectorState_t *st
 	HWND hwnd, hwndTitle, hwndSubtitle, hwndGroup, hwndPrimLabel, hwndBoth, hwndQuit;
 	RECT winRect;
 	int winW, winH, screenW, screenH, posX, posY, i;
+	// the layout was designed for two installation rows; grow it for each extra game
+	const int listShift = ( (int)ARRAY_LEN( s_gameEntries ) - 2 ) * 32;
 
 	Com_Memset( state, 0, sizeof( *state ) );
 	state->preferredPrimaryIndex = 0;
@@ -466,7 +475,7 @@ static HWND Sys_CreateWinSelectorWindow( HINSTANCE hInst, winSelectorState_t *st
 	winRect.left = 0;
 	winRect.top = 0;
 	winRect.right = 700;
-	winRect.bottom = 296;
+	winRect.bottom = 310 + listShift;
 	AdjustWindowRectEx( &winRect,
 		WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
 		FALSE, 0 );
@@ -507,7 +516,7 @@ static HWND Sys_CreateWinSelectorWindow( HINSTANCE hInst, winSelectorState_t *st
 	hwndGroup = CreateWindowExA(
 		0, "BUTTON", "Mounted Asset Paths",
 		WS_CHILD | WS_VISIBLE | BS_GROUPBOX,
-		18, 64, 664, 96,
+		18, 64, 664, 96 + listShift,
 		hwnd, NULL, hInst, NULL );
 	SendMessageA( hwndGroup, WM_SETFONT, (WPARAM)hFont, TRUE );
 
@@ -536,42 +545,42 @@ static HWND Sys_CreateWinSelectorWindow( HINSTANCE hInst, winSelectorState_t *st
 	hwndPrimLabel = CreateWindowExA(
 		0, "STATIC", "Primary Game Mode (UI, HUD && Default Config):",
 		WS_CHILD | WS_VISIBLE,
-		18, 174, 290, 22,
+		18, 174 + listShift, 290, 22,
 		hwnd, NULL, hInst, NULL );
 	SendMessageA( hwndPrimLabel, WM_SETFONT, (WPARAM)hFont, TRUE );
 
 	state->hwndPrimaryCombo = CreateWindowExA(
 		0, "COMBOBOX", "",
 		WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST,
-		312, 170, 370, 140,
+		312, 170 + listShift, 370, 140,
 		hwnd, (HMENU)(intptr_t)IDC_SELECTOR_PRIMARY, hInst, NULL );
 	SendMessageA( state->hwndPrimaryCombo, WM_SETFONT, (WPARAM)hFont, TRUE );
 
 	state->hwndStatus = CreateWindowExA(
 		0, "STATIC", "",
 		WS_CHILD | WS_VISIBLE,
-		18, 210, 664, 24,
+		18, 206 + listShift, 664, 38,
 		hwnd, (HMENU)(intptr_t)IDC_SELECTOR_STATUS, hInst, NULL );
 	SendMessageA( state->hwndStatus, WM_SETFONT, (WPARAM)hFont, TRUE );
 
 	hwndBoth = CreateWindowExA(
-		0, "BUTTON", "Select Both",
+		0, "BUTTON", "Select All",
 		WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
-		18, 246, 120, 32,
+		18, 260 + listShift, 120, 32,
 		hwnd, (HMENU)(intptr_t)IDC_SELECTOR_BOTH, hInst, NULL );
 	SendMessageA( hwndBoth, WM_SETFONT, (WPARAM)hFont, TRUE );
 
 	state->hwndLaunch = CreateWindowExA(
 		0, "BUTTON", "Launch",
 		WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
-		466, 246, 104, 32,
+		466, 260 + listShift, 104, 32,
 		hwnd, (HMENU)(intptr_t)IDC_SELECTOR_LAUNCH, hInst, NULL );
 	SendMessageA( state->hwndLaunch, WM_SETFONT, (WPARAM)hFont, TRUE );
 
 	hwndQuit = CreateWindowExA(
 		0, "BUTTON", "Quit",
 		WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
-		578, 246, 104, 32,
+		578, 260 + listShift, 104, 32,
 		hwnd, (HMENU)(intptr_t)IDC_SELECTOR_QUIT, hInst, NULL );
 	SendMessageA( hwndQuit, WM_SETFONT, (WPARAM)hFont, TRUE );
 

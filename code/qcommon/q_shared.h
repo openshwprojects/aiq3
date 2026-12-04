@@ -1448,7 +1448,8 @@ typedef enum _flag_status {
 typedef enum {
 	ASSET_GAME_UNKNOWN = 0,
 	ASSET_GAME_Q3      = 1,
-	ASSET_GAME_RTCW    = 2
+	ASSET_GAME_RTCW    = 2,
+	ASSET_GAME_COD     = 3
 } assetGame_t;
 
 assetGame_t COM_DetectAssetGameFromPath( const char *vfsOriginPath );

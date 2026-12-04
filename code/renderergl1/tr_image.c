@@ -928,7 +928,8 @@ static imageExtToLoaderMap_t imageLoaders[ ] =
 	{ "png",  R_LoadPNG },
 	{ "pcx",  R_LoadPCX },
 	{ "bmp",  R_LoadBMP },
-	{ "pvr",  R_LoadPVR }
+	{ "pvr",  R_LoadPVR },
+	{ "dds",  R_LoadDDSDecompressed }	// Call of Duty textures
 };
 
 static int numImageLoaders = ARRAY_LEN( imageLoaders );

@@ -72,11 +72,38 @@ static qboolean R_ParseParenVec3( const char *shaderName, char **text, vec3_t ou
 }
 
 /*
+ * Call of Duty stages may carry nested hardware blocks such as
+ * "texEnvCombine { rgb = ... }" or "nvRegCombiners { ... }". Returns the
+ * length of such a keyword ending at dst[outLen] (ignoring whitespace), or 0.
+ */
+static int R_CoDNestedStageBlockKeyword( const char *dst, int outLen )
+{
+	static const char *keywords[] = { "texEnvCombine", "nvRegCombiners", "atiFragmentShader", "nvTexShader" };
+	int end = outLen, start;
+	size_t i;
+
+	while ( end > 0 && ( dst[end - 1] == ' ' || dst[end - 1] == '\t' || dst[end - 1] == '\r' || dst[end - 1] == '\n' ) ) {
+		end--;
+	}
+	start = end;
+	while ( start > 0 && ( isalnum( (unsigned char)dst[start - 1] ) || dst[start - 1] == '_' ) ) {
+		start--;
+	}
+	for ( i = 0; i < ARRAY_LEN( keywords ); i++ ) {
+		if ( (int)strlen( keywords[i] ) == end - start && !Q_stricmpn( dst + start, keywords[i], end - start ) ) {
+			return outLen - start;
+		}
+	}
+	return 0;
+}
+
+/*
  * Sanitize a single .shader source buffer while copying to dst:
  *   1. Valid Q3/RTCW shaders never nest braces deeper than 2 (shader { stage { } }).
  *      If '{' appears at depth 2 (e.g., RTCW pak0 scripts/common.shader:838 where
  *      "// tcMod rotate 360azz }" commented out a stage closing brace), insert "\n}\n"
  *      before '{' so both that shader and subsequent shaders in the file parse intact.
+ *      Call of Duty nested hardware blocks (texEnvCombine { } etc.) are dropped instead.
  *   2. If a stray '}' appears at top-level depth 0 (e.g., RTCW pak0
  *      scripts/ui_wolf.shader:1849-1850), replace it with whitespace.
  *   3. If EOF is reached with depth > 0, append missing closing braces.
@@ -141,6 +168,35 @@ int R_SanitizeShaderText( const char *filename, const char *src, char *dst, int 
 
 		if ( *p == '{' ) {
 			if ( depth >= 2 ) {
+				int keywordLen = R_CoDNestedStageBlockKeyword( dst, outLen );
+
+				if ( keywordLen ) {
+					int nested = 0;
+
+					ri.Printf( PRINT_DEVELOPER,
+						"Shader compat: %s line %d: dropping Call of Duty nested stage block\n",
+						filename, line );
+					outLen -= keywordLen;
+					do {
+						if ( p[0] == '/' && p[1] == '/' ) {
+							while ( *p && *p != '\n' ) {
+								p++;
+							}
+							continue;
+						}
+						if ( *p == '{' ) {
+							nested++;
+						} else if ( *p == '}' ) {
+							nested--;
+						} else if ( *p == '\n' ) {
+							line++;
+						}
+						p++;
+					} while ( *p && nested > 0 );
+					dst[outLen++] = '\n';
+					continue;
+				}
+
 				ri.Printf( PRINT_DEVELOPER,
 					"Shader compat: %s line %d: auto-inserting missing stage '}' before '{'\n",
 					filename, line );
@@ -229,6 +285,11 @@ rtcwShaderParmResult_t R_ParseRtcwGeneralShaderParm(
 		return RTCW_SHDPARM_HANDLED;
 	}
 	if ( !Q_stricmp( token, "nocompress" ) ) {
+		return RTCW_SHDPARM_HANDLED;
+	}
+	// Call of Duty sky shaders name their sun settings file (scripts/<name>.sun)
+	if ( !Q_stricmp( token, "sunfile" ) ) {
+		SkipRestOfLine( text );
 		return RTCW_SHDPARM_HANDLED;
 	}
 	if ( !Q_stricmp( token, "fogvars" ) ) {
@@ -336,6 +397,21 @@ rtcwStageMapResult_t R_ClassifyRtcwStageMapToken(
 		return RTCW_STGMAP_SKIP_STAGE_LINE;
 	}
 
+	// Call of Duty: "requires <hardware/cvar condition>" selects alternative stages;
+	// the condition is ignored and the stage is parsed normally
+	if ( !Q_stricmp( token, "requires" ) ) {
+		SkipRestOfLine( text );
+		return RTCW_STGMAP_SKIP_STAGE_LINE;
+	}
+	// Call of Duty: "nextbundle" starts a second texture bundle (usually the
+	// lightmap filter); only the first bundle is kept, so skip to the stage end
+	if ( !Q_stricmp( token, "nextbundle" ) ) {
+		do {
+			skipped = COM_ParseExt( text, qtrue );
+		} while ( skipped[0] && strcmp( skipped, "}" ) );
+		return RTCW_STGMAP_END_STAGE;
+	}
+
 	return RTCW_STGMAP_UNCHANGED;
 }
 
@@ -387,6 +463,22 @@ qboolean R_IsRtcwAdditiveBlendAlias( const char *token )
 qboolean R_IsRtcwDepthFuncDisable( const char *token )
 {
 	return ( Q_stricmp( token, "disable" ) == 0 );
+}
+
+/*
+ * Call of Duty writes "map clamp|clampx|clampy <image>". Consumes such a
+ * modifier (advancing token to the image name) and returns qtrue only for a
+ * full "clamp"; single-axis clamps keep Quake III's repeat addressing.
+ */
+qboolean R_ParseCoDMapClampModifier( char **token, char **text )
+{
+	qboolean fullClamp = !Q_stricmp( *token, "clamp" );
+
+	if ( !fullClamp && Q_stricmp( *token, "clampx" ) && Q_stricmp( *token, "clampy" ) ) {
+		return qfalse;
+	}
+	*token = COM_ParseExt( text, qfalse );
+	return fullClamp;
 }
 
 void R_NormalizeShaderPath( const char *in, char *out, int outSize )

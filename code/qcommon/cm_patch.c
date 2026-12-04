@@ -1201,6 +1201,121 @@ struct patchCollide_s	*CM_GeneratePatchCollide( int width, int height, vec3_t *p
 }
 
 /*
+===================
+CM_SetTriangleBorderInward
+
+Same rule as CM_SetBorderInward, for a free-standing triangle.
+===================
+*/
+static void CM_SetTriangleBorderInward( facet_t *facet, float *points[3] ) {
+	int k, l;
+
+	for ( k = 0 ; k < facet->numBorders ; k++ ) {
+		int front = 0, back = 0;
+
+		for ( l = 0 ; l < 3 ; l++ ) {
+			int side = CM_PointOnPlaneSide( points[l], facet->borderPlanes[k] );
+			if ( side == SIDE_FRONT ) {
+				front++;
+			} else if ( side == SIDE_BACK ) {
+				back++;
+			}
+		}
+
+		if ( front && !back ) {
+			facet->borderInward[k] = qtrue;
+		} else if ( back && !front ) {
+			facet->borderInward[k] = qfalse;
+		} else if ( !front && !back ) {
+			facet->borderPlanes[k] = -1;	// flat side border
+		} else {
+			facet->borderInward[k] = qfalse;
+		}
+	}
+}
+
+/*
+===================
+CM_GenerateTriangleSoupCollide
+
+Creates the patch collision structure (one facet per triangle) for an
+indexed triangle list, used by Call of Duty terrain/curve collision.
+Indexes are relative to points.
+===================
+*/
+struct patchCollide_s *CM_GenerateTriangleSoupCollide( int numPoints, const vec3_t *points, int numIndexes, const int *indexes ) {
+	patchCollide_t	*pf;
+	facet_t			*facet;
+	int				i, k;
+
+	if ( numPoints <= 0 || numIndexes < 3 || !points || !indexes ) {
+		Com_Error( ERR_DROP, "CM_GenerateTriangleSoupCollide: bad parameters: (%i, %i)", numPoints, numIndexes );
+	}
+
+	numPlanes = 0;
+	numFacets = 0;
+
+	pf = Hunk_Alloc( sizeof( *pf ), h_high );
+	ClearBounds( pf->bounds[0], pf->bounds[1] );
+
+	for ( i = 0 ; i + 2 < numIndexes ; i += 3 ) {
+		float	*tri[3];
+		vec3_t	up;
+
+		for ( k = 0 ; k < 3 ; k++ ) {
+			if ( indexes[i + k] < 0 || indexes[i + k] >= numPoints ) {
+				Com_Error( ERR_DROP, "CM_GenerateTriangleSoupCollide: bad index %i", indexes[i + k] );
+			}
+			tri[k] = (float *)points[indexes[i + k]];
+			AddPointToBounds( tri[k], pf->bounds[0], pf->bounds[1] );
+		}
+
+		if ( numFacets == MAX_FACETS ) {
+			Com_Error( ERR_DROP, "MAX_FACETS" );
+		}
+		facet = &facets[numFacets];
+		Com_Memset( facet, 0, sizeof( *facet ) );
+
+		facet->surfacePlane = CM_FindPlane( tri[0], tri[1], tri[2] );
+		if ( facet->surfacePlane == -1 ) {
+			continue;	// degenerate
+		}
+
+		// edge planes stand perpendicular on the surface, like CM_EdgePlaneNum
+		facet->numBorders = 3;
+		for ( k = 0 ; k < 3 ; k++ ) {
+			float *p1 = tri[k];
+			float *p2 = tri[( k + 1 ) % 3];
+			VectorMA( p1, 4, planes[facet->surfacePlane].plane, up );
+			facet->borderPlanes[k] = CM_FindPlane( p1, p2, up );
+		}
+		CM_SetTriangleBorderInward( facet, tri );
+
+		if ( CM_ValidateFacet( facet ) ) {
+			CM_AddFacetBevels( facet );
+			numFacets++;
+		}
+	}
+
+	c_totalPatchBlocks += numFacets;
+
+	pf->numPlanes = numPlanes;
+	pf->numFacets = numFacets;
+	pf->facets = Hunk_Alloc( numFacets * sizeof( *pf->facets ), h_high );
+	Com_Memcpy( pf->facets, facets, numFacets * sizeof( *pf->facets ) );
+	pf->planes = Hunk_Alloc( numPlanes * sizeof( *pf->planes ), h_high );
+	Com_Memcpy( pf->planes, planes, numPlanes * sizeof( *pf->planes ) );
+
+	// expand by one unit for epsilon purposes
+	for ( k = 0 ; k < 3 ; k++ ) {
+		pf->bounds[0][k] -= 1;
+		pf->bounds[1][k] += 1;
+	}
+
+	return pf;
+}
+
+/*
 ================================================================================
 
 TRACE TESTING

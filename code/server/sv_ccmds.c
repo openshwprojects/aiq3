@@ -156,6 +156,7 @@ static void SV_Map_f( void ) {
 	qboolean	killBots, cheat;
 	char		expanded[MAX_QPATH];
 	char		mapname[MAX_QPATH];
+	char		mpMap[MAX_QPATH];
 
 	map = Cmd_Argv(1);
 	if ( !map ) {
@@ -166,8 +167,14 @@ static void SV_Map_f( void ) {
 	// a typo at the server console won't end the game
 	Com_sprintf (expanded, sizeof(expanded), "maps/%s.bsp", map);
 	if ( FS_ReadFile (expanded, NULL) == -1 ) {
-		Com_Printf ("Can't find map %s\n", expanded);
-		return;
+		// Call of Duty keeps its multiplayer maps in maps/mp/
+		Com_sprintf( expanded, sizeof( expanded ), "maps/mp/%s.bsp", map );
+		if ( FS_ReadFile( expanded, NULL ) == -1 ) {
+			Com_Printf ("Can't find map maps/%s.bsp\n", map);
+			return;
+		}
+		Com_sprintf( mpMap, sizeof( mpMap ), "mp/%s", map );
+		map = mpMap;
 	}
 
 	// force latched values to get set

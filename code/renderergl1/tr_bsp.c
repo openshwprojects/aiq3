@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // tr_map.c
 
 #include "tr_local.h"
+#include "../qcommon/bsp_cod1.h"
 
 /*
 
@@ -35,6 +36,7 @@ void RE_LoadWorldMap( const char *name );
 
 static	world_t		s_worldData;
 static	byte		*fileBase;
+static	qboolean	s_cod1World;	// translated Call of Duty map (512x512 lightmaps, lightmapped soups)
 
 int			c_subdivisions;
 int			c_gridVerts;
@@ -135,9 +137,11 @@ R_LoadLightmaps
 static	void R_LoadLightmaps( lump_t *l ) {
 	byte		*buf, *buf_p;
 	int			len;
-	byte		image[LIGHTMAP_SIZE*LIGHTMAP_SIZE*4];
+	byte		*image;
 	int			i, j;
 	float maxIntensity = 0;
+	// Call of Duty stores 512x512 pages
+	int			lightmapSize = s_cod1World ? COD1_LIGHTMAP_SIZE : LIGHTMAP_SIZE;
 
 	len = l->filelen;
 	if ( !len ) {
@@ -149,7 +153,7 @@ static	void R_LoadLightmaps( lump_t *l ) {
 	R_IssuePendingRenderCommands();
 
 	// create all the lightmaps
-	tr.numLightmaps = len / (LIGHTMAP_SIZE * LIGHTMAP_SIZE * 3);
+	tr.numLightmaps = len / (lightmapSize * lightmapSize * 3);
 	if ( tr.numLightmaps == 1 ) {
 		//FIXME: HACK: maps with only one lightmap turn up fullbright for some reason.
 		//this avoids this, but isn't the correct solution.
@@ -161,14 +165,15 @@ static	void R_LoadLightmaps( lump_t *l ) {
 		return;
 	}
 
+	image = ri.Hunk_AllocateTempMemory( lightmapSize * lightmapSize * 4 );
 	tr.lightmaps = ri.Hunk_Alloc( tr.numLightmaps * sizeof(image_t *), h_low );
 	for ( i = 0 ; i < tr.numLightmaps ; i++ ) {
 		// expand the 24 bit on-disk to 32 bit
-		buf_p = buf + i * LIGHTMAP_SIZE*LIGHTMAP_SIZE * 3;
+		buf_p = buf + i * lightmapSize*lightmapSize * 3;
 
 		if ( r_lightmap->integer == 2 )
 		{	// color code by intensity as development tool	(FIXME: check range)
-			for ( j = 0; j < LIGHTMAP_SIZE * LIGHTMAP_SIZE; j++ )
+			for ( j = 0; j < lightmapSize * lightmapSize; j++ )
 			{
 				float r = buf_p[j*3+0];
 				float g = buf_p[j*3+1];
@@ -194,15 +199,16 @@ static	void R_LoadLightmaps( lump_t *l ) {
 				image[j*4+3] = 255;
 			}
 		} else {
-			for ( j = 0 ; j < LIGHTMAP_SIZE * LIGHTMAP_SIZE; j++ ) {
+			for ( j = 0 ; j < lightmapSize * lightmapSize; j++ ) {
 				R_ColorShiftLightingBytes( &buf_p[j*3], &image[j*4] );
 				image[j*4+3] = 255;
 			}
 		}
 		tr.lightmaps[i] = R_CreateImage( va("*lightmap%d",i), image, 
-			LIGHTMAP_SIZE, LIGHTMAP_SIZE, IMGTYPE_COLORALPHA,
+			lightmapSize, lightmapSize, IMGTYPE_COLORALPHA,
 			IMGFLAG_NOLIGHTSCALE | IMGFLAG_NO_COMPRESSION | IMGFLAG_CLAMPTOEDGE, 0 );
 	}
+	ri.Hunk_FreeTempMemory( image );
 
 	if ( r_lightmap->integer == 2 )	{
 		ri.Printf( PRINT_ALL, "Brightest lightmap value: %d\n", ( int ) ( maxIntensity * 255 ) );
@@ -446,8 +452,12 @@ static void ParseTriSurf( dsurface_t *ds, drawVert_t *verts, msurface_t *surf, i
 	// get fog volume
 	surf->fogIndex = LittleLong( ds->fogNum ) + 1;
 
-	// get shader
-	surf->shader = ShaderForShaderNum( ds->shaderNum, LIGHTMAP_BY_VERTEX );
+	// get shader (Call of Duty triangle soups are lightmapped)
+	if ( s_cod1World && LittleLong( ds->lightmapNum ) >= 0 ) {
+		surf->shader = ShaderForShaderNum( ds->shaderNum, LittleLong( ds->lightmapNum ) );
+	} else {
+		surf->shader = ShaderForShaderNum( ds->shaderNum, LIGHTMAP_BY_VERTEX );
+	}
 	if ( r_singleShader->integer && !surf->shader->isSky ) {
 		surf->shader = tr.defaultShader;
 	}
@@ -1871,6 +1881,8 @@ void RE_LoadWorldMap( const char *name ) {
 		void *v;
 	} buffer;
 	byte		*startMarker;
+	void		*converted;
+	long		length;
 
 	if ( tr.worldMapLoaded ) {
 		ri.Error( ERR_DROP, "ERROR: attempted to redundantly load world map" );
@@ -1889,9 +1901,23 @@ void RE_LoadWorldMap( const char *name ) {
 	tr.worldMapLoaded = qtrue;
 
 	// load it
-    ri.FS_ReadFile( name, &buffer.v );
+	length = ri.FS_ReadFile( name, &buffer.v );
 	if ( !buffer.b ) {
 		ri.Error (ERR_DROP, "RE_LoadWorldMap: %s not found", name);
+	}
+
+	// Call of Duty maps are translated into the Quake III lump layout
+	converted = NULL;
+	s_cod1World = CoD1Bsp_IsHeader( buffer.v, length );
+	if ( s_cod1World ) {
+		char	error[128];
+		int		convertedLength;
+
+		converted = CoD1Bsp_ConvertToQ3( buffer.v, length, COD1BSP_FOR_RENDERING,
+			ri.Hunk_AllocateTempMemory, &convertedLength, error, sizeof( error ) );
+		if ( !converted ) {
+			ri.Error( ERR_DROP, "RE_LoadWorldMap: %s: %s", name, error );
+		}
 	}
 
 	// clear tr.world so if the level fails to load, the next
@@ -1907,13 +1933,13 @@ void RE_LoadWorldMap( const char *name ) {
 	startMarker = ri.Hunk_Alloc(0, h_low);
 	c_gridVerts = 0;
 
-	header = (dheader_t *)buffer.b;
+	header = (dheader_t *)( converted ? (byte *)converted : buffer.b );
 	fileBase = (byte *)header;
 
 	i = LittleLong (header->version);
-	if ( i != BSP_VERSION_Q3 && i != BSP_VERSION_RTCW ) {
-		ri.Error (ERR_DROP, "RE_LoadWorldMap: %s has wrong version number (%i should be %i or %i)", 
-			name, i, BSP_VERSION_Q3, BSP_VERSION_RTCW);
+	if ( i != BSP_VERSION_Q3 && i != BSP_VERSION_RTCW && !( i == BSP_VERSION_COD1 && converted ) ) {
+		ri.Error (ERR_DROP, "RE_LoadWorldMap: %s has wrong version number (%i should be %i, %i or %i)",
+			name, i, BSP_VERSION_Q3, BSP_VERSION_RTCW, BSP_VERSION_COD1);
 	}
 
 	// swap all the lumps
@@ -1940,6 +1966,9 @@ void RE_LoadWorldMap( const char *name ) {
 	// only set tr.world now that we know the entire level has loaded properly
 	tr.world = &s_worldData;
 
+	if ( converted ) {
+		ri.Hunk_FreeTempMemory( converted );
+	}
     ri.FS_FreeFile( buffer.v );
 }
 

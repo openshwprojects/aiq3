@@ -26,7 +26,8 @@ typedef enum {
 	RTCW_STGMAP_UNCHANGED = 0,
 	RTCW_STGMAP_USE_MAP,
 	RTCW_STGMAP_USE_ANIMMAP,
-	RTCW_STGMAP_SKIP_STAGE_LINE
+	RTCW_STGMAP_SKIP_STAGE_LINE,
+	RTCW_STGMAP_END_STAGE		// the stage's closing '}' was already consumed
 } rtcwStageMapResult_t;
 
 typedef struct {
@@ -64,6 +65,7 @@ qboolean R_ParseRtcwAlphaGenNormalZFade(
 const char *R_NormalizeRtcwRgbGenToken( const char *token );
 qboolean R_IsRtcwAdditiveBlendAlias( const char *token );
 qboolean R_IsRtcwDepthFuncDisable( const char *token );
+qboolean R_ParseCoDMapClampModifier( char **token, char **text );
 
 void R_NormalizeShaderPath( const char *in, char *out, int outSize );
 qboolean R_ResolveRtcwFallbackImagePath( const char *normalizedPath, char *outFallback, int outSize );

@@ -639,6 +639,8 @@ static qboolean ParseStage( shaderStage_t *stage, char **text )
 				( glConfig.textureCompression != TC_NONE && r_ext_compressed_textures->integer != 0 ) );
 			if ( mapRes == RTCW_STGMAP_SKIP_STAGE_LINE ) {
 				continue;
+			} else if ( mapRes == RTCW_STGMAP_END_STAGE ) {
+				break;
 			} else if ( mapRes == RTCW_STGMAP_USE_MAP ) {
 				token = "map";
 			} else if ( mapRes == RTCW_STGMAP_USE_ANIMMAP ) {
@@ -651,7 +653,10 @@ static qboolean ParseStage( shaderStage_t *stage, char **text )
 		//
 		if ( !Q_stricmp( token, "map" ) )
 		{
+			qboolean codClampMap;
+
 			token = COM_ParseExt( text, qfalse );
+			codClampMap = R_ParseCoDMapClampModifier( &token, text );
 			if ( !token[0] )
 			{
 				ri.Printf( PRINT_WARNING, "WARNING: missing parameter for 'map' keyword in shader '%s'\n", shader.name );
@@ -704,6 +709,9 @@ static qboolean ParseStage( shaderStage_t *stage, char **text )
 
 				if (!shader.noPicMip)
 					flags |= IMGFLAG_PICMIP;
+
+				if ( codClampMap )
+					flags |= IMGFLAG_CLAMPTOEDGE;
 
 				if (stage->type == ST_NORMALMAP || stage->type == ST_NORMALPARALLAXMAP)
 				{

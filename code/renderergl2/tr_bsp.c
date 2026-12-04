@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // tr_map.c
 
 #include "tr_local.h"
+#include "../qcommon/bsp_cod1.h"
 
 #define JSON_IMPLEMENTATION
 #include "../qcommon/json.h"
@@ -39,6 +40,7 @@ void RE_LoadWorldMap( const char *name );
 
 static	world_t		s_worldData;
 static	byte		*fileBase;
+static	qboolean	s_cod1World;	// translated Call of Duty map (512x512 lightmaps, lightmapped soups)
 
 int			c_subdivisions;
 int			c_gridVerts;
@@ -218,11 +220,11 @@ static	void R_LoadLightmaps( lump_t *l, lump_t *surfs ) {
 	// we are about to upload textures
 	R_IssuePendingRenderCommands();
 
-	tr.lightmapSize = DEFAULT_LIGHTMAP_SIZE;
+	tr.lightmapSize = s_cod1World ? COD1_LIGHTMAP_SIZE : DEFAULT_LIGHTMAP_SIZE;
 	numLightmaps = len / (tr.lightmapSize * tr.lightmapSize * 3);
 
 	// check for deluxe mapping
-	if (numLightmaps <= 1)
+	if (numLightmaps <= 1 || s_cod1World)
 	{
 		tr.worldDeluxeMapping = qfalse;
 	}
@@ -865,12 +867,14 @@ static void ParseTriSurf( dsurface_t *ds, drawVert_t *verts, float *hdrVertColor
 	glIndex_t  *tri;
 	int             i, j;
 	int             numVerts, numIndexes, badTriangles;
+	// Call of Duty triangle soups are lightmapped
+	int             realLightmapNum = ( s_cod1World && LittleLong( ds->lightmapNum ) >= 0 ) ? LittleLong( ds->lightmapNum ) : -1;
 
 	// get fog volume
 	surf->fogIndex = LittleLong( ds->fogNum ) + 1;
 
 	// get shader
-	surf->shader = ShaderForShaderNum( ds->shaderNum, LIGHTMAP_BY_VERTEX );
+	surf->shader = ShaderForShaderNum( ds->shaderNum, realLightmapNum >= 0 ? realLightmapNum : LIGHTMAP_BY_VERTEX );
 	if ( r_singleShader->integer && !surf->shader->isSky ) {
 		surf->shader = tr.defaultShader;
 	}
@@ -895,7 +899,7 @@ static void ParseTriSurf( dsurface_t *ds, drawVert_t *verts, float *hdrVertColor
 	ClearBounds(surf->cullinfo.bounds[0], surf->cullinfo.bounds[1]);
 	verts += LittleLong(ds->firstVert);
 	for(i = 0; i < numVerts; i++)
-		LoadDrawVertToSrfVert(&cv->verts[i], &verts[i], -1, hdrVertColors ? hdrVertColors + (ds->firstVert + i) * 3 : NULL, surf->cullinfo.bounds);
+		LoadDrawVertToSrfVert(&cv->verts[i], &verts[i], realLightmapNum, hdrVertColors ? hdrVertColors + (ds->firstVert + i) * 3 : NULL, surf->cullinfo.bounds);
 
 	// copy triangles
 	badTriangles = 0;
@@ -2784,6 +2788,8 @@ void RE_LoadWorldMap( const char *name ) {
 		void *v;
 	} buffer;
 	byte		*startMarker;
+	void		*converted;
+	long		length;
 
 	if ( tr.worldMapLoaded ) {
 		ri.Error( ERR_DROP, "ERROR: attempted to redundantly load world map" );
@@ -2817,9 +2823,23 @@ void RE_LoadWorldMap( const char *name ) {
 	tr.worldMapLoaded = qtrue;
 
 	// load it
-    ri.FS_ReadFile( name, &buffer.v );
+	length = ri.FS_ReadFile( name, &buffer.v );
 	if ( !buffer.b ) {
 		ri.Error (ERR_DROP, "RE_LoadWorldMap: %s not found", name);
+	}
+
+	// Call of Duty maps are translated into the Quake III lump layout
+	converted = NULL;
+	s_cod1World = CoD1Bsp_IsHeader( buffer.v, length );
+	if ( s_cod1World ) {
+		char	error[128];
+		int		convertedLength;
+
+		converted = CoD1Bsp_ConvertToQ3( buffer.v, length, COD1BSP_FOR_RENDERING,
+			ri.Hunk_AllocateTempMemory, &convertedLength, error, sizeof( error ) );
+		if ( !converted ) {
+			ri.Error( ERR_DROP, "RE_LoadWorldMap: %s: %s", name, error );
+		}
 	}
 
 	// clear tr.world so if the level fails to load, the next
@@ -2835,13 +2855,13 @@ void RE_LoadWorldMap( const char *name ) {
 	startMarker = ri.Hunk_Alloc(0, h_low);
 	c_gridVerts = 0;
 
-	header = (dheader_t *)buffer.b;
+	header = (dheader_t *)( converted ? (byte *)converted : buffer.b );
 	fileBase = (byte *)header;
 
 	i = LittleLong (header->version);
-	if ( i != BSP_VERSION_Q3 && i != BSP_VERSION_RTCW ) {
-		ri.Error (ERR_DROP, "RE_LoadWorldMap: %s has wrong version number (%i should be %i or %i)", 
-			name, i, BSP_VERSION_Q3, BSP_VERSION_RTCW);
+	if ( i != BSP_VERSION_Q3 && i != BSP_VERSION_RTCW && !( i == BSP_VERSION_COD1 && converted ) ) {
+		ri.Error (ERR_DROP, "RE_LoadWorldMap: %s has wrong version number (%i should be %i, %i or %i)",
+			name, i, BSP_VERSION_Q3, BSP_VERSION_RTCW, BSP_VERSION_COD1);
 	}
 
 	// swap all the lumps
@@ -3091,5 +3111,8 @@ void RE_LoadWorldMap( const char *name ) {
 		R_RenderMissingCubemaps();
 	}
 
+	if ( converted ) {
+		ri.Hunk_FreeTempMemory( converted );
+	}
     ri.FS_FreeFile( buffer.v );
 }

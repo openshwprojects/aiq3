@@ -1496,6 +1496,12 @@ assetGame_t COM_DetectAssetGameFromPath( const char *vfsOriginPath )
 		}
 	}
 
+	// Call of Duty also names its base directory "Main", so it has to be
+	// recognised by its install / home directory before the RTCW rule below
+	if ( Q_stristr( norm, "call of duty" ) || Q_stristr( norm, "aiq3_cod" ) ) {
+		return ASSET_GAME_COD;
+	}
+
 	segEnd = len;
 	for ( i = len - 1; i >= -1; i-- ) {
 		if ( i == -1 || norm[i] == '/' ) {

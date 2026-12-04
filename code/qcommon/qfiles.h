@@ -435,6 +435,7 @@ typedef struct {
 
 #define BSP_VERSION_Q3		46
 #define BSP_VERSION_RTCW	47
+#define BSP_VERSION_COD1	59	// Call of Duty, translated in memory by bsp_cod1.c
 #define BSP_VERSION			BSP_VERSION_Q3
 
 

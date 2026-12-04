@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // cmodel.c -- model loading
 
 #include "cm_local.h"
+#include "bsp_cod1.h"
 
 #ifdef BSPC
 
@@ -484,9 +485,10 @@ CMod_LoadPatches
 =================
 */
 #define	MAX_PATCH_VERTS		1024
-void CMod_LoadPatches( lump_t *surfs, lump_t *verts ) {
+void CMod_LoadPatches( lump_t *surfs, lump_t *verts, lump_t *indexLump, int bspVersion ) {
 	drawVert_t	*dv, *dv_p;
 	dsurface_t	*in;
+	int			*indexes;
 	int			count;
 	int			i, j;
 	int			c;
@@ -494,6 +496,7 @@ void CMod_LoadPatches( lump_t *surfs, lump_t *verts ) {
 	vec3_t		points[MAX_PATCH_VERTS];
 	int			width, height;
 	int			shaderNum;
+	int			surfaceType;
 
 	in = (void *)(cmod_base + surfs->fileofs);
 	if (surfs->filelen % sizeof(*in))
@@ -505,10 +508,16 @@ void CMod_LoadPatches( lump_t *surfs, lump_t *verts ) {
 	if (verts->filelen % sizeof(*dv))
 		Com_Error (ERR_DROP, "MOD_LoadBmodel: funny lump size");
 
+	indexes = (void *)(cmod_base + indexLump->fileofs);
+	if (indexLump->filelen % sizeof(*indexes))
+		Com_Error (ERR_DROP, "MOD_LoadBmodel: funny lump size");
+
 	// scan through all the surfaces, but only load patches,
-	// not planar faces
+	// not planar faces (Call of Duty also collides with triangle soups)
 	for ( i = 0 ; i < count ; i++, in++ ) {
-		if ( LittleLong( in->surfaceType ) != MST_PATCH ) {
+		surfaceType = LittleLong( in->surfaceType );
+		if ( surfaceType != MST_PATCH &&
+			!( surfaceType == MST_TRIANGLE_SOUP && bspVersion == BSP_VERSION_COD1 ) ) {
 			continue;		// ignore other surfaces
 		}
 		// FIXME: check for non-colliding patches
@@ -516,9 +525,14 @@ void CMod_LoadPatches( lump_t *surfs, lump_t *verts ) {
 		cm.surfaces[ i ] = patch = Hunk_Alloc( sizeof( *patch ), h_high );
 
 		// load the full drawverts onto the stack
-		width = LittleLong( in->patchWidth );
-		height = LittleLong( in->patchHeight );
-		c = width * height;
+		if ( surfaceType == MST_PATCH ) {
+			width = LittleLong( in->patchWidth );
+			height = LittleLong( in->patchHeight );
+			c = width * height;
+		} else {
+			width = height = 0;
+			c = LittleLong( in->numVerts );
+		}
 		if ( c > MAX_PATCH_VERTS ) {
 			Com_Error( ERR_DROP, "ParseMesh: MAX_PATCH_VERTS" );
 		}
@@ -535,7 +549,12 @@ void CMod_LoadPatches( lump_t *surfs, lump_t *verts ) {
 		patch->surfaceFlags = cm.shaders[shaderNum].surfaceFlags;
 
 		// create the internal facet structure
-		patch->pc = CM_GeneratePatchCollide( width, height, points );
+		if ( surfaceType == MST_PATCH ) {
+			patch->pc = CM_GeneratePatchCollide( width, height, points );
+		} else {
+			patch->pc = CM_GenerateTriangleSoupCollide( c, points, LittleLong( in->numIndexes ),
+				indexes + LittleLong( in->firstIndex ) );
+		}
 	}
 }
 
@@ -578,6 +597,7 @@ void CM_LoadMap( const char *name, qboolean clientload, int *checksum ) {
 	dheader_t		header;
 	int				length;
 	static unsigned	last_checksum;
+	void			*converted = NULL;
 
 	if ( !name || !name[0] ) {
 		Com_Error( ERR_DROP, "CM_LoadMap: NULL name" );
@@ -624,17 +644,32 @@ void CM_LoadMap( const char *name, qboolean clientload, int *checksum ) {
 	last_checksum = LittleLong (Com_BlockChecksum (buf.i, length));
 	*checksum = last_checksum;
 
-	header = *(dheader_t *)buf.i;
+#ifndef BSPC
+	// Call of Duty maps are translated into the Quake III lump layout
+	if ( CoD1Bsp_IsHeader( buf.v, length ) ) {
+		char	error[128];
+		int		convertedLength;
+
+		converted = CoD1Bsp_ConvertToQ3( buf.v, length, COD1BSP_FOR_COLLISION,
+			Hunk_AllocateTempMemory, &convertedLength, error, sizeof( error ) );
+		if ( !converted ) {
+			Com_Error( ERR_DROP, "CM_LoadMap: %s: %s", name, error );
+		}
+	}
+#endif
+
+	header = *(dheader_t *)( converted ? converted : buf.v );
 	for (i=0 ; i<sizeof(dheader_t)/4 ; i++) {
 		((int *)&header)[i] = LittleLong ( ((int *)&header)[i]);
 	}
 
-	if ( header.version != BSP_VERSION_Q3 && header.version != BSP_VERSION_RTCW ) {
-		Com_Error (ERR_DROP, "CM_LoadMap: %s has wrong version number (%i should be %i or %i)"
-		, name, header.version, BSP_VERSION_Q3, BSP_VERSION_RTCW );
+	if ( header.version != BSP_VERSION_Q3 && header.version != BSP_VERSION_RTCW &&
+		!( header.version == BSP_VERSION_COD1 && converted ) ) {
+		Com_Error (ERR_DROP, "CM_LoadMap: %s has wrong version number (%i should be %i, %i or %i)"
+		, name, header.version, BSP_VERSION_Q3, BSP_VERSION_RTCW, BSP_VERSION_COD1 );
 	}
 
-	cmod_base = (byte *)buf.i;
+	cmod_base = (byte *)( converted ? converted : buf.v );
 
 	// load into heap
 	CMod_LoadShaders( &header.lumps[LUMP_SHADERS], header.version );
@@ -648,7 +683,14 @@ void CM_LoadMap( const char *name, qboolean clientload, int *checksum ) {
 	CMod_LoadNodes (&header.lumps[LUMP_NODES]);
 	CMod_LoadEntityString (&header.lumps[LUMP_ENTITIES]);
 	CMod_LoadVisibility( &header.lumps[LUMP_VISIBILITY] );
-	CMod_LoadPatches( &header.lumps[LUMP_SURFACES], &header.lumps[LUMP_DRAWVERTS] );
+	CMod_LoadPatches( &header.lumps[LUMP_SURFACES], &header.lumps[LUMP_DRAWVERTS],
+		&header.lumps[LUMP_DRAWINDEXES], header.version );
+
+#ifndef BSPC
+	if ( converted ) {
+		Hunk_FreeTempMemory( converted );
+	}
+#endif
 
 	// we are NOT freeing the file, because it is cached for the ref
 	FS_FreeFile (buf.v);
