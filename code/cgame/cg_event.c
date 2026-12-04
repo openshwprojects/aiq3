@@ -1952,6 +1952,21 @@ void CG_EntityEvent( centity_t *cent, vec3_t position ) {
 		}
 		break;
 
+	case EV_RTCW_LEAK:
+		DEBUGNAME("EV_RTCW_LEAK");
+		CG_RtcwLeakEffect( cent );
+		break;
+
+	case EV_RTCW_BARREL:
+		DEBUGNAME("EV_RTCW_BARREL");
+		CG_RtcwBarrelExplosion( cent );
+		break;
+
+	case EV_RTCW_RUMBLE:
+		DEBUGNAME("EV_RTCW_RUMBLE");
+		CG_StartShakeCamera( es->angles2[0], 150, cg.predictedPlayerState.origin, 100000 );
+		break;
+
 	case EV_DUST:
 		DEBUGNAME("EV_DUST");
 		{

@@ -553,7 +553,10 @@ typedef enum {
 	EV_WOLFKICK_HIT_FLESH,	// RTCW player boot kick impacting enemy flesh
 	EV_WOLFKICK_HIT_WALL,	// RTCW player boot kick impacting door/prop/wall
 	EV_WOLFKICK_MISS,		// RTCW player boot kick whiffing air
-	EV_FIRE_WEAPON_MG42		// RTCW mounted MG42 round fired (event on the gun entity)
+	EV_FIRE_WEAPON_MG42,		// RTCW mounted MG42 round fired (event on the gun entity)
+	EV_RTCW_LEAK,			// shot-triggered fluid / steam / electrical emitter
+	EV_RTCW_RUMBLE,			// scripted target_rumble camera shake
+	EV_RTCW_BARREL			// fuel-barrel explosion and optional flying lid
 
 } entity_event_t;
 

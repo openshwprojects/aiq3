@@ -1561,6 +1561,8 @@ void CG_Mg42FireEvent( centity_t *cent );
 qboolean CG_Mg42OffsetView( void );
 
 void CG_RegisterWeapon( int weaponNum );
+void CG_RtcwLeakEffect( centity_t *cent );
+void CG_RtcwBarrelExplosion( centity_t *cent );
 void CG_RegisterItemVisuals( int itemNum );
 
 void CG_FireWeapon( centity_t *cent );

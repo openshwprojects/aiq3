@@ -636,6 +636,7 @@ void G_AddPredictableEvent( gentity_t *ent, int event, int eventParm );
 void G_AddEvent( gentity_t *ent, int event, int eventParm );
 void G_SetOrigin( gentity_t *ent, vec3_t origin );
 void G_SetAngle( gentity_t *ent, vec3_t angle );
+qboolean G_RtcwHazardDamage( gentity_t *self, vec3_t point, vec3_t direction, int damage, int dflags );
 void AddRemap(const char *oldShader, const char *newShader, float timeOffset);
 const char *BuildShaderStateConfig( void );
 

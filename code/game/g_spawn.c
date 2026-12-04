@@ -152,6 +152,9 @@ void SP_func_door_rotating (gentity_t *ent);
 void SP_func_secret (gentity_t *ent);
 void SP_func_invisible_user (gentity_t *ent);
 void SP_func_explosive (gentity_t *ent);
+void SP_func_leaky (gentity_t *ent);
+void SP_Props_Flamebarrel (gentity_t *ent);
+void SP_target_rumble (gentity_t *ent);
 void SP_func_train (gentity_t *ent);
 void SP_func_timer (gentity_t *self);
 
@@ -248,6 +251,9 @@ spawn_t	spawns[] = {
 	{"func_secret", SP_func_secret},
 	{"func_invisible_user", SP_func_invisible_user},
 	{"func_explosive", SP_func_explosive},
+	{"func_leaky", SP_func_leaky},
+	{"props_flamebarrel", SP_Props_Flamebarrel},
+	{"target_rumble", SP_target_rumble},
 	{"func_static", SP_func_static},
 	{"func_rotating", SP_func_rotating},
 	{"func_bobbing", SP_func_bobbing},
