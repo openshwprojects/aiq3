@@ -114,6 +114,8 @@ typedef struct {
 	int					nextLeapTime;
 	int					nextGroundSlamTime;
 	int					nextPainTime;
+	int					lastPainTime;
+	int					knockbackEndTime;
 	int					nextVoiceTime;
 	int					nextTacticTime;
 	int					tacticMode;
@@ -130,6 +132,8 @@ typedef struct {
 	int					nextShotTime;
 	int					nextBurstTime;
 	int					leaderEntNum;
+	int					scriptFollowEnt;
+	qboolean			scriptFollowNoAttack;
 	int					followMoveMode;
 	qboolean			mapScripted;
 	float				fovDeg;
@@ -142,11 +146,15 @@ typedef struct {
 	int					scriptGoalStepKey;
 	qboolean			scriptGoalWalk;
 	qboolean			scriptGoalNoStop;
+	qboolean			scriptGoalCast;
+	qboolean			scriptGoalCrouch;
+	qboolean			scriptGoalNoAttack;
 	int					scriptMoveMode;
 	int					scriptFireTargetEnt;
 	int					scriptLookEnt;
 	int					scriptWaitEndTime;
 	qboolean			scriptWaitForever;
+	qboolean			scriptWaitNoMove;
 	int					scriptWaitStepKey;
 	int					scriptAnimEndTime;
 	qboolean			scriptAnimForever;
@@ -829,6 +837,7 @@ void G_RtcwAiApplyKnockback( gentity_t *targ, const vec3_t dir, int knockback ) 
 		kvel[2] = 180.0f;
 	}
 	VectorAdd( st->velocity, kvel, st->velocity );
+	st->knockbackEndTime = level.time + (int)Com_Clamp( 50, 200, knockback * 2 );
 }
 
 void G_RtcwLaunchAiCharacter( gentity_t *aiEnt, const vec3_t velocity ) {
@@ -1202,7 +1211,8 @@ static int G_RtcwAiFindBestEnemy( gentity_t *ent, svRtcwAiState_t *st, float max
 	float bestDist = maxDist;
 	qboolean useSightCone;
 
-	if ( st->passive || level.time < st->nosightEndTime ) {
+	if ( st->passive || level.time < st->nosightEndTime
+		|| ( st->scriptFollowEnt >= 0 && st->scriptFollowNoAttack ) ) {
 		return -1;
 	}
 
@@ -1284,6 +1294,7 @@ static void G_RtcwAiPain( gentity_t *self, gentity_t *attacker, int damage ) {
 	}
 
 	cc = G_RtcwEnsureCharCache( st->charId );
+	st->lastPainTime = level.time;
 
 	if ( self->numScriptEvents > 0 ) {
 		st->scriptDenyEvent = qfalse;
@@ -1728,7 +1739,7 @@ static qboolean G_RtcwAiStepSlideMove( gentity_t *ent, svRtcwAiState_t *st, floa
 
 	if ( !onGround ) {
 		st->velocity[2] -= g_gravity.value * dt;
-	} else if ( st->brainState == AI_BRAIN_DEAD ) {
+	} else if ( st->brainState == AI_BRAIN_DEAD || level.time < st->knockbackEndTime ) {
 		float drop = 6.0f * dt;
 		float scale = ( drop < 1.0f ) ? ( 1.0f - drop ) : 0.0f;
 		st->velocity[0] *= scale;
@@ -1859,17 +1870,27 @@ static qboolean G_RtcwRunFriendlyFollowLeader( gentity_t *ent, svRtcwAiState_t *
 {
 	gentity_t *leader;
 	vec3_t toLeader, flatDir, steer, sepVec, right;
-	float dist2d, sepLen;
+	float dist2d, sepLen, spacing;
 	int i;
 
-	if ( !st->friendly || st->passive ) {
-		return qfalse;
+	if ( st->scriptFollowEnt >= 0 ) {
+		leader = &g_entities[st->scriptFollowEnt];
+		if ( !leader->inuse || leader->health <= 0 || ( leader->s.eFlags & EF_DEAD ) ) {
+			st->scriptFollowEnt = -1;
+			st->scriptFollowNoAttack = qfalse;
+			return qfalse;
+		}
+	} else {
+		if ( !st->friendly || st->passive ) {
+			return qfalse;
+		}
+		leader = G_RtcwFindLeaderPlayer( ent, st );
 	}
-
-	leader = G_RtcwFindLeaderPlayer( ent, st );
 	if ( !leader ) {
 		return qfalse;
 	}
+
+	spacing = st->scriptFollowEnt >= 0 ? 64.0f : 110.0f;
 
 	VectorSubtract( leader->r.currentOrigin, ent->r.currentOrigin, toLeader );
 	VectorSet( flatDir, toLeader[0], toLeader[1], 0.0f );
@@ -1885,7 +1906,7 @@ static qboolean G_RtcwRunFriendlyFollowLeader( gentity_t *ent, svRtcwAiState_t *
 		if ( !other->inuse || other == ent || other->s.eType != ET_AI_CHARACTER || ( other->s.eFlags & EF_DEAD ) ) {
 			continue;
 		}
-		if ( !G_IsRtcwFriendlyAi( other ) ) {
+		if ( other == leader || G_IsRtcwFriendlyAi( other ) != st->friendly ) {
 			continue;
 		}
 		VectorSubtract( ent->r.currentOrigin, other->r.currentOrigin, away );
@@ -1906,19 +1927,19 @@ static qboolean G_RtcwRunFriendlyFollowLeader( gentity_t *ent, svRtcwAiState_t *
 
 	/* Hysteresis so squadmates never jitter between run, walk, and comfortable idle spacing */
 	if ( st->followMoveMode == 2 ) {
-		if ( dist2d < 185.0f ) {
-			st->followMoveMode = ( dist2d > 115.0f ) ? 1 : 0;
+		if ( dist2d < spacing + 75.0f ) {
+			st->followMoveMode = ( dist2d > spacing + 5.0f ) ? 1 : 0;
 		}
 	} else if ( st->followMoveMode == 1 ) {
-		if ( dist2d > 245.0f ) {
+		if ( dist2d > spacing + 135.0f ) {
 			st->followMoveMode = 2;
-		} else if ( dist2d < 110.0f && sepLen < 0.25f ) {
+		} else if ( dist2d < spacing && sepLen < 0.25f ) {
 			st->followMoveMode = 0;
 		}
 	} else {
-		if ( dist2d > 245.0f ) {
+		if ( dist2d > spacing + 135.0f ) {
 			st->followMoveMode = 2;
-		} else if ( dist2d > 140.0f || sepLen >= 0.35f ) {
+		} else if ( dist2d > spacing + 30.0f || sepLen >= 0.35f ) {
 			st->followMoveMode = 1;
 		}
 	}
@@ -1941,7 +1962,7 @@ static qboolean G_RtcwRunFriendlyFollowLeader( gentity_t *ent, svRtcwAiState_t *
 		return qtrue;
 	}
 
-	if ( dist2d > 115.0f ) {
+	if ( dist2d > spacing + 5.0f ) {
 		VectorCopy( flatDir, steer );
 		VectorMA( steer, 0.95f, sepVec, steer );
 	} else {
@@ -1959,6 +1980,9 @@ static qboolean G_RtcwRunFriendlyFollowLeader( gentity_t *ent, svRtcwAiState_t *
 
 	if ( onGround ) {
 		float spd = ( st->followMoveMode == 2 ) ? def->runSpeed : ( def->walkSpeed * 1.2f );
+		if ( st->scriptFollowEnt >= 0 && dt > 0.001f && spd * dt > dist2d - spacing ) {
+			spd = ( dist2d > spacing ) ? ( dist2d - spacing ) / dt : 0.0f;
+		}
 		st->velocity[0] = steer[0] * spd;
 		st->velocity[1] = steer[1] * spd;
 		if ( st->charId == RTCW_AICHAR_LOPER ) {
@@ -2345,6 +2369,169 @@ static float G_RtcwAiCurrentAccuracy( const svRtcwAiState_t *st ) {
 	return Com_Clamp( 0.0f, 1.0f, acc );
 }
 
+/* Shared by autonomous combat and scripted movement firetargets. */
+static void G_RtcwAiStartReload( gentity_t *ent, svRtcwAiState_t *st, const svRtcwCharCache_t *cc ) {
+	int rLegs = -1, rTorso = -1, rDur = 1450;
+	char rSnd[48];
+
+	ent->s.eFlags &= ~EF_FIRING;
+	if ( cc->animScript ) {
+		rtcwAnimQuery_t rq;
+		G_RtcwAiBuildAnimQuery( ent, st, RTCW_ASTATE_COMBAT, RTCW_AMOVE_IDLE, 0, &rq );
+		if ( G_RtcwSelectEventAnim( cc->animScript, &cc->animTable, RTCW_AEVENT_RELOAD, &rq,
+			&rLegs, &rTorso, &rDur, rSnd, sizeof( rSnd ) ) ) {
+			if ( rDur < 750 ) rDur = 1350;
+			if ( rDur > 2100 ) rDur = 2100;
+			if ( rTorso >= 0 ) {
+				G_RtcwAiSetTorsoAnim( ent, st, cc, rTorso, qtrue, rDur );
+			}
+			G_RtcwAiPlaySoundAlias( ent, rSnd );
+		}
+	}
+	G_AddEvent( ent, EV_FILL_CLIP, 0 );
+	st->action = AI_ACT_RELOAD;
+	st->actionStartTime = level.time;
+	st->actionEndTime = level.time + rDur;
+}
+
+static void G_RtcwAiRunWeaponFire( gentity_t *ent, svRtcwAiState_t *st,
+	const svRtcwCharCache_t *cc, gentity_t *enemy, qboolean hasLos, float dist2d, qboolean scripted )
+{
+	rtcwAiWeaponProfile_t wprof;
+
+	if ( !cc || !enemy || !G_RtcwGetAiWeaponProfile( ent->s.weapon, &wprof ) ) {
+		ent->s.eFlags &= ~EF_FIRING;
+		st->burstShotsLeft = 0;
+		return;
+	}
+	if ( scripted ) {
+		if ( st->action == AI_ACT_RELOAD ) {
+			if ( level.time < st->actionEndTime ) {
+				return;
+			}
+			st->action = AI_ACT_NONE;
+			st->clipAmmo = wprof.clipSize;
+			st->burstShotsLeft = 0;
+		}
+		if ( wprof.usesClips && st->clipAmmo <= 0 ) {
+			G_RtcwAiStartReload( ent, st, cc );
+			return;
+		}
+	}
+	/* Ranged weapon burst & shot execution */
+	if ( hasLos && dist2d <= wprof.maxFireDist && level.time >= st->noattackEndTime ) {
+		float yawDiff = (float)fabs( AngleNormalize180( st->idealYaw - ent->r.currentAngles[YAW] ) );
+		if ( yawDiff <= 28.0f ) {
+			if ( st->burstShotsLeft <= 0 && level.time >= st->nextBurstTime ) {
+				int span = wprof.burstMax - wprof.burstMin + 1;
+				st->burstShotsLeft = wprof.burstMin + ( span > 1 ? ( rand() % span ) : 0 );
+				if ( wprof.usesClips && st->burstShotsLeft > st->clipAmmo ) {
+					st->burstShotsLeft = st->clipAmmo;
+				}
+				st->nextShotTime = level.time;
+			}
+
+			if ( st->burstShotsLeft > 0 && level.time >= st->nextShotTime ) {
+				vec3_t muzzleOrg, targChest, aimVec, aimAngles, aimFwd, aimRight;
+				int fLegs = -1, fTorso = -1, fDur = 0;
+				char fSnd[48];
+
+				AngleVectors( ent->r.currentAngles, aimFwd, aimRight, NULL );
+				VectorCopy( ent->r.currentOrigin, muzzleOrg );
+				{
+					const rtcwAiCharDef_t *def = BG_RtcwGetAiCharDef( (int)st->charId );
+					muzzleOrg[2] += ( def && ent->r.maxs[2] < def->maxs[2] ) ? 18.0f : 30.0f;
+				}
+				VectorMA( muzzleOrg, 18.0f, aimFwd, muzzleOrg );
+				VectorMA( muzzleOrg, 5.0f, aimRight, muzzleOrg );
+
+				VectorCopy( enemy->r.currentOrigin, targChest );
+				targChest[2] += ( enemy->r.maxs[2] > 12.0f ) ? ( enemy->r.maxs[2] * 0.55f ) : 16.0f;
+				if ( !G_RtcwAiHasClearLineOfFire( ent, st, muzzleOrg, enemy, targChest ) ) {
+					ent->s.eFlags &= ~EF_FIRING;
+					st->burstShotsLeft = 0;
+					st->nextBurstTime = level.time + 220;
+					st->blockedTime = level.time + 450;
+					st->tacticMode = 1;
+					return;
+				}
+				VectorSubtract( targChest, muzzleOrg, aimVec );
+				vectoangles( aimVec, aimAngles );
+
+				if ( cc->animScript ) {
+					rtcwAnimQuery_t fq;
+					G_RtcwAiBuildAnimQuery( ent, st, RTCW_ASTATE_COMBAT, st->animMoveType, RTCW_ACOND_FIRING, &fq );
+					if ( G_RtcwSelectEventAnim( cc->animScript, &cc->animTable, RTCW_AEVENT_FIREWEAPON, &fq,
+						&fLegs, &fTorso, &fDur, fSnd, sizeof( fSnd ) ) ) {
+						if ( !scripted && fLegs >= 0 && fLegs < cc->animTable.numAnims ) {
+							int lDur = fDur > 0 ? fDur : BG_RtcwWolfAnimDurationMs( &cc->animTable.anims[fLegs] );
+							G_RtcwAiSetLegsAnim( ent, st, cc, fLegs, qtrue, lDur );
+						}
+						if ( fTorso >= 0 && fTorso < cc->animTable.numAnims ) {
+							qboolean oneShotClip = ( cc->animTable.anims[fTorso].loopFrames == 0 ) ? qtrue : qfalse;
+							int lockMs = fDur > 0 ? fDur : ( wprof.shotIntervalMs + 90 );
+							if ( lockMs < wprof.shotIntervalMs + 60 ) {
+								lockMs = wprof.shotIntervalMs + 60;
+							}
+							G_RtcwAiSetTorsoAnim( ent, st, cc, fTorso, oneShotClip, lockMs );
+						}
+						G_RtcwAiPlaySoundAlias( ent, fSnd );
+					}
+				} else if ( cc && cc->animTorsoAttack[0] >= 0 ) {
+					int lockMs = wprof.shotIntervalMs + 160;
+					if ( lockMs < 320 ) {
+						lockMs = 320;
+					}
+					G_RtcwAiSetTorsoAnim( ent, st, cc, cc->animTorsoAttack[0], qtrue, lockMs );
+				}
+
+				if ( wprof.continuousStream ) {
+					if ( !( ent->s.eFlags & EF_FIRING ) || ent->s.weapon == WP_VENOM ) {
+						G_AddEvent( ent, EV_FIRE_WEAPON, 0 );
+					}
+					ent->s.eFlags |= EF_FIRING;
+				} else {
+					int ev = ( wprof.usesClips && st->clipAmmo == 1 ) ? EV_FIRE_WEAPON_LASTSHOT : EV_FIRE_WEAPON;
+					G_AddEvent( ent, ev, 0 );
+				}
+
+				{
+					float acc, accScale;
+					if ( g_rtcwAiBalance.integer ) {
+						/* RTCW: weapon spread scales by ( 1 - accuracy ) * 2 on top of the aim miss */
+						acc = G_RtcwAiCurrentAccuracy( st );
+						accScale = ( 1.0f - acc ) * 2.0f;
+					} else {
+						acc = st->aimAccuracy;
+						accScale = 1.55f - 1.10f * st->aimAccuracy;
+						if ( accScale < 0.45f ) accScale = 0.45f;
+						else if ( accScale > 1.65f ) accScale = 1.65f;
+					}
+					G_FireAiWeapon( ent, muzzleOrg, aimAngles, wprof.spreadScale * accScale, acc );
+				}
+
+				if ( wprof.usesClips && st->clipAmmo > 0 ) {
+					st->clipAmmo--;
+				}
+				st->burstShotsLeft--;
+				st->nextShotTime = level.time + wprof.shotIntervalMs;
+				if ( st->burstShotsLeft <= 0 ) {
+					ent->s.eFlags &= ~EF_FIRING;
+					st->nextBurstTime = level.time + wprof.burstCooldownMinMs
+						+ ( wprof.burstCooldownJitterMs > 0 ? ( rand() % wprof.burstCooldownJitterMs ) : 0 );
+				}
+				return;
+			}
+		} else {
+			st->burstShotsLeft = 0;
+			ent->s.eFlags &= ~EF_FIRING;
+		}
+	} else {
+		st->burstShotsLeft = 0;
+		ent->s.eFlags &= ~EF_FIRING;
+	}
+}
+
 /*
 ==================
 G_RtcwRunHumanBrain
@@ -2553,28 +2740,8 @@ static void G_RtcwRunHumanBrain( gentity_t *ent, svRtcwAiState_t *st,
 
 	/* Reload empty magazine */
 	if ( hasGun && wprof.usesClips && st->clipAmmo <= 0 ) {
-		int rLegs = -1, rTorso = -1, rDur = 1450;
-		char rSnd[48];
-
-		ent->s.eFlags &= ~EF_FIRING;
-		if ( cc->animScript ) {
-			rtcwAnimQuery_t rq;
-			G_RtcwAiBuildAnimQuery( ent, st, RTCW_ASTATE_COMBAT, RTCW_AMOVE_IDLE, 0, &rq );
-			if ( G_RtcwSelectEventAnim( cc->animScript, &cc->animTable, RTCW_AEVENT_RELOAD, &rq,
-				&rLegs, &rTorso, &rDur, rSnd, sizeof( rSnd ) ) ) {
-				if ( rDur < 750 ) rDur = 1350;
-				if ( rDur > 2100 ) rDur = 2100;
-				if ( rTorso >= 0 ) {
-					G_RtcwAiSetTorsoAnim( ent, st, cc, rTorso, qtrue, rDur );
-				}
-				G_RtcwAiPlaySoundAlias( ent, rSnd );
-			}
-		}
+		G_RtcwAiStartReload( ent, st, cc );
 		G_RtcwAiApplyLocomotionAnim( ent, st, cc, RTCW_ASTATE_COMBAT, RTCW_AMOVE_IDLE, 0 );
-		G_AddEvent( ent, EV_FILL_CLIP, 0 );
-		st->action = AI_ACT_RELOAD;
-		st->actionStartTime = level.time;
-		st->actionEndTime = level.time + rDur;
 		return;
 	}
 
@@ -2639,115 +2806,8 @@ static void G_RtcwRunHumanBrain( gentity_t *ent, svRtcwAiState_t *st,
 		}
 	}
 
-	/* Ranged weapon burst & shot execution */
-	if ( hasGun && hasLos && dist2d <= wprof.maxFireDist && level.time >= st->noattackEndTime ) {
-		float yawDiff = (float)fabs( AngleNormalize180( st->idealYaw - ent->r.currentAngles[YAW] ) );
-		if ( yawDiff <= 28.0f ) {
-			if ( st->burstShotsLeft <= 0 && level.time >= st->nextBurstTime ) {
-				int span = wprof.burstMax - wprof.burstMin + 1;
-				st->burstShotsLeft = wprof.burstMin + ( span > 1 ? ( rand() % span ) : 0 );
-				if ( wprof.usesClips && st->burstShotsLeft > st->clipAmmo ) {
-					st->burstShotsLeft = st->clipAmmo;
-				}
-				st->nextShotTime = level.time;
-			}
+	G_RtcwAiRunWeaponFire( ent, st, cc, enemy, hasLos, dist2d, qfalse );
 
-			if ( st->burstShotsLeft > 0 && level.time >= st->nextShotTime ) {
-				vec3_t muzzleOrg, targChest, aimVec, aimAngles, aimFwd, aimRight;
-				int fLegs = -1, fTorso = -1, fDur = 0;
-				char fSnd[48];
-
-				AngleVectors( ent->r.currentAngles, aimFwd, aimRight, NULL );
-				VectorCopy( ent->r.currentOrigin, muzzleOrg );
-				muzzleOrg[2] += 30.0f;
-				VectorMA( muzzleOrg, 18.0f, aimFwd, muzzleOrg );
-				VectorMA( muzzleOrg, 5.0f, aimRight, muzzleOrg );
-
-				VectorCopy( enemy->r.currentOrigin, targChest );
-				targChest[2] += ( enemy->r.maxs[2] > 12.0f ) ? ( enemy->r.maxs[2] * 0.55f ) : 16.0f;
-				if ( !G_RtcwAiHasClearLineOfFire( ent, st, muzzleOrg, enemy, targChest ) ) {
-					ent->s.eFlags &= ~EF_FIRING;
-					st->burstShotsLeft = 0;
-					st->nextBurstTime = level.time + 220;
-					st->blockedTime = level.time + 450;
-					st->tacticMode = 1;
-					return;
-				}
-				VectorSubtract( targChest, muzzleOrg, aimVec );
-				vectoangles( aimVec, aimAngles );
-
-				if ( cc->animScript ) {
-					rtcwAnimQuery_t fq;
-					G_RtcwAiBuildAnimQuery( ent, st, RTCW_ASTATE_COMBAT, st->animMoveType, RTCW_ACOND_FIRING, &fq );
-					if ( G_RtcwSelectEventAnim( cc->animScript, &cc->animTable, RTCW_AEVENT_FIREWEAPON, &fq,
-						&fLegs, &fTorso, &fDur, fSnd, sizeof( fSnd ) ) ) {
-						if ( fLegs >= 0 && fLegs < cc->animTable.numAnims ) {
-							int lDur = fDur > 0 ? fDur : BG_RtcwWolfAnimDurationMs( &cc->animTable.anims[fLegs] );
-							G_RtcwAiSetLegsAnim( ent, st, cc, fLegs, qtrue, lDur );
-						}
-						if ( fTorso >= 0 && fTorso < cc->animTable.numAnims ) {
-							qboolean oneShotClip = ( cc->animTable.anims[fTorso].loopFrames == 0 ) ? qtrue : qfalse;
-							int lockMs = fDur > 0 ? fDur : ( wprof.shotIntervalMs + 90 );
-							if ( lockMs < wprof.shotIntervalMs + 60 ) {
-								lockMs = wprof.shotIntervalMs + 60;
-							}
-							G_RtcwAiSetTorsoAnim( ent, st, cc, fTorso, oneShotClip, lockMs );
-						}
-						G_RtcwAiPlaySoundAlias( ent, fSnd );
-					}
-				} else if ( cc && cc->animTorsoAttack[0] >= 0 ) {
-					int lockMs = wprof.shotIntervalMs + 160;
-					if ( lockMs < 320 ) {
-						lockMs = 320;
-					}
-					G_RtcwAiSetTorsoAnim( ent, st, cc, cc->animTorsoAttack[0], qtrue, lockMs );
-				}
-
-				if ( wprof.continuousStream ) {
-					if ( !( ent->s.eFlags & EF_FIRING ) || ent->s.weapon == WP_VENOM ) {
-						G_AddEvent( ent, EV_FIRE_WEAPON, 0 );
-					}
-					ent->s.eFlags |= EF_FIRING;
-				} else {
-					int ev = ( wprof.usesClips && st->clipAmmo == 1 ) ? EV_FIRE_WEAPON_LASTSHOT : EV_FIRE_WEAPON;
-					G_AddEvent( ent, ev, 0 );
-				}
-
-				{
-					float acc, accScale;
-					if ( g_rtcwAiBalance.integer ) {
-						/* RTCW: weapon spread scales by ( 1 - accuracy ) * 2 on top of the aim miss */
-						acc = G_RtcwAiCurrentAccuracy( st );
-						accScale = ( 1.0f - acc ) * 2.0f;
-					} else {
-						acc = st->aimAccuracy;
-						accScale = 1.55f - 1.10f * st->aimAccuracy;
-						if ( accScale < 0.45f ) accScale = 0.45f;
-						else if ( accScale > 1.65f ) accScale = 1.65f;
-					}
-					G_FireAiWeapon( ent, muzzleOrg, aimAngles, wprof.spreadScale * accScale, acc );
-				}
-
-				if ( wprof.usesClips && st->clipAmmo > 0 ) {
-					st->clipAmmo--;
-				}
-				st->burstShotsLeft--;
-				st->nextShotTime = level.time + wprof.shotIntervalMs;
-				if ( st->burstShotsLeft <= 0 ) {
-					ent->s.eFlags &= ~EF_FIRING;
-					st->nextBurstTime = level.time + wprof.burstCooldownMinMs
-						+ ( wprof.burstCooldownJitterMs > 0 ? ( rand() % wprof.burstCooldownJitterMs ) : 0 );
-				}
-				return;
-			}
-		} else {
-			st->burstShotsLeft = 0;
-			ent->s.eFlags &= ~EF_FIRING;
-		}
-	} else {
-		st->burstShotsLeft = 0;
-		ent->s.eFlags &= ~EF_FIRING;
-	}
 }
 
 /*
@@ -3514,6 +3574,54 @@ static qboolean G_RtcwRunMountedGunBrain( gentity_t *ent, svRtcwAiState_t *st,
 	return qtrue;
 }
 
+/* RTCW cast clients use crouchMaxZ; non-client AI needs the same collision
+ * change explicitly, including a headroom check before standing again. */
+static qboolean G_RtcwAiSetCrouchHull( gentity_t *ent, const rtcwAiCharDef_t *def, qboolean crouch ) {
+	trace_t tr;
+	vec3_t standMaxs;
+	float crouchZ = def->maxs[2] - 16.0f;
+
+	if ( crouch ) {
+		ent->r.maxs[2] = crouchZ;
+		return qtrue;
+	}
+	if ( ent->r.maxs[2] < def->maxs[2] ) {
+		VectorCopy( def->maxs, standMaxs );
+		trap_Trace( &tr, ent->r.currentOrigin, ent->r.mins, standMaxs,
+			ent->r.currentOrigin, ent->s.number, ent->clipmask );
+		if ( tr.startsolid || tr.allsolid ) {
+			return qtrue;
+		}
+	}
+	ent->r.maxs[2] = def->maxs[2];
+	return qfalse;
+}
+
+static gentity_t *G_RtcwAiMovementFireTarget( gentity_t *ent, svRtcwAiState_t *st, const vec3_t moveDir ) {
+	gentity_t *target;
+	vec3_t toEnemy;
+
+	if ( st->scriptFireTargetEnt >= 0 && st->scriptFireTargetEnt < MAX_GENTITIES ) {
+		target = &g_entities[st->scriptFireTargetEnt];
+		if ( target->inuse ) {
+			return target;
+		}
+	}
+	if ( st->scriptGoalNoAttack || st->enemyNum < 0 || st->enemyNum >= MAX_GENTITIES ) {
+		return NULL;
+	}
+	target = &g_entities[st->enemyNum];
+	if ( !G_RtcwAiIsEnemy( ent, st, target ) ) {
+		return NULL;
+	}
+	VectorSubtract( target->r.currentOrigin, ent->r.currentOrigin, toEnemy );
+	if ( st->lastPainTime >= ent->scriptStatus.scriptStackChangeTime
+		|| DotProduct( moveDir, toEnemy ) > 0.0f ) {
+		return target;
+	}
+	return NULL;
+}
+
 static qboolean G_RtcwRunScriptedOverride( gentity_t *ent, svRtcwAiState_t *st,
 	const rtcwAiCharDef_t *def, const svRtcwCharCache_t *cc, float dt )
 {
@@ -3530,11 +3638,13 @@ static qboolean G_RtcwRunScriptedOverride( gentity_t *ent, svRtcwAiState_t *st,
 
 	/* 1. Active scripted marker locomotion (walktomarker / runtomarker / gotomarker) */
 	if ( ent->scriptStatus.scriptEventIndex >= 0
-		&& st->scriptGoalEnt >= 0 && st->scriptGoalEnt < MAX_GENTITIES ) {
+		&& st->scriptGoalEnt >= 0 && st->scriptGoalEnt < MAX_GENTITIES
+		&& st->scriptGoalStepKey == G_RtcwScriptStepKey( ent ) ) {
 		gentity_t *goal = &g_entities[st->scriptGoalEnt];
 		if ( goal->inuse ) {
 			vec3_t goalOrigin, toGoal, flatDir, right, steer;
 			float dist2d, moveSpd;
+			gentity_t *fireTarget;
 
 			ent->s.eFlags &= ~EF_FIRING;
 			VectorClear( ent->s.angles2 );
@@ -3546,6 +3656,7 @@ static qboolean G_RtcwRunScriptedOverride( gentity_t *ent, svRtcwAiState_t *st,
 			VectorSubtract( goalOrigin, ent->r.currentOrigin, toGoal );
 			VectorSet( flatDir, toGoal[0], toGoal[1], 0.0f );
 			dist2d = VectorNormalize( flatDir );
+			fireTarget = G_RtcwAiMovementFireTarget( ent, st, flatDir );
 
 			if ( dist2d > 2.0f ) {
 				VectorCopy( flatDir, steer );
@@ -3555,9 +3666,17 @@ static qboolean G_RtcwRunScriptedOverride( gentity_t *ent, svRtcwAiState_t *st,
 					VectorNormalize( steer );
 				}
 				st->idealYaw = vectoyaw( steer );
+				if ( fireTarget ) {
+					vec3_t lookDir, lookAngles;
+					VectorSubtract( fireTarget->r.currentOrigin, ent->r.currentOrigin, lookDir );
+					vectoangles( lookDir, lookAngles );
+					st->idealYaw = lookAngles[YAW];
+					ent->s.angles2[PITCH] = Com_Clamp( -32, 32, AngleNormalize180( lookAngles[PITCH] ) );
+				}
 				G_RtcwAiTurnTowardYaw( ent, st->idealYaw, def->yawSpeed * 1.15f, dt );
 				{
-					qboolean doCrouch = ( st->scriptMoveMode == 2 ) ? qtrue : qfalse;
+					qboolean doCrouch = G_RtcwAiSetCrouchHull( ent, def,
+						st->scriptGoalCrouch || st->scriptMoveMode == 2 );
 					qboolean doWalk = ( st->scriptGoalWalk || st->scriptMoveMode == 1 ) ? qtrue : qfalse;
 
 					if ( cc ) {
@@ -3575,8 +3694,10 @@ static qboolean G_RtcwRunScriptedOverride( gentity_t *ent, svRtcwAiState_t *st,
 						} else {
 							moveSpd = def->runSpeed;
 						}
-						if ( !st->scriptGoalNoStop && dt > 0.001f && moveSpd * dt > dist2d ) {
-							moveSpd = dist2d / dt;
+						if ( !st->scriptGoalNoStop && dt > 0.001f
+							&& moveSpd * dt > dist2d - ( st->scriptGoalCast ? 64.0f : 0.0f ) ) {
+							moveSpd = ( dist2d - ( st->scriptGoalCast ? 64.0f : 0.0f ) ) / dt;
+							if ( moveSpd < 0.0f ) moveSpd = 0.0f;
 						}
 						st->velocity[0] = steer[0] * moveSpd;
 						st->velocity[1] = steer[1] * moveSpd;
@@ -3585,6 +3706,11 @@ static qboolean G_RtcwRunScriptedOverride( gentity_t *ent, svRtcwAiState_t *st,
 			} else if ( onGround ) {
 				st->velocity[0] = 0.0f;
 				st->velocity[1] = 0.0f;
+			}
+			if ( fireTarget && !st->scriptGoalNoAttack && level.time >= st->noattackEndTime ) {
+				G_RtcwAiRunWeaponFire( ent, st, cc, fireTarget,
+					G_RtcwAiHasLineOfSight( ent, fireTarget ),
+					Distance( ent->r.currentOrigin, fireTarget->r.currentOrigin ), qtrue );
 			}
 			return qtrue;
 		}
@@ -3625,6 +3751,7 @@ static qboolean G_RtcwRunScriptedOverride( gentity_t *ent, svRtcwAiState_t *st,
 	/* 3. Active scripted wait while relaxed (or while looking at a dialogue/inspection target) */
 	if ( ent->scriptStatus.scriptEventIndex >= 0
 		&& ( st->scriptWaitForever || level.time < st->scriptWaitEndTime )
+		&& ( st->scriptFollowEnt < 0 || st->scriptWaitNoMove )
 		&& ( st->brainState == AI_BRAIN_RELAXED || level.time < st->noattackEndTime ) ) {
 		ent->s.eFlags &= ~EF_FIRING;
 		VectorClear( ent->s.angles2 );
@@ -3689,6 +3816,7 @@ void G_RunRtcwAiCharacter( gentity_t *ent ) {
 		st->idealYaw = ent->r.currentAngles[YAW];
 		st->enemyNum = -1;
 		st->leaderEntNum = -1;
+		st->scriptFollowEnt = -1;
 		st->scriptGoalEnt = -1;
 		st->scriptFireTargetEnt = -1;
 		st->scriptLookEnt = -1;
@@ -3714,7 +3842,11 @@ void G_RunRtcwAiCharacter( gentity_t *ent ) {
 
 	if ( st->brainState != AI_BRAIN_DEAD && !( ent->s.eFlags & EF_DEAD ) ) {
 
+		if ( level.time < st->knockbackEndTime ) {
+			ent->s.eFlags &= ~EF_FIRING;
+		}
 		if ( !( st->mountedGunEnt >= 0 && G_RtcwRunMountedGunBrain( ent, st, def, cc, dt ) )
+			&& level.time >= st->knockbackEndTime
 			&& !G_RtcwRunScriptedOverride( ent, st, def, cc, dt ) ) {
 			if ( st->charId == RTCW_AICHAR_LOPER && cc ) {
 				G_RtcwRunLoperBrain( ent, st, def, cc, dt );
@@ -3740,6 +3872,15 @@ void G_RunRtcwAiCharacter( gentity_t *ent ) {
 		}
 	}
 
+	if ( st->brainState != AI_BRAIN_DEAD && !( ent->s.eFlags & EF_DEAD )
+		&& !( st->scriptGoalEnt >= 0
+			&& st->scriptGoalStepKey == G_RtcwScriptStepKey( ent )
+			&& ( st->scriptGoalCrouch || st->scriptMoveMode == 2 ) ) ) {
+		if ( G_RtcwAiSetCrouchHull( ent, def, qfalse ) && cc ) {
+			G_RtcwAiApplyLocomotionAnim( ent, st, cc, st->animState,
+				VectorLengthSquared( st->velocity ) > 100.0f ? RTCW_AMOVE_WALKCR : RTCW_AMOVE_IDLECR, 0 );
+		}
+	}
 	cleanMove = G_RtcwAiStepSlideMove( ent, st, dt );
 	if ( st->brainState != AI_BRAIN_DEAD && !( ent->s.eFlags & EF_DEAD ) ) {
 		G_RtcwAiTouchDoorTriggers( ent );
@@ -4013,6 +4154,7 @@ static gentity_t *G_RtcwMaterializeCharacterOnEntity( gentity_t *ai,
 		st->idealYaw = angles[YAW];
 		st->enemyNum = -1;
 		st->leaderEntNum = -1;
+		st->scriptFollowEnt = -1;
 		st->scriptGoalEnt = -1;
 		st->scriptFireTargetEnt = -1;
 		st->scriptLookEnt = -1;
@@ -4486,6 +4628,9 @@ qboolean G_RtcwAiScriptAction_ResetScript( gentity_t *ent ) {
 	st = &s_svAiStates[ent->s.number];
 	if ( st->active ) {
 		st->scriptGoalEnt = -1;
+		st->scriptGoalCrouch = qfalse;
+		st->scriptFollowEnt = -1;
+		st->scriptFollowNoAttack = qfalse;
 		st->scriptFireTargetEnt = -1;
 		st->scriptLookEnt = -1;
 		st->scriptWaitEndTime = 0;
@@ -4517,12 +4662,14 @@ qboolean G_RtcwAiScriptAction_ClearAnim( gentity_t *ent, char *params ) {
 	return qtrue;
 }
 
-qboolean G_RtcwAiScriptAction_GotoMarker( gentity_t *ent, char *params, qboolean isWalk ) {
+/* Shared marker/cast movement: cast goals stay live and stop 64 units away,
+ * while markers retain the precise 8-unit arrival used by cutscenes. */
+static qboolean G_RtcwAiScriptMoveTo( gentity_t *ent, char *params, int moveMode, qboolean isCast ) {
 	svRtcwAiState_t *st;
 	char *pString, *token;
-	char markerName[MAX_QPATH];
-	qboolean noStop = qfalse;
-	gentity_t *marker;
+	char goalName[MAX_QPATH], fireName[MAX_QPATH];
+	qboolean noStop = qfalse, noAttack = qfalse;
+	gentity_t *goal, *fireTarget;
 	int stepKey;
 	float dx, dy, dz, dist2d, reachDist;
 
@@ -4533,65 +4680,177 @@ qboolean G_RtcwAiScriptAction_GotoMarker( gentity_t *ent, char *params, qboolean
 	if ( !st->active || st->brainState == AI_BRAIN_DEAD ) {
 		return qtrue;
 	}
-
 	pString = params;
 	token = COM_ParseExt( &pString, qfalse );
-	if ( !token[0] ) {
-		return qtrue;
-	}
-	Q_strncpyz( markerName, token, sizeof( markerName ) );
-
-	while ( 1 ) {
-		token = COM_ParseExt( &pString, qfalse );
-		if ( !token[0] ) {
-			break;
-		}
+	Q_strncpyz( goalName, token, sizeof( goalName ) );
+	fireName[0] = '\0';
+	while ( ( token = COM_ParseExt( &pString, qfalse ) )[0] ) {
 		if ( !Q_stricmp( token, "nostop" ) ) {
 			noStop = qtrue;
+		} else if ( !Q_stricmp( token, "noattack" ) ) {
+			noAttack = qtrue;
+		} else if ( !fireName[0] ) {
+			Q_strncpyz( fireName, token, sizeof( fireName ) );
 		}
 	}
 
 	stepKey = G_RtcwScriptStepKey( ent );
 	if ( st->scriptGoalStepKey != stepKey || st->scriptGoalEnt < 0 ) {
-		marker = G_Find( NULL, FOFS( targetname ), markerName );
-		if ( !marker || !marker->inuse ) {
+		goal = isCast ? G_RtcwFindScriptTargetEntity( goalName )
+			: G_Find( NULL, FOFS( targetname ), goalName );
+		if ( !goal || !goal->inuse || goal == ent
+			|| ( isCast && goal->s.eType != ET_AI_CHARACTER && !goal->client ) ) {
+			G_Printf( "RTCW AI %s: missing %s goal '%s'\n", ent->aiName ? ent->aiName : "<unnamed>",
+				isCast ? "cast" : "marker", goalName );
 			st->scriptGoalEnt = -1;
 			return qtrue;
 		}
 		st->scriptGoalStepKey = stepKey;
-		st->scriptGoalEnt = marker->s.number;
-		st->scriptGoalWalk = isWalk;
-		st->scriptGoalNoStop = noStop;
+		st->scriptGoalEnt = goal->s.number;
+		st->scriptGoalWalk = ( moveMode == 1 );
+		st->scriptGoalCrouch = ( moveMode == 2 );
+		st->scriptGoalCast = isCast;
+		st->scriptGoalNoStop = noStop && !isCast;
+		st->scriptGoalNoAttack = noAttack;
+		st->scriptFireTargetEnt = -1;
+		st->scriptFollowEnt = -1;
+		st->scriptFollowNoAttack = qfalse;
+		if ( fireName[0] ) {
+			fireTarget = G_RtcwFindScriptTargetEntity( fireName );
+			if ( fireTarget && fireTarget != ent ) {
+				st->scriptFireTargetEnt = fireTarget->s.number;
+			} else {
+				G_Printf( "RTCW AI: missing firetarget '%s'\n", fireName );
+			}
+		}
 	}
 
-	if ( st->scriptGoalEnt < 0 || st->scriptGoalEnt >= MAX_GENTITIES || !g_entities[st->scriptGoalEnt].inuse ) {
+	goal = &g_entities[st->scriptGoalEnt];
+	if ( !goal->inuse || ( isCast && ( goal->health <= 0 || ( goal->s.eFlags & EF_DEAD ) ) ) ) {
 		st->scriptGoalEnt = -1;
+		st->scriptFireTargetEnt = -1;
 		return qtrue;
 	}
-
-	marker = &g_entities[st->scriptGoalEnt];
-	dx = marker->r.currentOrigin[0] - ent->r.currentOrigin[0];
-	dy = marker->r.currentOrigin[1] - ent->r.currentOrigin[1];
-	dz = (float)fabs( marker->r.currentOrigin[2] - ent->r.currentOrigin[2] );
+	dx = goal->r.currentOrigin[0] - ent->r.currentOrigin[0];
+	dy = goal->r.currentOrigin[1] - ent->r.currentOrigin[1];
+	dz = (float)fabs( goal->r.currentOrigin[2] - ent->r.currentOrigin[2] );
 	dist2d = (float)sqrt( dx * dx + dy * dy );
-	reachDist = noStop ? 32.0f : 8.0f;
+	reachDist = isCast ? 64.0f : ( noStop ? 32.0f : 8.0f );
 
-	/* Safety timeout if completely blocked from reaching a distant marker */
-	if ( level.time - ent->scriptStatus.scriptStackChangeTime > 18000 ) {
+	/* Retain the marker safety fallback, but do not time out chasing a moving
+	 * cast member merely because the player kept moving for 18 seconds. */
+	if ( !isCast && level.time - ent->scriptStatus.scriptStackChangeTime > 18000 ) {
+		G_Printf( "RTCW AI: timed out reaching marker '%s'\n", goalName );
 		st->scriptGoalEnt = -1;
+		st->scriptFireTargetEnt = -1;
 		return qtrue;
 	}
-
-	if ( dist2d <= reachDist && dz <= 72.0f ) {
-		if ( !noStop ) {
+	if ( dist2d <= reachDist && dz <= ( isCast ? 48.0f : 72.0f ) ) {
+		if ( !st->scriptGoalNoStop ) {
 			st->velocity[0] = 0.0f;
 			st->velocity[1] = 0.0f;
 		}
 		st->scriptGoalEnt = -1;
+		st->scriptFireTargetEnt = -1;
 		return qtrue;
 	}
-
 	return qfalse;
+}
+
+qboolean G_RtcwAiScriptAction_GotoMarker( gentity_t *ent, char *params, qboolean isWalk ) {
+	return G_RtcwAiScriptMoveTo( ent, params, isWalk ? 1 : 0, qfalse );
+}
+
+qboolean G_RtcwAiScriptAction_CrouchToMarker( gentity_t *ent, char *params ) {
+	return G_RtcwAiScriptMoveTo( ent, params, 2, qfalse );
+}
+
+qboolean G_RtcwAiScriptAction_GotoCast( gentity_t *ent, char *params ) {
+	return G_RtcwAiScriptMoveTo( ent, params, 0, qtrue );
+}
+
+qboolean G_RtcwAiScriptAction_WalkToCast( gentity_t *ent, char *params ) {
+	return G_RtcwAiScriptMoveTo( ent, params, 1, qtrue );
+}
+
+qboolean G_RtcwAiScriptAction_CrouchToCast( gentity_t *ent, char *params ) {
+	return G_RtcwAiScriptMoveTo( ent, params, 2, qtrue );
+}
+
+qboolean G_RtcwAiScriptAction_FollowCast( gentity_t *ent, char *params ) {
+	char *pString, *token;
+	gentity_t *leader;
+	svRtcwAiState_t *st;
+
+	if ( !ent || ent->s.eType != ET_AI_CHARACTER || !params || !params[0] ) {
+		return qtrue;
+	}
+	st = &s_svAiStates[ent->s.number];
+	if ( !st->active ) {
+		return qtrue;
+	}
+	pString = params;
+	token = COM_ParseExt( &pString, qfalse );
+	leader = G_RtcwFindScriptTargetEntity( token );
+	if ( !leader || !leader->inuse || leader == ent
+		|| ( !leader->client && leader->s.eType != ET_AI_CHARACTER ) ) {
+		G_Printf( "RTCW AI: missing followcast '%s'\n", token );
+		return qtrue;
+	}
+	st->scriptGoalEnt = -1;
+	st->scriptFireTargetEnt = -1;
+	st->scriptFollowEnt = leader->s.number;
+	st->followMoveMode = 0;
+	token = COM_ParseExt( &pString, qfalse );
+	st->scriptFollowNoAttack = !Q_stricmp( token, "noattack" );
+	return qtrue;	/* background chase: subsequent dialogue/waits can run */
+}
+
+/* The player .ai script runs on an invisible controller in aiq3, unlike
+ * iortcw's player cast state. Resolve its flag actions to the real player. */
+static gentity_t *G_RtcwAiScriptActor( gentity_t *ent ) {
+	if ( ent && ent == level.playerScriptEnt ) {
+		return g_entities[0].inuse && g_entities[0].client ? &g_entities[0] : NULL;
+	}
+	return ent && ent->s.eType == ET_AI_CHARACTER ? ent : NULL;
+}
+
+static qboolean G_RtcwAiScriptFlag( gentity_t *ent, char *params, int flag, qboolean inverted, const char *name ) {
+	char *pString, *token;
+	qboolean enable;
+
+	ent = G_RtcwAiScriptActor( ent );
+	if ( !ent ) {
+		return qtrue;
+	}
+	pString = params;
+	token = params ? COM_ParseExt( &pString, qfalse ) : "";
+	if ( !Q_stricmp( token, "on" ) ) {
+		enable = qtrue;
+	} else if ( !Q_stricmp( token, "off" ) ) {
+		enable = qfalse;
+	} else {
+		G_Printf( "RTCW AI: %s requires on/off\n", name );
+		return qtrue;
+	}
+	if ( enable != inverted ) {
+		ent->flags |= flag;
+	} else {
+		ent->flags &= ~flag;
+	}
+	return qtrue;
+}
+
+qboolean G_RtcwAiScriptAction_GodMode( gentity_t *ent, char *params ) {
+	return G_RtcwAiScriptFlag( ent, params, FL_GODMODE, qfalse, "godmode" );
+}
+
+qboolean G_RtcwAiScriptAction_NoAIDamage( gentity_t *ent, char *params ) {
+	return G_RtcwAiScriptFlag( ent, params, FL_NO_AI_DAMAGE, qfalse, "noaidamage" );
+}
+
+qboolean G_RtcwAiScriptAction_KnockBack( gentity_t *ent, char *params ) {
+	return G_RtcwAiScriptFlag( ent, params, FL_NO_KNOCKBACK, qtrue, "knockback" );
 }
 
 qboolean G_RtcwAiScriptAction_FaceTargetAngles( gentity_t *ent, char *params ) {
@@ -4622,7 +4881,7 @@ qboolean G_RtcwAiScriptAction_Wait( gentity_t *ent, char *params ) {
 	svRtcwAiState_t *st;
 	char *pString, *token;
 	int stepKey, durMs = 0;
-	qboolean forever = qfalse;
+	qboolean forever = qfalse, noMove = qfalse;
 	const char *faceName = NULL;
 	char faceBuf[MAX_QPATH];
 
@@ -4652,6 +4911,7 @@ qboolean G_RtcwAiScriptAction_Wait( gentity_t *ent, char *params ) {
 			Q_strncpyz( faceBuf, token, sizeof( faceBuf ) );
 			faceName = faceBuf;
 		} else {
+			noMove = ( atof( token ) == 0.0 );
 			token = COM_ParseExt( &pString, qfalse );
 			if ( token[0] ) {
 				Q_strncpyz( faceBuf, token, sizeof( faceBuf ) );
@@ -4664,6 +4924,7 @@ qboolean G_RtcwAiScriptAction_Wait( gentity_t *ent, char *params ) {
 	if ( st->scriptWaitStepKey != stepKey ) {
 		st->scriptWaitStepKey = stepKey;
 		st->scriptWaitForever = forever;
+		st->scriptWaitNoMove = noMove;
 		st->scriptWaitEndTime = forever ? ( level.time + 600000 ) : ( level.time + ( durMs > 0 ? durMs : 50 ) );
 		st->scriptLookEnt = -1;
 		if ( faceName && faceName[0] ) {
@@ -5154,6 +5415,7 @@ qboolean G_RtcwAiScriptAction_Attack( gentity_t *ent, char *params ) {
 		return qtrue;
 	}
 	st->noattackEndTime = 0;
+	st->scriptFollowNoAttack = qfalse;
 	if ( params && params[0] ) {
 		pString = params;
 		token = COM_ParseExt( &pString, qfalse );
@@ -5252,6 +5514,13 @@ qboolean G_RtcwAiScriptAction_Mount( gentity_t *ent, char *params ) {
 	if ( VectorLength( toGunner ) > 48.0f ) {
 		// still walking up to the gun
 		st->scriptGoalEnt = gun->s.number;
+		st->scriptFollowEnt = -1;
+		st->scriptFollowNoAttack = qfalse;
+		st->scriptGoalStepKey = G_RtcwScriptStepKey( ent );
+		st->scriptGoalCast = qfalse;
+		st->scriptGoalCrouch = qfalse;
+		st->scriptGoalNoAttack = qtrue;
+		st->scriptFireTargetEnt = -1;
 		st->scriptGoalWalk = qtrue;
 		st->scriptGoalNoStop = qfalse;
 		return qfalse;

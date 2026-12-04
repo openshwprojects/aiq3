@@ -53,6 +53,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define FL_FORCE_GESTURE		0x00008000	// force gesture on client
 #define FL_TOGGLE				0x00010000	// mover waits in both start and end states for trigger
 #define FL_DOORNOISE			0x00020000	// rotating door always plays full open/close sound
+#define FL_NO_AI_DAMAGE			0x00080000	// RTCW scripted protection from AI attacks
 #define FL_KICKACTIVATE			0x00040000	// RTCW door/trigger breached with +kick
 
 // movers are things like doors, plats, buttons, etc
@@ -1184,6 +1185,14 @@ void G_RtcwAiScriptEventByName( const char *name, const char *eventStr, const ch
 gentity_t *G_RtcwFindSpawnedAiByName( const char *aiName );
 void G_RtcwAiApplyScriptAttribute( gentity_t *ent, const char *key, const char *val );
 qboolean G_RtcwAiScriptAction_GotoMarker( gentity_t *ent, char *params, qboolean isWalk );
+qboolean G_RtcwAiScriptAction_CrouchToMarker( gentity_t *ent, char *params );
+qboolean G_RtcwAiScriptAction_GotoCast( gentity_t *ent, char *params );
+qboolean G_RtcwAiScriptAction_WalkToCast( gentity_t *ent, char *params );
+qboolean G_RtcwAiScriptAction_CrouchToCast( gentity_t *ent, char *params );
+qboolean G_RtcwAiScriptAction_FollowCast( gentity_t *ent, char *params );
+qboolean G_RtcwAiScriptAction_GodMode( gentity_t *ent, char *params );
+qboolean G_RtcwAiScriptAction_NoAIDamage( gentity_t *ent, char *params );
+qboolean G_RtcwAiScriptAction_KnockBack( gentity_t *ent, char *params );
 qboolean G_RtcwAiScriptAction_FaceTargetAngles( gentity_t *ent, char *params );
 qboolean G_RtcwAiScriptAction_Wait( gentity_t *ent, char *params );
 qboolean G_RtcwAiScriptAction_PlayAnim( gentity_t *ent, char *params );

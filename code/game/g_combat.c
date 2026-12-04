@@ -879,6 +879,13 @@ void G_Damage( gentity_t *targ, gentity_t *inflictor, gentity_t *attacker,
 		return;
 	}
 
+	// iortcw SFL_NOAIDAMAGE protects the recipient from cast AI damage,
+	// including splash, before knockback or pain. Human/world damage still applies.
+	if ( targ->s.eType == ET_AI_CHARACTER && ( targ->flags & FL_NO_AI_DAMAGE )
+		&& ( attacker->s.eType == ET_AI_CHARACTER || ( attacker->r.svFlags & SVF_BOT ) ) ) {
+		return;
+	}
+
 	// Friendly squadmates (/spawn_friend) never deal friendly-fire damage to human players or fellow friendly AI
 	if ( attacker != targ && G_IsRtcwFriendlyAi( attacker ) ) {
 		if ( ( targ->client && !( targ->r.svFlags & SVF_BOT ) ) || G_IsRtcwFriendlyAi( targ ) ) {
