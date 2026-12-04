@@ -28,6 +28,9 @@ void S_Shutdown( void );
 void S_StartSound( vec3_t origin, int entnum, int entchannel, sfxHandle_t sfx );
 void S_StartLocalSound( sfxHandle_t sfx, int channelNum );
 
+// Current decoded CHAN_VOICE amplitude, independent of output/capture volume.
+int S_GetVoiceAmplitude( int entityNum );
+
 void S_StartBackgroundTrack( const char *intro, const char *loop );
 void S_StopBackgroundTrack( void );
 

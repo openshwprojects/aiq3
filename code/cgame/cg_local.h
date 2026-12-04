@@ -1779,6 +1779,7 @@ int			trap_CM_MarkFragments( int numPoints, const vec3_t *points,
 // normal sounds will have their volume dynamically changed as their entity
 // moves and the listener moves
 void		trap_S_StartSound( vec3_t origin, int entityNum, int entchannel, sfxHandle_t sfx );
+int			trap_S_GetVoiceAmplitude( int entityNum );
 void		trap_S_StopLoopingSound(int entnum);
 
 // a local sound is always played full volume

@@ -508,6 +508,117 @@ void S_PaintChannelFromMuLaw( channel_t *ch, sfx_t *sc, int count, int sampleOff
 S_PaintChannels
 ===================
 */
+#define VOICE_MIX_WINDOWS 256
+typedef struct {
+	int entity, first, last;
+	byte amplitude;
+} voiceMixChannel_t;
+typedef struct {
+	int stamp;
+	voiceMixChannel_t channels[MAX_CHANNELS * 2];
+} voiceMixWindow_t;
+static voiceMixWindow_t voiceMix[VOICE_MIX_WINDOWS];
+
+void S_ClearVoiceAmplitudes( void ) {
+	int i;
+	Com_Memset( voiceMix, 0, sizeof( voiceMix ) );
+	for ( i = 0; i < VOICE_MIX_WINDOWS; i++ ) voiceMix[i].stamp = -1;
+}
+
+void S_ClearEntityVoiceAmplitude( int entityNum ) {
+	int i, j;
+	for ( i = 0; i < VOICE_MIX_WINDOWS; i++ ) {
+		for ( j = 0; j < MAX_CHANNELS * 2; j++ ) {
+			if ( voiceMix[i].channels[j].entity == entityNum ) voiceMix[i].channels[j].amplitude = 0;
+		}
+	}
+}
+
+/* A replacement starts on the mix timeline, after an already buffered prefix.
+ * Retain that prefix separately if both sounds share one ten-ms window. */
+void S_ReplaceVoiceChannel( int channel, int sampleTime ) {
+	int i, window;
+	if ( channel < 0 || channel >= MAX_CHANNELS || sampleTime < 0 ) return;
+	window = sampleTime / MAX( dma.speed / 100, 1 );
+	for ( i = 0; i < VOICE_MIX_WINDOWS; i++ ) {
+		voiceMixChannel_t *voice = &voiceMix[i].channels[channel];
+		voiceMixChannel_t *previous = &voiceMix[i].channels[channel + MAX_CHANNELS];
+		if ( voiceMix[i].stamp < window ) continue;
+		if ( previous->last > sampleTime ) previous->last = sampleTime;
+		if ( voice->last > voice->first && voice->first < sampleTime ) {
+			*previous = *voice;
+			previous->last = MIN( previous->last, sampleTime );
+		}
+		Com_Memset( voice, 0, sizeof( *voice ) );
+	}
+}
+
+int S_MixVoiceAmplitude( int entityNum, int sampleTime ) {
+	int i, window, result = 0;
+	voiceMixWindow_t *mixed;
+	if ( entityNum < 0 || entityNum >= MAX_GENTITIES || sampleTime < 0 || dma.speed < 1 ) return 0;
+	window = sampleTime / MAX( dma.speed / 100, 1 );
+	mixed = &voiceMix[window % VOICE_MIX_WINDOWS];
+	if ( mixed->stamp != window ) return 0;
+	for ( i = 0; i < MAX_CHANNELS * 2; i++ ) {
+		voiceMixChannel_t *voice = &mixed->channels[i];
+		if ( voice->entity == entityNum && sampleTime >= voice->first && sampleTime < voice->last &&
+			voice->amplitude > result ) result = voice->amplitude;
+	}
+	return result;
+}
+
+/* Record source energy on the playback sample timeline, before output gain.
+ * Mixer channels may retire while their already mixed samples are still audible.
+ * This bounded ring retains that tail without retaining pointers to sound data. */
+static void S_RecordVoiceAmplitude( int channel, const channel_t *ch, const sfx_t *sc,
+	int offset, int count, int sampleTime ) {
+	short decoded[SND_CHUNK_SIZE * 4];
+	sndBuffer *chunk;
+	int chunkSamples, channels, part, width, i, window, amplitude;
+	int windowSamples = MAX( dma.speed / 100, 1 );
+	const short *samples;
+	if ( ch->entchannel != CHAN_VOICE || ch->entnum < 0 || ch->entnum >= MAX_GENTITIES ||
+		sc->defaultSound || offset < 0 || count <= 0 ) return;
+	channels = sc->soundCompressionMethod ? 1 : sc->soundChannels;
+	if ( channels < 1 || channels > 2 ) return;
+	chunkSamples = sc->soundCompressionMethod == 1 ? SND_CHUNK_SIZE * 4 :
+		( sc->soundCompressionMethod ? SND_CHUNK_SIZE * 2 : SND_CHUNK_SIZE );
+	offset *= channels;
+	chunk = sc->soundData;
+	while ( chunk && offset >= chunkSamples ) {
+		chunk = chunk->next;
+		offset -= chunkSamples;
+	}
+	while ( chunk && count > 0 ) {
+		if ( sc->soundCompressionMethod == 1 ) S_AdpcmGetSamples( chunk, decoded );
+		else if ( sc->soundCompressionMethod == 2 ) decodeWavelet( chunk, decoded );
+		else if ( sc->soundCompressionMethod == 3 ) {
+			for ( i = 0; i < chunkSamples; i++ ) decoded[i] = mulawToShort[( (byte *)chunk->sndChunk )[i]];
+		}
+		samples = sc->soundCompressionMethod ? decoded : chunk->sndChunk;
+		while ( offset < chunkSamples && count > 0 ) {
+			voiceMixChannel_t *voice;
+			window = sampleTime / windowSamples;
+			part = MIN( count, ( chunkSamples - offset ) / channels );
+			width = windowSamples - sampleTime % windowSamples;
+			part = MIN( part, width );
+			if ( part <= 0 ) return;
+			amplitude = S_VoiceAmplitude( (const byte *)( samples + offset ), 2, channels, part );
+			voice = &voiceMix[window % VOICE_MIX_WINDOWS].channels[channel];
+			if ( !voice->last ) voice->first = sampleTime;
+			voice->entity = ch->entnum;
+			voice->last = sampleTime + part;
+			if ( amplitude > voice->amplitude ) voice->amplitude = amplitude;
+			sampleTime += part;
+			offset += part * channels;
+			count -= part;
+		}
+		chunk = chunk->next;
+		offset = 0;
+	}
+}
+
 void S_PaintChannels( int endtime ) {
 	int 	i;
 	int 	end;
@@ -530,6 +641,18 @@ void S_PaintChannels( int endtime ) {
 		if ( endtime - s_paintedtime > PAINTBUFFER_SIZE ) {
 			end = s_paintedtime + PAINTBUFFER_SIZE;
 		}
+		{
+			int first = s_paintedtime / MAX( dma.speed / 100, 1 );
+			int last = ( end - 1 ) / MAX( dma.speed / 100, 1 );
+			int window;
+			for ( window = first; window <= last; window++ ) {
+				voiceMixWindow_t *mixed = &voiceMix[window % VOICE_MIX_WINDOWS];
+				if ( mixed->stamp != window ) {
+					mixed->stamp = window;
+					Com_Memset( mixed->channels, 0, sizeof( mixed->channels ) );
+				}
+			}
+		}
 
 		// clear the paint buffer and mix any raw samples...
 		Com_Memset(paintbuffer, 0, sizeof (paintbuffer));
@@ -549,7 +672,7 @@ void S_PaintChannels( int endtime ) {
 		// paint in the channels.
 		ch = s_channels;
 		for ( i = 0; i < MAX_CHANNELS ; i++, ch++ ) {		
-			if ( !ch->thesfx || (ch->leftvol<0.25 && ch->rightvol<0.25 )) {
+			if ( !ch->thesfx ) {
 				continue;
 			}
 
@@ -567,6 +690,8 @@ void S_PaintChannels( int endtime ) {
 			}
 
 			if ( count > 0 ) {	
+				S_RecordVoiceAmplitude( i, ch, sc, sampleOffset, count, ltime );
+				if ( ch->leftvol < 0.25 && ch->rightvol < 0.25 ) continue;
 				if( sc->soundCompressionMethod == 1) {
 					S_PaintChannelFromADPCM		(ch, sc, count, sampleOffset, ltime - s_paintedtime);
 				} else if( sc->soundCompressionMethod == 2) {

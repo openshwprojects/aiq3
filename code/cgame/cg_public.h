@@ -166,6 +166,8 @@ typedef enum {
 	CG_FS_SEEK,
 	CG_FS_GETORIGINPATH,
 	CG_R_LERPTAG_ENT,
+	// Appended extension; preserve all original Quake III syscall numbers.
+	CG_S_GETVOICEAMPLITUDE,
 
 /*
 	CG_LOADCAMERA,

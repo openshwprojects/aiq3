@@ -198,6 +198,10 @@ void	trap_S_StartLocalSound( sfxHandle_t sfx, int channelNum ) {
 	syscall( CG_S_STARTLOCALSOUND, sfx, channelNum );
 }
 
+int trap_S_GetVoiceAmplitude( int entityNum ) {
+	return syscall( CG_S_GETVOICEAMPLITUDE, entityNum );
+}
+
 void	trap_S_ClearLoopingSounds( qboolean killall ) {
 	syscall( CG_S_CLEARLOOPINGSOUNDS, killall );
 }

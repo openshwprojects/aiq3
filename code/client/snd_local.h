@@ -130,6 +130,7 @@ typedef struct
 	void (*Shutdown)(void);
 	void (*StartSound)( vec3_t origin, int entnum, int entchannel, sfxHandle_t sfx );
 	void (*StartLocalSound)( sfxHandle_t sfx, int channelNum );
+	int (*GetVoiceAmplitude)( int entityNum );
 	void (*StartBackgroundTrack)( const char *intro, const char *loop );
 	void (*StopBackgroundTrack)( void );
 	void (*RawSamples)(int stream, int samples, int rate, int width, int channels, const byte *data, float volume, int entityNum);
@@ -155,6 +156,21 @@ typedef struct
 	void (*MasterGain)( float gain );
 #endif
 } soundInterface_t;
+
+typedef struct {
+	byte *values;
+	int count, windowSamples, sampleFrames;
+} sndVoiceEnvelope_t;
+
+int S_VoiceAmplitude( const byte *data, int width, int channels, int frames );
+void S_BuildVoiceEnvelope( sndVoiceEnvelope_t *envelope, const byte *data,
+	int bytes, int width, int channels, int rate, int frames );
+void S_FreeVoiceEnvelope( sndVoiceEnvelope_t *envelope );
+int S_VoiceEnvelopeAmplitude( const sndVoiceEnvelope_t *envelope, int sample );
+void S_ClearVoiceAmplitudes( void );
+void S_ClearEntityVoiceAmplitude( int entityNum );
+void S_ReplaceVoiceChannel( int channel, int sampleTime );
+int S_MixVoiceAmplitude( int entityNum, int sampleTime );
 
 
 /*

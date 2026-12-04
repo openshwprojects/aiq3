@@ -92,6 +92,7 @@ equ trap_R_inPVS						-89
 equ trap_FS_Seek			-90
 equ trap_FS_GetOriginPath	-91
 equ trap_R_LerpTagEntity	-92
+equ trap_S_GetVoiceAmplitude	-93
 
 equ	memset						-101
 equ	memcpy						-102

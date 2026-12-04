@@ -133,6 +133,7 @@ typedef struct alSfx_s
 	char			filename[MAX_QPATH];
 	ALuint		buffer;					// OpenAL buffer
 	snd_info_t	info;					// information for this sound like rate, sample count..
+	sndVoiceEnvelope_t voiceEnvelope;
 
 	qboolean	isDefault;				// Couldn't be loaded - use default FX
 	qboolean	isDefaultChecked;		// Sound has been check if it isDefault
@@ -276,6 +277,7 @@ static void S_AL_BufferUnload(sfxHandle_t sfx)
 				knownSfx[sfx].filename);
 
 	knownSfx[sfx].inMemory = qfalse;
+	S_FreeVoiceEnvelope( &knownSfx[sfx].voiceEnvelope );
 }
 
 /*
@@ -441,6 +443,8 @@ static void S_AL_BufferLoad(sfxHandle_t sfx, qboolean cache)
 	}
 
 	curSfx->info = info;
+	S_BuildVoiceEnvelope( &curSfx->voiceEnvelope, data, info.size,
+		info.width, info.channels, info.rate, info.samples );
 	
 	// Free the memory
 	Hunk_FreeTempMemory(data);
@@ -564,6 +568,7 @@ typedef struct src_s
 	alSrcPriority_t	priority;		// Priority
 	int		entity;			// Owning entity (-1 if none)
 	int		channel;		// Associated channel (-1 if none)
+	int		voiceEntity;		// Local sounds retain their starting listener owner.
 
 	qboolean	isActive;		// Is this source currently in use?
 	qboolean	isPlaying;		// Is this source currently playing, or stopped?
@@ -608,6 +613,25 @@ typedef struct sentity_s
 } sentity_t;
 
 static sentity_t entityList[MAX_GENTITIES];
+
+static int S_AL_GetVoiceAmplitude( int entityNum ) {
+	int i, result = 0;
+	if ( !alSourcesInitialised || entityNum < 0 || entityNum >= MAX_GENTITIES ) return 0;
+	for ( i = 0; i < srcCount; i++ ) {
+		src_t *source = &srcList[i];
+		ALint state = AL_STOPPED, offset = -1;
+		int amplitude;
+		if ( !source->isActive || !source->isPlaying || source->isLooping || source->isStream ||
+			source->voiceEntity != entityNum || source->channel != CHAN_VOICE ||
+			source->sfx < 0 || source->sfx >= numSfx || knownSfx[source->sfx].isDefault ) continue;
+		qalGetSourcei( source->alSource, AL_SOURCE_STATE, &state );
+		if ( state != AL_PLAYING ) continue;
+		qalGetSourcei( source->alSource, AL_SAMPLE_OFFSET, &offset );
+		amplitude = S_VoiceEnvelopeAmplitude( &knownSfx[source->sfx].voiceEnvelope, offset );
+		if ( amplitude > result ) result = amplitude;
+	}
+	return result;
+}
 
 /*
 =================
@@ -803,6 +827,7 @@ static void S_AL_SrcSetup(srcHandle_t src, sfxHandle_t sfx, alSrcPriority_t prio
 	curSource->priority = priority;
 	curSource->entity = entity;
 	curSource->channel = channel;
+	curSource->voiceEntity = entity >= 0 ? entity : lastListenerNumber;
 	curSource->isPlaying = qfalse;
 	curSource->isLocked = qfalse;
 	curSource->isLooping = qfalse;
@@ -1009,6 +1034,7 @@ static void S_AL_SrcKill(srcHandle_t src)
 	curSource->priority = 0;
 	curSource->entity = -1;
 	curSource->channel = -1;
+	curSource->voiceEntity = -1;
 	if(curSource->isActive)
 	{
 		curSource->isActive = qfalse;
@@ -1240,6 +1266,15 @@ static void S_AL_StartSound( vec3_t origin, int entnum, int entchannel, sfxHandl
 	vec3_t sorigin;
 	srcHandle_t src;
 	src_t *curSource;
+	int i;
+
+	if ( sfx == 0 && entchannel != CHAN_AUTO && com_basegame && !Q_stricmp( com_basegame->string, "Main" ) ) {
+		for ( i = 0; i < srcCount; i++ ) {
+			if ( srcList[i].isActive && srcList[i].channel == entchannel &&
+				( srcList[i].entity == entnum || ( entchannel == CHAN_VOICE && srcList[i].voiceEntity == entnum ) ) ) S_AL_SrcKill( i );
+		}
+		return;
+	}
 
 	if(origin)
 	{
@@ -2712,6 +2747,7 @@ qboolean S_AL_Init( soundInterface_t *si )
 	si->Shutdown = S_AL_Shutdown;
 	si->StartSound = S_AL_StartSound;
 	si->StartLocalSound = S_AL_StartLocalSound;
+	si->GetVoiceAmplitude = S_AL_GetVoiceAmplitude;
 	si->StartBackgroundTrack = S_AL_StartBackgroundTrack;
 	si->StopBackgroundTrack = S_AL_StopBackgroundTrack;
 	si->RawSamples = S_AL_RawSamples;

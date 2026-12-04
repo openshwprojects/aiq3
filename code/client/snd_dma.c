@@ -540,6 +540,7 @@ static void S_Base_StartSoundEx( vec3_t origin, int entityNum, int entchannel, s
 	}
 
 	if ( sfxHandle == 0 && entchannel != CHAN_AUTO && com_basegame && !Q_stricmp( com_basegame->string, "Main" ) ) {
+		if ( entchannel == CHAN_VOICE ) S_ClearEntityVoiceAmplitude( entityNum );
 		for ( i = 0; i < MAX_CHANNELS; i++ ) {
 			if ( s_channels[i].entnum == entityNum && s_channels[i].thesfx && s_channels[i].entchannel == entchannel ) {
 				S_ChannelFree( &s_channels[i] );
@@ -718,6 +719,7 @@ so sound doesn't stutter.
 */
 void S_Base_ClearSoundBuffer( void ) {
 	int		clear;
+	S_ClearVoiceAmplitudes();
 		
 	if (!s_soundStarted)
 		return;
@@ -1215,6 +1217,7 @@ qboolean S_ScanChannelStarts( void ) {
 		// into the very first sample
 		if ( ch->startSample == START_SAMPLE_IMMEDIATE ) {
 			ch->startSample = s_paintedtime;
+			S_ReplaceVoiceChannel( i, ch->startSample );
 			newSamples = qtrue;
 			continue;
 		}
@@ -1235,6 +1238,18 @@ S_Update
 Called once each time through the main loop
 ============
 */
+static int S_Base_GetVoiceAmplitude( int entityNum ) {
+	int sampleTime = s_soundtime;
+	if ( !s_soundStarted || s_soundMuted ) return 0;
+	if ( !CL_VideoRecording() && dma.channels > 0 && dma.fullsamples > 0 ) {
+		int position = SNDDMA_GetDMAPos() / dma.channels;
+		sampleTime -= sampleTime % dma.fullsamples;
+		sampleTime += position;
+		if ( sampleTime < s_soundtime ) sampleTime += dma.fullsamples;
+	}
+	return S_MixVoiceAmplitude( entityNum, sampleTime );
+}
+
 void S_Base_Update( void ) {
 	int			i;
 	int			total;
@@ -1620,6 +1635,7 @@ qboolean S_Base_Init( soundInterface_t *si ) {
 	si->Shutdown = S_Base_Shutdown;
 	si->StartSound = S_Base_StartSound;
 	si->StartLocalSound = S_Base_StartLocalSound;
+	si->GetVoiceAmplitude = S_Base_GetVoiceAmplitude;
 	si->StartBackgroundTrack = S_Base_StartBackgroundTrack;
 	si->StopBackgroundTrack = S_Base_StopBackgroundTrack;
 	si->RawSamples = S_Base_RawSamples;

@@ -46,6 +46,7 @@ static qboolean S_ValidSoundInterface( soundInterface_t *pSi )
 	if( !pSi->Shutdown ) return qfalse;
 	if( !pSi->StartSound ) return qfalse;
 	if( !pSi->StartLocalSound ) return qfalse;
+	if( !pSi->GetVoiceAmplitude ) return qfalse;
 	if( !pSi->StartBackgroundTrack ) return qfalse;
 	if( !pSi->StopBackgroundTrack ) return qfalse;
 	if( !pSi->RawSamples ) return qfalse;
@@ -97,6 +98,68 @@ void S_StartLocalSound( sfxHandle_t sfx, int channelNum )
 	if( si.StartLocalSound ) {
 		si.StartLocalSound( sfx, channelNum );
 	}
+}
+
+int S_GetVoiceAmplitude( int entityNum )
+{
+	int amplitude;
+	if ( entityNum < 0 || entityNum >= MAX_GENTITIES || !si.GetVoiceAmplitude ) return 0;
+	amplitude = si.GetVoiceAmplitude( entityNum );
+	return amplitude < 0 ? 0 : ( amplitude > 255 ? 255 : amplitude );
+}
+
+/* Mean absolute PCM energy avoids cancellation between alternating samples
+ * and opposite stereo channels. A small noise floor leaves actual pauses shut. */
+int S_VoiceAmplitude( const byte *data, int width, int channels, int frames )
+{
+	double sum = 0;
+	int i, sample, count, amplitude;
+	if ( !data || frames <= 0 || channels < 1 || channels > 2 || ( width != 1 && width != 2 ) ) return 0;
+	count = frames * channels;
+	for ( i = 0; i < count; i++ ) {
+		if ( width == 1 ) sample = ( (int)data[i] - 128 ) * 256;
+		else {
+			short value;
+			Com_Memcpy( &value, data + i * 2, sizeof( value ) );
+			sample = value;
+		}
+		sum += sample < 0 ? -sample : sample;
+	}
+	amplitude = (int)( ( sum / count - 128 ) * ( 255.0 / 8064.0 ) );
+	return amplitude < 0 ? 0 : ( amplitude > 255 ? 255 : amplitude );
+}
+
+void S_FreeVoiceEnvelope( sndVoiceEnvelope_t *envelope )
+{
+	if ( envelope->values ) Z_Free( envelope->values );
+	Com_Memset( envelope, 0, sizeof( *envelope ) );
+}
+
+void S_BuildVoiceEnvelope( sndVoiceEnvelope_t *envelope, const byte *data,
+	int bytes, int width, int channels, int rate, int frames )
+{
+	int i, first, count, stride;
+	S_FreeVoiceEnvelope( envelope );
+	if ( !data || bytes <= 0 || rate < 1 || channels < 1 || channels > 2 ||
+		( width != 1 && width != 2 ) || frames <= 0 ) return;
+	stride = width * channels;
+	if ( frames > bytes / stride ) frames = bytes / stride;
+	if ( frames <= 0 ) return;
+	envelope->windowSamples = MAX( rate / 100, 1 );
+	envelope->sampleFrames = frames;
+	envelope->count = ( frames - 1 ) / envelope->windowSamples + 1;
+	envelope->values = Z_Malloc( envelope->count );
+	for ( i = 0; i < envelope->count; i++ ) {
+		first = i * envelope->windowSamples;
+		count = MIN( envelope->windowSamples, frames - first );
+		envelope->values[i] = S_VoiceAmplitude( data + first * stride, width, channels, count );
+	}
+}
+
+int S_VoiceEnvelopeAmplitude( const sndVoiceEnvelope_t *envelope, int sample )
+{
+	if ( !envelope->values || sample < 0 || sample >= envelope->sampleFrames || envelope->windowSamples < 1 ) return 0;
+	return envelope->values[sample / envelope->windowSamples];
 }
 
 /*

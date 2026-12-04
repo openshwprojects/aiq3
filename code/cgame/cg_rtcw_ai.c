@@ -9,6 +9,8 @@ interpolation, footsteps, eye blinks, and Loper dynamic lightning effects.
 */
 #include "cg_local.h"
 #include "../game/bg_rtcw_ai.h"
+#include "../qcommon/qfiles.h"
+#include "../qcommon/mdc_format.h"
 
 #define RTCW_LOPER_SPINNER_SPEED	0.3f
 #define RTCW_MAX_CHAR_ACCS			6
@@ -38,6 +40,7 @@ typedef struct {
 	qhandle_t				torsoSkin;
 	qhandle_t				headModel;
 	qhandle_t				headSkin;
+	int						headNumFrames;
 	qhandle_t				spinnerModel;
 	float					modelScale;
 	int						numAccs;
@@ -80,11 +83,28 @@ typedef struct {
 } cgRtcwHeadLook_t;
 
 typedef struct {
+	qboolean		initialized;
+	unsigned int	seed;
+	qhandle_t		model;
+	int				teleportBit;
+	int				lastTime;
+	int				frame;
+	int				oldFrame;
+	int				frameTime;
+	int				oldFrameTime;
+	int				sampleTotal;
+	int				sampleTime;
+	int				nextDebugTime;
+	float			backlerp;
+} cgRtcwHeadTalk_t;
+
+typedef struct {
 	int					trailMarker;
 	int					charId;
 	cgRtcwAnimTrack_t	legs;
 	cgRtcwAnimTrack_t	torso;
 	cgRtcwHeadLook_t	headLook;
+	cgRtcwHeadTalk_t	headTalk;
 	qboolean			dead;
 	qboolean			holdDeathPose;
 	int					lastStepFrame;
@@ -109,6 +129,7 @@ typedef struct {
 	qhandle_t				bodySkin;
 	qhandle_t				headModel;
 	qhandle_t				headSkin;
+	int						headNumFrames;
 	float					modelScale;
 	int						numAccs;
 	cgRtcwAccAttachment_t	accs[RTCW_MAX_CHAR_ACCS];
@@ -204,7 +225,51 @@ static qboolean CG_RtcwExtractMd3Part( const char *skinPath, char *outPart, int 
 	return qfalse;
 }
 
-static qhandle_t CG_RtcwRegisterModelFlex( const char *baseDir, const char *relName ) {
+/* MD3 and MDC share this header prefix. Read only once at head registration;
+ * model frames are a capability, never assume that every RTCW head has 16. */
+static int CG_RtcwHeadFrameCount( const char *path ) {
+	struct {
+		int ident, version;
+		char name[MAX_QPATH];
+		int flags, numFrames;
+	} header;
+	fileHandle_t f;
+	int length;
+	int ident;
+	int version;
+	char alternate[MAX_QPATH];
+	int pathLength;
+
+	length = trap_FS_FOpenFile( path, &f, FS_READ );
+	if ( !f ) {
+		/* Match R_ReadMD3OrMDCFile: shipped head_gene.skin asks for
+		 * head2.md3 while its actual model is head2.mdc. */
+		pathLength = strlen( path );
+		if ( pathLength >= 5 && pathLength < sizeof( alternate )
+			&& ( !Q_stricmp( path + pathLength - 4, ".md3" )
+				|| !Q_stricmp( path + pathLength - 4, ".mdc" ) ) ) {
+			Q_strncpyz( alternate, path, sizeof( alternate ) );
+			alternate[pathLength - 1] = !Q_stricmp( path + pathLength - 4, ".md3" ) ? 'c' : '3';
+			length = trap_FS_FOpenFile( alternate, &f, FS_READ );
+		}
+	}
+	if ( !f ) return 0;
+	if ( length < (int)sizeof( header ) ) {
+		trap_FS_FCloseFile( f );
+		return 0;
+	}
+	trap_FS_Read( &header, sizeof( header ), f );
+	trap_FS_FCloseFile( f );
+	ident = LittleLong( header.ident );
+	version = LittleLong( header.version );
+	if ( ( ident == MDC_IDENT && version == MDC_VERSION && length >= (int)sizeof( mdcHeader_t ) )
+		|| ( ident == MD3_IDENT && version == MD3_VERSION && length >= (int)sizeof( md3Header_t ) ) ) {
+		return LittleLong( header.numFrames );
+	}
+	return 0;
+}
+
+static qhandle_t CG_RtcwRegisterModelFlex( const char *baseDir, const char *relName, int *outFrames ) {
 	char stem[MAX_QPATH];
 	char path[MAX_QPATH];
 	qhandle_t h;
@@ -215,20 +280,24 @@ static qhandle_t CG_RtcwRegisterModelFlex( const char *baseDir, const char *relN
 	Com_sprintf( path, sizeof( path ), "%s/%s", baseDir, relName );
 	h = trap_R_RegisterModel( path );
 	if ( h ) {
+		if ( outFrames ) *outFrames = CG_RtcwHeadFrameCount( path );
 		return h;
 	}
 	COM_StripExtension( relName, stem, sizeof( stem ) );
 	Com_sprintf( path, sizeof( path ), "%s/%s.mdc", baseDir, stem );
 	h = trap_R_RegisterModel( path );
 	if ( h ) {
+		if ( outFrames ) *outFrames = CG_RtcwHeadFrameCount( path );
 		return h;
 	}
 	Com_sprintf( path, sizeof( path ), "%s/%s.md3", baseDir, stem );
-	return trap_R_RegisterModel( path );
+	h = trap_R_RegisterModel( path );
+	if ( h && outFrames ) *outFrames = CG_RtcwHeadFrameCount( path );
+	return h;
 }
 
 static void CG_RtcwParseSkinAccessoriesInto( const char *modelDir, const char *skinPath,
-	cgRtcwAccAttachment_t *accs, int *numAccs, qhandle_t *outHeadModel, float *outModelScale )
+	cgRtcwAccAttachment_t *accs, int *numAccs, qhandle_t *outHeadModel, int *outHeadFrames, float *outModelScale )
 {
 	static char s_skinBuf[4096];
 	char *text_p;
@@ -276,7 +345,7 @@ static void CG_RtcwParseSkinAccessoriesInto( const char *modelDir, const char *s
 				*outModelScale = sc;
 			}
 		} else if ( outHeadModel && !Q_stricmp( key, "md3_part" ) && val[0] ) {
-			qhandle_t hm = CG_RtcwRegisterModelFlex( basePlayerDir, val );
+			qhandle_t hm = CG_RtcwRegisterModelFlex( basePlayerDir, val, outHeadFrames );
 			if ( hm ) {
 				*outHeadModel = hm;
 			}
@@ -314,12 +383,12 @@ static void CG_RtcwParseSkinAccessoriesInto( const char *modelDir, const char *s
 					if ( slash ) {
 						*slash = '\0';
 					}
-					hAccModel = CG_RtcwRegisterModelFlex( accDir, partName );
+					hAccModel = CG_RtcwRegisterModelFlex( accDir, partName, NULL );
 				}
 			}
 
 			if ( !hAccModel ) {
-				hAccModel = CG_RtcwRegisterModelFlex( basePlayerDir, val );
+				hAccModel = CG_RtcwRegisterModelFlex( basePlayerDir, val, NULL );
 				if ( hAccModel && !hAccSkin ) {
 					Com_sprintf( candSkinPath, sizeof( candSkinPath ), "models/players/%s/%s_default.skin", modelDir, stemPath );
 					if ( trap_FS_FOpenFile( candSkinPath, NULL, FS_READ ) > 0 ) {
@@ -401,16 +470,18 @@ static const cgRtcwSkinVariant_t *CG_RtcwEnsureSkinVariant( int skinIndex ) {
 	}
 	if ( trap_FS_FOpenFile( path, NULL, FS_READ ) > 0 ) {
 		var->bodySkin = trap_R_RegisterSkin( path );
-		CG_RtcwParseSkinAccessoriesInto( modelDir, path, var->accs, &var->numAccs, NULL, &var->modelScale );
+		CG_RtcwParseSkinAccessoriesInto( modelDir, path, var->accs, &var->numAccs, NULL, NULL, &var->modelScale );
 	}
 
 	Com_sprintf( path, sizeof( path ), "models/players/%s/head.mdc", modelDir );
 	if ( trap_FS_FOpenFile( path, NULL, FS_READ ) > 0 ) {
 		var->headModel = trap_R_RegisterModel( path );
+		var->headNumFrames = CG_RtcwHeadFrameCount( path );
 	} else {
 		Com_sprintf( path, sizeof( path ), "models/players/%s/head2.mdc", modelDir );
 		if ( trap_FS_FOpenFile( path, NULL, FS_READ ) > 0 ) {
 			var->headModel = trap_R_RegisterModel( path );
+			var->headNumFrames = CG_RtcwHeadFrameCount( path );
 		}
 	}
 
@@ -420,7 +491,7 @@ static const cgRtcwSkinVariant_t *CG_RtcwEnsureSkinVariant( int skinIndex ) {
 	}
 	if ( trap_FS_FOpenFile( path, NULL, FS_READ ) > 0 ) {
 		var->headSkin = trap_R_RegisterSkin( path );
-		CG_RtcwParseSkinAccessoriesInto( modelDir, path, var->accs, &var->numAccs, &var->headModel, &var->modelScale );
+		CG_RtcwParseSkinAccessoriesInto( modelDir, path, var->accs, &var->numAccs, &var->headModel, &var->headNumFrames, &var->modelScale );
 	}
 
 	var->valid = ( var->bodySkin != 0 || var->headModel != 0 ) ? qtrue : qfalse;
@@ -497,13 +568,13 @@ static void CG_RtcwRegisterCharArmor( int charId, const char *modelDir, cgRtcwCh
 		dst->tagName = tag;
 
 		Com_sprintf( path, sizeof( path ), "nodam_%s", stem );
-		dst->hIntact = CG_RtcwRegisterModelFlex( baseArmorDir, path );
+		dst->hIntact = CG_RtcwRegisterModelFlex( baseArmorDir, path, NULL );
 
 		if ( i < dynamicSlots && s_heinrichArmorSpecs[i].hasDamaged ) {
 			Com_sprintf( path, sizeof( path ), "dam_%s1", stem );
-			dst->hDam1 = CG_RtcwRegisterModelFlex( baseArmorDir, path );
+			dst->hDam1 = CG_RtcwRegisterModelFlex( baseArmorDir, path, NULL );
 			Com_sprintf( path, sizeof( path ), "dam_%s2", stem );
-			dst->hDam2 = CG_RtcwRegisterModelFlex( baseArmorDir, path );
+			dst->hDam2 = CG_RtcwRegisterModelFlex( baseArmorDir, path, NULL );
 		}
 	}
 }
@@ -646,23 +717,25 @@ static const cgRtcwCharMedia_t *CG_RtcwEnsureCharMedia( int charId ) {
 		Com_sprintf( path, sizeof( path ), "models/players/%s/body_%s.skin", def->modelDir, def->defaultSkin );
 		if ( trap_FS_FOpenFile( path, NULL, FS_READ ) >= 0 ) {
 			media->bodySkin = trap_R_RegisterSkin( path );
-			CG_RtcwParseSkinAccessoriesInto( def->modelDir, path, media->accs, &media->numAccs, NULL, &media->modelScale );
+			CG_RtcwParseSkinAccessoriesInto( def->modelDir, path, media->accs, &media->numAccs, NULL, NULL, &media->modelScale );
 		}
 
 		Com_sprintf( path, sizeof( path ), "models/players/%s/head.mdc", def->modelDir );
 		if ( trap_FS_FOpenFile( path, NULL, FS_READ ) > 0 ) {
 			media->headModel = trap_R_RegisterModel( path );
+			media->headNumFrames = CG_RtcwHeadFrameCount( path );
 		} else {
 			Com_sprintf( path, sizeof( path ), "models/players/%s/head2.mdc", def->modelDir );
 			if ( trap_FS_FOpenFile( path, NULL, FS_READ ) > 0 ) {
 				media->headModel = trap_R_RegisterModel( path );
+				media->headNumFrames = CG_RtcwHeadFrameCount( path );
 			}
 		}
 
 		Com_sprintf( path, sizeof( path ), "models/players/%s/head_%s.skin", def->modelDir, def->defaultSkin );
 		if ( trap_FS_FOpenFile( path, NULL, FS_READ ) >= 0 ) {
 			media->headSkin = trap_R_RegisterSkin( path );
-			CG_RtcwParseSkinAccessoriesInto( def->modelDir, path, media->accs, &media->numAccs, &media->headModel, &media->modelScale );
+			CG_RtcwParseSkinAccessoriesInto( def->modelDir, path, media->accs, &media->numAccs, &media->headModel, &media->headNumFrames, &media->modelScale );
 		}
 
 		if ( def->hasSpinner ) {
@@ -742,6 +815,7 @@ static const cgRtcwCharMedia_t *CG_RtcwEnsureCharMedia( int charId ) {
 		Com_sprintf( path, sizeof( path ), "models/players/%s/head.md3", def->modelDir );
 		if ( trap_FS_FOpenFile( path, NULL, FS_READ ) > 0 ) {
 			media->headModel = trap_R_RegisterModel( path );
+			media->headNumFrames = CG_RtcwHeadFrameCount( path );
 		}
 		Com_sprintf( path, sizeof( path ), "models/players/%s/head_%s.skin", def->modelDir, def->defaultSkin );
 		if ( trap_FS_FOpenFile( path, NULL, FS_READ ) > 0 ) {
@@ -1422,6 +1496,90 @@ static void CG_RtcwUpdateHeadLook( cgRtcwHeadLook_t *look, int entNum, int time,
 	}
 }
 
+static unsigned int CG_RtcwHeadTalkRandom( cgRtcwHeadTalk_t *talk ) {
+	talk->seed = 1664525u * talk->seed + 1013904223u;
+	return talk->seed >> 16;
+}
+
+/* RTCW's shipped heads store two banks of eight mouth shapes directly in
+ * frames 0..15. Their HEADFRAMES config entries are usually comments only.
+ * This is amplitude-driven animation, not phoneme or text recognition. */
+static void CG_RtcwUpdateHeadTalk( cgRtcwHeadTalk_t *talk, int entNum, int charId,
+	qhandle_t model, int numFrames, int time, int teleportBit, int amplitude,
+	qboolean dead, qboolean paused ) {
+	int elapsed;
+	int sample;
+	int mouth;
+	int emotion;
+
+	elapsed = time - talk->lastTime;
+	if ( !talk->initialized || talk->model != model || talk->teleportBit != teleportBit
+		|| elapsed < 0 || elapsed > 500 ) {
+		Com_Memset( talk, 0, sizeof( *talk ) );
+		talk->initialized = qtrue;
+		talk->seed = 0x85ebca77u ^ ( (unsigned int)entNum * 2246822519u );
+		talk->model = model;
+		talk->teleportBit = teleportBit;
+		talk->frameTime = talk->oldFrameTime = time;
+		elapsed = 0;
+	}
+	talk->lastTime = time;
+	if ( dead || numFrames < 16 ) {
+		talk->frame = talk->oldFrame = 0;
+		talk->frameTime = talk->oldFrameTime = time;
+		talk->sampleTotal = talk->sampleTime = 0;
+		talk->backlerp = 0.0f;
+		return;
+	}
+	if ( paused ) {
+		talk->frameTime += elapsed;
+		talk->oldFrameTime += elapsed;
+		return;
+	}
+	if ( amplitude < 0 ) amplitude = 0;
+	if ( amplitude > 255 ) amplitude = 255;
+	sample = ( 7 * amplitude ) / 256;
+	if ( elapsed > 0 ) {
+		/* Weight the average by time, so refresh rate does not change it. */
+		talk->sampleTotal += sample * elapsed;
+		talk->sampleTime += elapsed;
+	}
+	/* Wake an idle closed mouth within 30 ms of audible speech. */
+	if ( sample > 0 && talk->frameTime > time + 30
+		&& !( talk->frame % 8 ) && !( talk->oldFrame % 8 ) ) {
+		talk->frameTime = time + 30;
+	}
+	if ( time >= talk->frameTime ) {
+		mouth = talk->sampleTime > 0 ? talk->sampleTotal / talk->sampleTime : sample;
+		talk->oldFrame = talk->frame;
+		talk->oldFrameTime = time;
+		if ( mouth > 0 ) {
+			emotion = CG_RtcwHeadTalkRandom( talk ) % 2;
+			if ( charId == RTCW_AICHAR_ZOMBIE || charId == RTCW_AICHAR_LOPER ) {
+				mouth = ( mouth * 6 ) / 5;
+			} else if ( !( CG_RtcwHeadTalkRandom( talk ) % 5 ) && mouth < 7 ) {
+				mouth -= CG_RtcwHeadTalkRandom( talk ) % 4;
+				if ( mouth < 0 ) mouth = 0;
+			}
+			if ( mouth > 7 ) mouth = 7;
+			talk->frame = emotion * 8 + mouth;
+			talk->frameTime = time + 80 + CG_RtcwHeadTalkRandom( talk ) % 40;
+		} else {
+			talk->frame = 0;
+			talk->frameTime = time + ( talk->oldFrame ? 150 : 1000 + CG_RtcwHeadTalkRandom( talk ) % 2000 );
+		}
+		talk->sampleTotal = talk->sampleTime = 0;
+	}
+	if ( talk->frameTime > talk->oldFrameTime ) {
+		talk->backlerp = 1.0f - (float)( time - talk->oldFrameTime )
+			/ (float)( talk->frameTime - talk->oldFrameTime );
+		if ( talk->backlerp < 0.0f ) talk->backlerp = 0.0f;
+		if ( talk->backlerp > 1.0f ) talk->backlerp = 1.0f;
+	} else {
+		talk->backlerp = 0.0f;
+	}
+}
+
 void CG_RtcwAiCharacter( centity_t *cent ) {
 	const entityState_t *es;
 	const cgRtcwCharMedia_t *media;
@@ -1431,6 +1589,7 @@ void CG_RtcwAiCharacter( centity_t *cent ) {
 	qhandle_t activeBodySkin;
 	qhandle_t activeHeadModel;
 	qhandle_t activeHeadSkin;
+	int activeHeadFrames;
 	cgRtcwAiEntState_t *st;
 	refEntity_t body;
 	refEntity_t torso;
@@ -1462,6 +1621,7 @@ void CG_RtcwAiCharacter( centity_t *cent ) {
 	}
 	activeBodySkin = ( skinVar && skinVar->bodySkin ) ? skinVar->bodySkin : media->bodySkin;
 	activeHeadModel = ( skinVar && skinVar->headModel ) ? skinVar->headModel : media->headModel;
+	activeHeadFrames = ( skinVar && skinVar->headModel ) ? skinVar->headNumFrames : media->headNumFrames;
 	activeHeadSkin = ( skinVar && skinVar->headSkin ) ? skinVar->headSkin : media->headSkin;
 	activeAccs = skinVar ? skinVar->accs : media->accs;
 	numActiveAccs = skinVar ? skinVar->numAccs : media->numAccs;
@@ -1581,11 +1741,24 @@ void CG_RtcwAiCharacter( centity_t *cent ) {
 	}
 
 	if ( activeHeadModel ) {
+		int amplitude = ( !st->dead && !media->torsoModel && activeHeadFrames >= 16 )
+			? trap_S_GetVoiceAmplitude( entNum ) : 0;
 		Com_Memset( &head, 0, sizeof( head ) );
 		head.reType = RT_MODEL;
 		head.hModel = activeHeadModel;
 		head.customSkin = activeHeadSkin;
 		head.renderfx = RF_LIGHTING_ORIGIN;
+		CG_RtcwUpdateHeadTalk( &st->headTalk, entNum, es->modelindex, activeHeadModel,
+			media->torsoModel ? 0 : activeHeadFrames, cg.time, es->eFlags & EF_TELEPORT_BIT,
+			amplitude, st->dead, cg_paused.integer != 0 );
+		head.frame = st->headTalk.frame;
+		head.oldframe = st->headTalk.oldFrame;
+		head.backlerp = st->headTalk.backlerp;
+		if ( cg_debugAnim.integer >= 4 && cg.time >= st->headTalk.nextDebugTime ) {
+			CG_Printf( "RTCW lipsync %d: amplitude %d frames %d/%d backlerp %.3f headframes %d dead %d at %d\n",
+				entNum, amplitude, head.oldframe, head.frame, head.backlerp, activeHeadFrames, st->dead, cg.time );
+			st->headTalk.nextDebugTime = cg.time + 100;
+		}
 		if ( !media->torsoModel ) {
 			if ( es->eFlags & EF_DEAD ) {
 				head.renderfx |= RF_BLINK;
