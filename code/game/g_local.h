@@ -734,7 +734,8 @@ void DropPortalDestination( gentity_t *ent );
 qboolean LogAccuracyHit( gentity_t *target, gentity_t *attacker );
 void CalcMuzzlePoint ( gentity_t *ent, vec3_t forward, vec3_t right, vec3_t up, vec3_t muzzlePoint );
 void SnapVectorTowards( vec3_t v, vec3_t to );
-void G_FireAiWeapon( gentity_t *ent, const vec3_t muzzleOrg, const vec3_t aimAngles, float spreadScale, float aimAccuracy );
+qboolean G_FireAiWeapon( gentity_t *ent, const vec3_t muzzleOrg, const vec3_t aimAngles,
+	const vec3_t targetPoint, float spreadScale, float aimAccuracy );
 void G_FireMountedGun( gentity_t *attacker, const vec3_t muzzleOrg, const vec3_t aimAngles, float spread, int damage, int mod );
 
 //
@@ -1215,6 +1216,10 @@ qboolean G_RtcwAiScriptAction_NoSight( gentity_t *ent, char *params );
 qboolean G_RtcwAiScriptAction_Sight( gentity_t *ent, char *params );
 qboolean G_RtcwAiScriptAction_NoAttack( gentity_t *ent, char *params );
 qboolean G_RtcwAiScriptAction_Attack( gentity_t *ent, char *params );
+qboolean G_RtcwAiScriptAction_FireAtTarget( gentity_t *ent, char *params );
+qboolean G_RtcwAiScriptAction_NoAvoid( gentity_t *ent, char *params );
+qboolean G_RtcwAiScriptAction_Avoid( gentity_t *ent, char *params );
+qboolean G_RtcwAiScriptAction_AnimCondition( gentity_t *ent, char *params );
 qboolean G_RtcwAiScriptAction_Teleport( gentity_t *ent, char *params );
 qboolean G_RtcwAiScriptAction_Mount( gentity_t *ent, char *params );
 qboolean G_RtcwAiScriptAction_Unmount( gentity_t *ent, char *params );
@@ -1230,4 +1235,3 @@ void Cmd_Spawn_f( gentity_t *ent );
 void Cmd_SpawnFriend_f( gentity_t *ent );
 void Cmd_SpawnClear_f( gentity_t *ent );
 void Cmd_RtcwMoveSpeeds_f( gentity_t *ent );
-

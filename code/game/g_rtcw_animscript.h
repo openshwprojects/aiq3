@@ -97,6 +97,7 @@ typedef struct {
 	unsigned int	moveMask;
 	int				impactMask;
 	int				reqFlags;
+	char			specialCondition[48];
 	int				firstChoice;
 	int				numChoices;
 } rtcwAnimScriptRule_t;
@@ -133,6 +134,7 @@ typedef struct {
 	int					enemyWeaponMod;
 	rtcwImpactPoint_t	impactPoint;
 	int					condFlags;
+	const char			*specialCondition;
 } rtcwAnimQuery_t;
 
 unsigned int G_RtcwWeaponToScriptMask( int weapon );

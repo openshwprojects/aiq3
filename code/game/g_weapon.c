@@ -1231,12 +1231,13 @@ RTCW single-player damage (iortcw G_GetWeaponDamage) and RTCW's accuracy miss
 */
 #define RTCW_AI_AIM_SPREAD	2048.0f	/* iortcw AICAST_AIM_SPREAD: worst-case miss on an 8192-unit trace */
 
-void G_FireAiWeapon( gentity_t *ent, const vec3_t muzzleOrg, const vec3_t aimAngles, float spreadScale, float aimAccuracy ) {
+qboolean G_FireAiWeapon( gentity_t *ent, const vec3_t muzzleOrg, const vec3_t aimAngles,
+	const vec3_t targetPoint, float spreadScale, float aimAccuracy ) {
 	float	spread;
 	int		damage, rtcwDamage, mod;
 
 	if ( !ent ) {
-		return;
+		return qfalse;
 	}
 
 	s_quadFactor = 1.0f;
@@ -1271,38 +1272,57 @@ void G_FireAiWeapon( gentity_t *ent, const vec3_t muzzleOrg, const vec3_t aimAng
 	case WP_PANZERFAUST:
 	case WP_ROCKET_LAUNCHER:
 		Weapon_RocketLauncher_Fire( ent );
-		return;
+		return qtrue;
 	case WP_RTCW_GRENADE:
 	case WP_RTCW_PINEAPPLE:
 	case WP_RTCW_DYNAMITE:
+		{
+			vec3_t velocity, delta;
+			float distance, speed, speed2, discriminant, tangent, horizontalSpeed;
+			/* RTCW hand grenades have a ballistic toss, their own fuse and
+			 * splash behavior. They must not become Q3 launcher projectiles. */
+			speed = ent->s.weapon == WP_RTCW_GRENADE ? 800.0f
+				: ( ent->s.weapon == WP_RTCW_PINEAPPLE ? 600.0f : 400.0f );
+			VectorSubtract( targetPoint, muzzle, delta );
+			distance = sqrt( delta[0] * delta[0] + delta[1] * delta[1] );
+			speed2 = speed * speed;
+			discriminant = speed2 * speed2 - DEFAULT_GRAVITY
+				* ( DEFAULT_GRAVITY * distance * distance + 2.0f * delta[2] * speed2 );
+			if ( distance < 1.0f || discriminant < 0.0f ) return qfalse;
+			tangent = ( speed2 - sqrt( discriminant ) ) / ( DEFAULT_GRAVITY * distance );
+			horizontalSpeed = speed / sqrt( 1.0f + tangent * tangent );
+			VectorSet( velocity, delta[0] / distance * horizontalSpeed,
+				delta[1] / distance * horizontalSpeed, horizontalSpeed * tangent );
+			return fire_rtcw_grenade( ent, muzzle, velocity, ent->s.weapon, 2500 ) != NULL;
+		}
 	case WP_GRENADE_LAUNCHER:
 		weapon_grenadelauncher_fire( ent );
-		return;
+		return qtrue;
 	case WP_FLAMETHROWER:
 		if ( !( trap_PointContents( muzzle, ent->s.number ) & MASK_WATER ) ) {
-			fire_flamechunk( ent, muzzle, forward );
+			return fire_flamechunk( ent, muzzle, forward ) != NULL;
 		}
-		return;
+		return qfalse;
 	case WP_TESLA:
 		Tesla_Fire( ent );
-		return;
+		return qtrue;
 	case WP_LIGHTNING:
 		Weapon_LightningFire( ent );
-		return;
+		return qtrue;
 	case WP_SHOTGUN:
 		weapon_supershotgun_fire( ent );
-		return;
+		return qtrue;
 	case WP_PLASMAGUN:
 		Weapon_Plasmagun_Fire( ent );
-		return;
+		return qtrue;
 	case WP_RAILGUN:
 		weapon_railgun_fire( ent );
-		return;
+		return qtrue;
 	case WP_BFG:
 		BFG_Fire( ent );
-		return;
+		return qtrue;
 	default:
-		return;
+		return qfalse;
 	}
 
 	if ( g_rtcwAiBalance.integer ) {
@@ -1318,6 +1338,7 @@ void G_FireAiWeapon( gentity_t *ent, const vec3_t muzzleOrg, const vec3_t aimAng
 		damage = rtcwDamage;
 	}
 	Bullet_Fire( ent, spread * spreadScale, damage, mod );
+	return qtrue;
 }
 
 /*

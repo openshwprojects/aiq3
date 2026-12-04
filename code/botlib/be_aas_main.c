@@ -359,15 +359,49 @@ static int AAS_ActorRoutePresence(aas_actorroute_t *route, int nextArea,
 	return found;
 }
 
+/* RTCW swim reaches store their face center in start; the two-unit end inset
+ * can point into the source area. Its bot mover keeps swimming across start.
+ * A controlled actor stops at its target, so select a real destination-side
+ * point instead. Keep this adjustment exclusive to the extended actor API. */
+static int AAS_ActorSwimTarget(aas_reachability_t *reach, vec3_t mins,
+	vec3_t maxs, vec3_t target)
+{
+	vec3_t normal, point;
+	aas_face_t *face;
+	bsp_trace_t trace;
+	int offset, contents;
+	if (reach->facenum <= 0 || reach->facenum >= aasworld.numfaces) return 0;
+	face = &aasworld.faces[reach->facenum];
+	if (face->planenum < 0 || face->planenum >= aasworld.numplanes) return 0;
+	if (face->frontarea != reach->areanum && face->backarea != reach->areanum) return 0;
+	VectorCopy(aasworld.planes[face->planenum].normal, normal);
+	if (face->backarea == reach->areanum) VectorInverse(normal);
+	for (offset = 0; offset <= 16; offset += 2) {
+		if (!offset) VectorCopy(reach->end, point);
+		else VectorMA(reach->start, offset, normal, point);
+		if (AAS_PointAreaNum(point) != reach->areanum) continue;
+		contents = botimport.PointContents(point);
+		if (!(contents & CONTENTS_WATER) || (contents & (CONTENTS_LAVA | CONTENTS_SLIME))) continue;
+		botimport.Trace(&trace, reach->start, mins, maxs, point, -1,
+			CONTENTS_SOLID | CONTENTS_PLAYERCLIP);
+		if (trace.startsolid || trace.allsolid || trace.fraction < 1) continue;
+		VectorCopy(point, target);
+		return 1;
+	}
+	return 0;
+}
+
 int AAS_ActorRoute(int world, vec3_t start, vec3_t goal, vec3_t mins, vec3_t maxs,
 	int travelFlags, aas_actorroute_t *route)
 {
 	int previous = aasworldindex, selected = -1, index, axis, found = 0;
+	int extended = travelFlags & AAS_ACTOR_ROUTE_EXTENDED;
 	float volume, bestVolume = 0;
 	vec3_t delta;
 	aas_reachability_t *reach;
 	if (!route) return 0;
-	Com_Memset(route, 0, sizeof(*route));
+	Com_Memset(route, 0, extended ? sizeof(*route) : AAS_ACTOR_ROUTE_LEGACY_SIZE);
+	travelFlags &= ~AAS_ACTOR_ROUTE_EXTENDED;
 	route->world = -1;
 	if (!start || !goal || !mins || !maxs || world < -1 || world >= MAX_AAS_WORLDS) return 0;
 	for (axis = 0; axis < 3; axis++) {
@@ -392,12 +426,22 @@ int AAS_ActorRoute(int world, vec3_t start, vec3_t goal, vec3_t mins, vec3_t max
 	route->startArea = AAS_ActorPointArea(start, mins, maxs, travelFlags);
 	route->goalArea = AAS_ActorPointArea(goal, mins, maxs, travelFlags);
 	if (!route->startArea || !route->goalArea) goto done;
+	if (extended) {
+		route->startContents = aasworld.areasettings[route->startArea].contents;
+		route->startFlags = aasworld.areasettings[route->startArea].areaflags;
+	}
 	if ((aasworld.areasettings[route->startArea].areaflags |
 		aasworld.areasettings[route->goalArea].areaflags) & AREA_DISABLED) goto done;
 	if (route->startArea == route->goalArea) {
 		if (!AAS_ActorRoutePresence(route, route->goalArea, mins, maxs, travelFlags)) goto done;
 		VectorCopy(goal, route->waypoint);
 		VectorCopy(goal, route->reachEnd);
+		if (extended) {
+			VectorCopy(start, route->reachStart);
+			route->endArea = route->goalArea;
+			route->endContents = aasworld.areasettings[route->goalArea].contents;
+			route->endFlags = aasworld.areasettings[route->goalArea].areaflags;
+		}
 		route->travelTime = 1;
 		found = 1;
 		goto done;
@@ -415,6 +459,15 @@ int AAS_ActorRoute(int world, vec3_t start, vec3_t goal, vec3_t mins, vec3_t max
 		!AAS_ActorRoutePresence(route, reach->areanum, mins, maxs, travelFlags)) goto done;
 	VectorCopy(reach->start, route->waypoint);
 	VectorCopy(reach->end, route->reachEnd);
+	if (extended) {
+		VectorCopy(reach->start, route->reachStart);
+		route->endArea = reach->areanum;
+		route->endContents = aasworld.areasettings[reach->areanum].contents;
+		route->endFlags = aasworld.areasettings[reach->areanum].areaflags;
+		if (route->travelType == TRAVEL_ELEVATOR || route->travelType == TRAVEL_FUNCBOB)
+			route->moverModel = reach->facenum & 0x0000ffff;
+		if (route->travelType == TRAVEL_SWIM && !AAS_ActorSwimTarget(reach, mins, maxs, route->reachEnd)) goto done;
+	}
 	VectorSubtract(start, reach->start, delta);
 	if (delta[0] * delta[0] + delta[1] * delta[1] <= 144 && fabs(delta[2]) <= 32) {
 		VectorCopy(reach->end, route->waypoint);

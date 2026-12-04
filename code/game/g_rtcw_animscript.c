@@ -542,6 +542,16 @@ static void G_RtcwParseConditionBlock( char **p, const rtcwScriptMacroTable_t *m
 				if ( !tempRule.impactMask ) {
 					tempRule.reqFlags |= RTCW_ACOND_UNMATCHABLE;
 				}
+			} else if ( !Q_stricmp( condKey, "special_condition" ) ) {
+				char *special = COM_ParseExt( p, qfalse );
+				char *separator;
+				Q_strncpyz( tempRule.specialCondition, special, sizeof( tempRule.specialCondition ) );
+				separator = strchr( tempRule.specialCondition, ',' );
+				if ( separator ) {
+					*separator = '\0';
+					pendingDelim = ',';
+				}
+				if ( !tempRule.specialCondition[0] ) tempRule.reqFlags |= RTCW_ACOND_UNMATCHABLE;
 			} else if ( !Q_stricmp( condKey, "firing" ) ) {
 				tempRule.reqFlags |= RTCW_ACOND_FIRING;
 			} else if ( !Q_stricmp( condKey, "charging" ) ) {
@@ -572,7 +582,7 @@ static void G_RtcwParseConditionBlock( char **p, const rtcwScriptMacroTable_t *m
 					pendingDelim = ',';
 				}
 			} else {
-				/* Unmodeled special_condition / leaning / underwater -> mark unmatchable so default wins */
+				/* Unmodeled leaning / underwater -> mark unmatchable so default wins */
 				tempRule.reqFlags |= RTCW_ACOND_UNMATCHABLE;
 				while ( 1 ) {
 					char *skipTok = COM_ParseExt( p, qfalse );
@@ -809,6 +819,10 @@ static const rtcwAnimScriptChoice_t *G_RtcwEvalBlock( const rtcwAnimScript_t *sc
 			continue;
 		}
 		if ( r->reqFlags & RTCW_ACOND_UNMATCHABLE ) {
+			continue;
+		}
+		if ( r->specialCondition[0] && ( !q->specialCondition
+			|| Q_stricmp( r->specialCondition, q->specialCondition ) ) ) {
 			continue;
 		}
 		if ( ( r->reqFlags & q->condFlags ) != r->reqFlags ) {

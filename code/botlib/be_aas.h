@@ -45,7 +45,14 @@ typedef struct aas_actorroute_s {
 	int presenceType;
 	float crouchMaxZ;
 	vec3_t waypoint, reachEnd;
+	/* Written only when AAS_ACTOR_ROUTE_EXTENDED is requested. Keep the
+	 * preceding layout intact for older game VMs using the original syscall. */
+	vec3_t reachStart;
+	int endArea, moverModel, startContents, endContents, startFlags, endFlags;
 } aas_actorroute_t;
+
+#define AAS_ACTOR_ROUTE_EXTENDED 0x40000000
+#define AAS_ACTOR_ROUTE_LEGACY_SIZE 56
 
 //travel flags
 #define TFL_INVALID				0x00000001	//traveling temporary not possible

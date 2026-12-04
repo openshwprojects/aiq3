@@ -10,6 +10,7 @@ pain/death/corpse handling, and live combat AI (Loper, Zombie, WarZombie, Soldie
 #include "g_local.h"
 #include "bg_rtcw_ai.h"
 #include "g_rtcw_animscript.h"
+#include "g_rtcw_nav.h"
 #include "bg_mg42.h"
 #include "../botlib/be_aas.h"
 #include "../botlib/aasfile.h"
@@ -126,6 +127,10 @@ typedef struct {
 	int					groundZapEndTime;
 	int					blockedTime;
 	aas_actorroute_t		route;
+	rtcwNavState_t		nav;
+	int					navFlags;
+	int					routeUsedTime;
+	qboolean			routeExplicit;
 	qboolean			routeValid;
 	qboolean			routeLocal;
 	qboolean			routeMarker;
@@ -171,10 +176,26 @@ typedef struct {
 	qboolean			scriptGoalNoStop;
 	qboolean			scriptGoalCast;
 	qboolean			scriptGoalCrouch;
+	qboolean			scriptGoalVertical;
 	qboolean			scriptGoalNoAttack;
 	qboolean			explicitRouting;
 	int					scriptMoveMode;
 	int					scriptFireTargetEnt;
+	qboolean			noAvoid;
+	char				scriptSpecialCondition[48];
+	qboolean			scriptForceFire;
+	qboolean			scriptFireHasShot;
+	int					scriptFireStepKey;
+	int					scriptFireStartTime;
+	int					scriptFireDuration;
+	int					lastWeaponShotTime;
+	unsigned int		scriptAmmoKnown[MAX_WEAPONS / 32];
+	int					scriptAmmo[MAX_WEAPONS];
+	int					inspectBodyEntPlusOne;
+	int					inspectNextScanTime;
+	int					inspectEventScriptId;
+	qboolean			inspectOwnsScript;
+	g_script_status_t	inspectScriptBackup;
 	int					scriptLookEnt;
 	int					scriptWaitEndTime;
 	qboolean			scriptWaitForever;
@@ -195,15 +216,36 @@ typedef struct {
 static svRtcwCharCache_t	s_svCharCache[RTCW_AICHAR_COUNT];
 static svRtcwAiState_t		s_svAiStates[MAX_GENTITIES];
 static char					s_svAiSkinSpecs[MAX_LOCATIONS][MAX_QPATH];
+/* Per-observer memory, like RTCW's AIVIS_INSPECTED. Reused entity slots are
+ * cleared explicitly so a later corpse in the same slot can be investigated. */
+static unsigned int		s_svInspectedBodies[MAX_GENTITIES][MAX_GENTITIES / 32];
+
+/* Script ownership changes cancel an old climb/platform approach. A launched
+ * jump must retain its validated landing, while ordinary gravity still applies. */
+static void G_RtcwAiCancelNavigation( svRtcwAiState_t *st ) {
+	if ( st->nav.phase != 2 || ( st->nav.travelType != TRAVEL_JUMP &&
+		st->nav.travelType != TRAVEL_BARRIERJUMP && st->nav.travelType != TRAVEL_WALKOFFLEDGE &&
+		st->nav.travelType != TRAVEL_WATERJUMP ) ) G_RtcwNavReset( &st->nav );
+	st->routeUsedTime = -1;
+	st->routeNextTime = 0;
+	st->routeValid = qfalse;
+	st->navFlags = 0;
+}
 
 void G_InitRtcwAiSystem( void ) {
 	Com_Memset( s_svCharCache, 0, sizeof( s_svCharCache ) );
 	Com_Memset( s_svAiStates, 0, sizeof( s_svAiStates ) );
 	Com_Memset( s_svAiSkinSpecs, 0, sizeof( s_svAiSkinSpecs ) );
+	Com_Memset( s_svInspectedBodies, 0, sizeof( s_svInspectedBodies ) );
 }
 
 void G_RtcwClearAiState( gentity_t *ent ) {
 	if ( ent && ent->s.number >= 0 && ent->s.number < MAX_GENTITIES ) {
+		int i;
+		for ( i = 0; i < MAX_GENTITIES; i++ ) {
+			s_svInspectedBodies[i][ent->s.number / 32] &= ~( 1u << ( ent->s.number & 31 ) );
+		}
+		Com_Memset( s_svInspectedBodies[ent->s.number], 0, sizeof( s_svInspectedBodies[0] ) );
 		s_svAiStates[ent->s.number].active = qfalse;
 	}
 }
@@ -720,6 +762,7 @@ static void G_RtcwAiBuildAnimQuery( const gentity_t *ent, const svRtcwAiState_t 
 	outQuery->enemyWeaponMod = st->lastHitMod;
 	outQuery->impactPoint = st->lastImpactPoint;
 	outQuery->condFlags = extraFlags;
+	outQuery->specialCondition = st->scriptSpecialCondition;
 	if ( ent->s.eFlags & EF_MG42_ACTIVE ) {
 		outQuery->condFlags |= RTCW_ACOND_MOUNTED;
 	}
@@ -1038,6 +1081,19 @@ static qboolean G_RtcwAiIsEnemy( const gentity_t *aiEnt, const svRtcwAiState_t *
 	return qfalse;
 }
 
+static void G_RtcwAiTargetPoint( const gentity_t *targ, vec3_t point ) {
+	if ( targ->r.bmodel ) {
+		VectorAdd( targ->r.absmin, targ->r.absmax, point );
+		VectorScale( point, 0.5f, point );
+	} else {
+		VectorCopy( targ->r.currentOrigin, point );
+		if ( targ->client || targ->s.eType == ET_AI_CHARACTER ) {
+			point[2] += ( targ->s.eFlags & EF_DEAD ) ? -12.0f
+				: ( targ->r.maxs[2] > 12.0f ? targ->r.maxs[2] * 0.55f : 16.0f );
+		}
+	}
+}
+
 static qboolean G_RtcwAiHasLineOfSight( const gentity_t *aiEnt, const gentity_t *targ ) {
 	vec3_t eye, targChest;
 	trace_t tr;
@@ -1054,8 +1110,7 @@ static qboolean G_RtcwAiHasLineOfSight( const gentity_t *aiEnt, const gentity_t 
 		}
 	}
 
-	VectorCopy( targ->r.currentOrigin, targChest );
-	targChest[2] += ( targ->r.maxs[2] > 12.0f ) ? ( targ->r.maxs[2] * 0.55f ) : 16.0f;
+	G_RtcwAiTargetPoint( targ, targChest );
 
 	trap_Trace( &tr, eye, NULL, NULL, targChest, aiEnt->s.number, MASK_SOLID );
 	if ( tr.fraction >= 1.0f || tr.entityNum == targ->s.number ) {
@@ -1102,6 +1157,8 @@ static void G_RtcwAiWakeToCombat( gentity_t *ent, svRtcwAiState_t *st,
 	int prevEventTime = ent->eventTime;
 
 	st->passive = qfalse;
+	st->inspectBodyEntPlusOne = 0;
+	st->inspectOwnsScript = qfalse;
 	st->enemyNum = enemyNum;
 	if ( enemyNum >= 0 && enemyNum < MAX_GENTITIES ) {
 		VectorCopy( g_entities[enemyNum].r.currentOrigin, st->lastEnemyPos );
@@ -1426,6 +1483,9 @@ static void G_RtcwAiDie( gentity_t *self, gentity_t *inflictor, gentity_t *attac
 		st->scriptWaitForever = qfalse;
 		st->scriptAnimForever = qfalse;
 		st->aimPitch = 0.0f;
+		st->inspectBodyEntPlusOne = 0;
+		st->inspectOwnsScript = qfalse;
+		st->scriptForceFire = qfalse;
 		VectorClear( self->s.angles2 );
 
 		if ( self->numScriptEvents > 0 ) {
@@ -1460,31 +1520,8 @@ static void G_RtcwAiDie( gentity_t *self, gentity_t *inflictor, gentity_t *attac
 			}
 		}
 
-		/* Notify nearby relaxed comrades who can see this fallen body */
-		if ( !st->friendly && self->aiName && self->aiName[0] ) {
-			int k;
-			for ( k = MAX_CLIENTS; k < level.num_entities; k++ ) {
-				gentity_t *ally = &g_entities[k];
-				svRtcwAiState_t *allySt;
-				if ( !ally->inuse || ally == self || ally->s.eType != ET_AI_CHARACTER || ( ally->s.eFlags & EF_DEAD ) ) {
-					continue;
-				}
-				allySt = &s_svAiStates[k];
-				if ( !allySt->active || allySt->friendly || allySt->brainState != AI_BRAIN_RELAXED ) {
-					continue;
-				}
-				if ( Distance( ally->r.currentOrigin, self->r.currentOrigin ) <= 650.0f
-					&& G_RtcwAiHasLineOfSight( ally, self ) ) {
-					allySt->scriptDenyEvent = qfalse;
-					if ( ally->numScriptEvents > 0 ) {
-						G_Script_ScriptEvent( ally, "inspectbodystart", self->aiName );
-					}
-					if ( !allySt->scriptDenyEvent && allySt->fovDeg < 220.0f ) {
-						allySt->fovDeg = 220.0f;
-					}
-				}
-			}
-		}
+		/* Corpse discovery is perception-driven, including observers who only
+		 * encounter the body later; it must not notify through nosight here. */
 
 		cc = G_RtcwEnsureCharCache( st->charId );
 		if ( cc && cc->animScript ) {
@@ -1761,7 +1798,7 @@ static qboolean G_RtcwAiStepSlideMove( gentity_t *ent, svRtcwAiState_t *st, floa
 
 	onGround = G_RtcwAiCheckGround( ent, st );
 
-	if ( !onGround ) {
+	if ( !onGround && !( st->navFlags & RTCW_NAV_NO_GRAVITY ) ) {
 		st->velocity[2] -= g_gravity.value * dt;
 	} else if ( st->brainState == AI_BRAIN_DEAD || level.time < st->knockbackEndTime ) {
 		float drop = 6.0f * dt;
@@ -1777,7 +1814,8 @@ static qboolean G_RtcwAiStepSlideMove( gentity_t *ent, svRtcwAiState_t *st, floa
 	VectorCopy( startVel, flatVel );
 	cleanMove = G_RtcwAiRawSlideMove( ent, flatOrg, flatVel, dt );
 
-	if ( !cleanMove && ( onGround || st->velocity[2] < 120.0f ) ) {
+	if ( !cleanMove && !( st->navFlags & RTCW_NAV_NO_STEP )
+		&& ( onGround || st->velocity[2] < 120.0f ) ) {
 		vec3_t upEnd, stepOrg, stepVel, downEnd;
 		trace_t tr;
 
@@ -1807,7 +1845,7 @@ static qboolean G_RtcwAiStepSlideMove( gentity_t *ent, svRtcwAiState_t *st, floa
 		}
 	}
 
-	if ( onGround && st->velocity[2] <= 0.0f ) {
+	if ( onGround && st->velocity[2] <= 0.0f && !( st->navFlags & RTCW_NAV_NO_STEP ) ) {
 		vec3_t downEnd;
 		trace_t tr;
 
@@ -2074,7 +2112,8 @@ static qboolean G_RtcwAiCrowdStepClear( gentity_t *ent, const vec3_t goal ) {
 /* AICast_ProcessTouch/GetAvoid asks idle cast to clear a passing actor's path.
  * Keep this cooperation temporary and never override a script, attack or mount. */
 static qboolean G_RtcwAiCanYield( gentity_t *ent, svRtcwAiState_t *st ) {
-	return st->active && ent->health > 0 && !( ent->s.eFlags & EF_DEAD )
+	return st->active && !st->noAvoid && !st->inspectBodyEntPlusOne
+		&& ent->health > 0 && !( ent->s.eFlags & EF_DEAD )
 		&& st->brainState == AI_BRAIN_RELAXED && st->action == AI_ACT_NONE
 		&& ent->scriptStatus.scriptEventIndex < 0 && st->scriptGoalEnt < 0
 		&& st->scriptFollowEnt < 0 && !st->scriptAnimForever && !st->scriptWaitForever
@@ -2123,6 +2162,11 @@ static void G_RtcwAiAvoidMarkerBodies( gentity_t *ent, svRtcwAiState_t *st,
 	vec3_t end, right, candidate, dir;
 	trace_t tr;
 	int i, j, side;
+
+	if ( st->noAvoid || st->nav.phase ) {
+		st->crowdAvoidUntil = 0;
+		return;
+	}
 
 	if ( st->crowdAvoidUntil > level.time ) {
 		VectorSubtract( st->crowdAvoidGoal, ent->r.currentOrigin, dir );
@@ -2179,6 +2223,9 @@ static int G_RtcwAiRouteDirection( gentity_t *ent, svRtcwAiState_t *st,
 	qboolean refresh;
 	qboolean marker = goalEnt && goalEnt->classname && !Q_stricmp( goalEnt->classname, "ai_marker" );
 
+	st->routeUsedTime = level.time;
+	st->routeExplicit = st->explicitRouting && marker;
+
 	/* iortcw's AIFL_EXPLICIT_ROUTING applies only to authored ai_markers.
 	 * The shared step-slide mover still enforces all physical collision. */
 	if ( st->explicitRouting && goalEnt && goalEnt->classname
@@ -2187,6 +2234,7 @@ static int G_RtcwAiRouteDirection( gentity_t *ent, svRtcwAiState_t *st,
 		direction[2] = 0.0f;
 		*distance = VectorNormalize( direction );
 		st->routeCrouchTime = 0;
+		G_RtcwNavReset( &st->nav );
 		return RTCW_ROUTE_EXPLICIT;
 	}
 
@@ -2211,11 +2259,10 @@ static int G_RtcwAiRouteDirection( gentity_t *ent, svRtcwAiState_t *st,
 		st->routeLocal = marker && def
 			&& ent->r.maxs[2] >= def->maxs[2] - ( st->scriptGoalCrouch || st->scriptMoveMode == 2 ? 16.0f : 0.0f )
 			&& G_RtcwAiLocalMarkerPath( ent, goal, st->route.waypoint );
-		// Ledge/jump reaches need launch-speed and landing control beyond our
-		// grounded step-slide mover; leave them to the Quake III bot mover.
-		// TFL_AIR permits ordinary dry areas; it does not enable air steering.
+		/* Special reaches are executed by the collision-checked traversal
+		 * controller; the ordinary Quake III bot mover remains independent. */
 		st->routeValid = st->routeLocal || trap_AAS_ActorRoute( -1, ent->r.currentOrigin, goal,
-			ent->r.mins, ent->r.maxs, TFL_WALK | TFL_CROUCH | TFL_AIR, &st->route );
+			ent->r.mins, ent->r.maxs, G_RtcwNavTravelFlags(), &st->route );
 		st->routeNextTime = level.time + ( st->routeValid ? 200 : 500 );
 		VectorCopy( goal, st->routeGoal );
 		VectorCopy( ent->r.currentOrigin, st->routeOrigin );
@@ -2720,6 +2767,21 @@ static qboolean G_RtcwGetAiWeaponProfile( int weapon, rtcwAiWeaponProfile_t *p )
 		p->usesClips = qfalse;
 		return qtrue;
 
+	case WP_RTCW_GRENADE:
+	case WP_RTCW_PINEAPPLE:
+	case WP_RTCW_DYNAMITE:
+	case WP_GRENADE_LAUNCHER:
+		p->clipSize = 1;
+		p->burstMin = p->burstMax = 1;
+		p->shotIntervalMs = 2500;
+		p->burstCooldownMinMs = 2500;
+		p->minComfortDist = 200.0f;
+		p->maxHoldDist = 450.0f;
+		p->maxFireDist = 700.0f;
+		p->spreadScale = 0.1f;
+		p->usesClips = qtrue;
+		return qtrue;
+
 	case WP_SHOTGUN:
 		p->clipSize = 8;
 		p->burstMin = 1;
@@ -2852,8 +2914,16 @@ static void G_RtcwAiRunWeaponFire( gentity_t *ent, svRtcwAiState_t *st,
 	const svRtcwCharCache_t *cc, gentity_t *enemy, qboolean hasLos, float dist2d, qboolean scripted )
 {
 	rtcwAiWeaponProfile_t wprof;
+	int ammoIndex = BG_FindAmmoForWeapon( ent->s.weapon );
 
 	if ( !cc || !enemy || !G_RtcwGetAiWeaponProfile( ent->s.weapon, &wprof ) ) {
+		ent->s.eFlags &= ~EF_FIRING;
+		st->burstShotsLeft = 0;
+		return;
+	}
+	if ( ammoIndex >= 0 && ammoIndex < MAX_WEAPONS
+		&& ( st->scriptAmmoKnown[ammoIndex / 32] & ( 1u << ( ammoIndex & 31 ) ) )
+		&& st->scriptAmmo[ammoIndex] <= 0 ) {
 		ent->s.eFlags &= ~EF_FIRING;
 		st->burstShotsLeft = 0;
 		return;
@@ -2873,12 +2943,14 @@ static void G_RtcwAiRunWeaponFire( gentity_t *ent, svRtcwAiState_t *st,
 		}
 	}
 	/* Ranged weapon burst & shot execution */
-	if ( hasLos && dist2d <= wprof.maxFireDist && level.time >= st->noattackEndTime ) {
+	if ( hasLos && ( st->scriptForceFire || dist2d <= wprof.maxFireDist )
+		&& ( st->scriptForceFire || level.time >= st->noattackEndTime ) ) {
 		float yawDiff = (float)fabs( AngleNormalize180( st->idealYaw - ent->r.currentAngles[YAW] ) );
-		if ( yawDiff <= 28.0f ) {
+		if ( yawDiff <= ( st->scriptForceFire ? 2.0f : 28.0f ) ) {
 			if ( st->burstShotsLeft <= 0 && level.time >= st->nextBurstTime ) {
 				int span = wprof.burstMax - wprof.burstMin + 1;
-				st->burstShotsLeft = wprof.burstMin + ( span > 1 ? ( rand() % span ) : 0 );
+				st->burstShotsLeft = st->scriptForceFire ? 1
+					: wprof.burstMin + ( span > 1 ? ( rand() % span ) : 0 );
 				if ( wprof.usesClips && st->burstShotsLeft > st->clipAmmo ) {
 					st->burstShotsLeft = st->clipAmmo;
 				}
@@ -2899,8 +2971,7 @@ static void G_RtcwAiRunWeaponFire( gentity_t *ent, svRtcwAiState_t *st,
 				VectorMA( muzzleOrg, 18.0f, aimFwd, muzzleOrg );
 				VectorMA( muzzleOrg, 5.0f, aimRight, muzzleOrg );
 
-				VectorCopy( enemy->r.currentOrigin, targChest );
-				targChest[2] += ( enemy->r.maxs[2] > 12.0f ) ? ( enemy->r.maxs[2] * 0.55f ) : 16.0f;
+				G_RtcwAiTargetPoint( enemy, targChest );
 				if ( !G_RtcwAiHasClearLineOfFire( ent, st, muzzleOrg, enemy, targChest ) ) {
 					ent->s.eFlags &= ~EF_FIRING;
 					st->burstShotsLeft = 0;
@@ -2911,6 +2982,35 @@ static void G_RtcwAiRunWeaponFire( gentity_t *ent, svRtcwAiState_t *st,
 				}
 				VectorSubtract( targChest, muzzleOrg, aimVec );
 				vectoangles( aimVec, aimAngles );
+
+				{
+					float acc, accScale;
+					if ( g_rtcwAiBalance.integer ) {
+						/* RTCW: weapon spread scales by ( 1 - accuracy ) * 2 on top of the aim miss */
+						acc = G_RtcwAiCurrentAccuracy( st );
+						accScale = ( 1.0f - acc ) * 2.0f;
+					} else {
+						acc = st->aimAccuracy;
+						accScale = 1.55f - 1.10f * st->aimAccuracy;
+						if ( accScale < 0.45f ) accScale = 0.45f;
+						else if ( accScale > 1.65f ) accScale = 1.65f;
+					}
+					if ( !G_FireAiWeapon( ent, muzzleOrg, aimAngles, targChest, wprof.spreadScale * accScale, acc ) ) {
+						ent->s.eFlags &= ~EF_FIRING;
+						st->nextShotTime = level.time + 200;
+						return;
+					}
+					st->lastWeaponShotTime = level.time;
+					if ( st->scriptForceFire ) {
+						st->scriptFireHasShot = qtrue;
+						if ( trap_Cvar_VariableIntegerValue( "g_debugAAS" ) ) G_Printf( "RTCW AI %s: scripted shot weapon %d target %s time %d\n",
+							ent->aiName ? ent->aiName : "actor", ent->s.weapon,
+							enemy->targetname ? enemy->targetname : ( enemy->aiName ? enemy->aiName : "point" ), level.time );
+					}
+					if ( ammoIndex >= 0 && ammoIndex < MAX_WEAPONS
+						&& ( st->scriptAmmoKnown[ammoIndex / 32] & ( 1u << ( ammoIndex & 31 ) ) )
+						&& st->scriptAmmo[ammoIndex] > 0 && st->scriptAmmo[ammoIndex] < 999 ) st->scriptAmmo[ammoIndex]--;
+				}
 
 				if ( cc->animScript ) {
 					rtcwAnimQuery_t fq;
@@ -2949,20 +3049,7 @@ static void G_RtcwAiRunWeaponFire( gentity_t *ent, svRtcwAiState_t *st,
 					G_AddEvent( ent, ev, 0 );
 				}
 
-				{
-					float acc, accScale;
-					if ( g_rtcwAiBalance.integer ) {
-						/* RTCW: weapon spread scales by ( 1 - accuracy ) * 2 on top of the aim miss */
-						acc = G_RtcwAiCurrentAccuracy( st );
-						accScale = ( 1.0f - acc ) * 2.0f;
-					} else {
-						acc = st->aimAccuracy;
-						accScale = 1.55f - 1.10f * st->aimAccuracy;
-						if ( accScale < 0.45f ) accScale = 0.45f;
-						else if ( accScale > 1.65f ) accScale = 1.65f;
-					}
-					G_FireAiWeapon( ent, muzzleOrg, aimAngles, wprof.spreadScale * accScale, acc );
-				}
+
 
 				if ( wprof.usesClips && st->clipAmmo > 0 ) {
 					st->clipAmmo--;
@@ -2970,9 +3057,15 @@ static void G_RtcwAiRunWeaponFire( gentity_t *ent, svRtcwAiState_t *st,
 				st->burstShotsLeft--;
 				st->nextShotTime = level.time + wprof.shotIntervalMs;
 				if ( st->burstShotsLeft <= 0 ) {
-					ent->s.eFlags &= ~EF_FIRING;
-					st->nextBurstTime = level.time + wprof.burstCooldownMinMs
-						+ ( wprof.burstCooldownJitterMs > 0 ? ( rand() % wprof.burstCooldownJitterMs ) : 0 );
+					if ( !st->scriptForceFire ) {
+						ent->s.eFlags &= ~EF_FIRING;
+						st->nextBurstTime = level.time + wprof.burstCooldownMinMs
+							+ ( wprof.burstCooldownJitterMs > 0 ? ( rand() % wprof.burstCooldownJitterMs ) : 0 );
+					} else {
+						/* Authored fireattarget holds the trigger, without the
+						 * autonomous brain's random burst pauses. */
+						st->nextBurstTime = st->nextShotTime;
+					}
 				}
 				return;
 			}
@@ -3838,7 +3931,15 @@ static void G_RtcwAiTouchDoorTriggers( gentity_t *aiEnt ) {
 		}
 		if ( !Q_stricmp( hit->classname, "trigger_aidoor" ) || !Q_stricmp( hit->classname, "trigger_push" ) ) {
 			hit->touch( hit, aiEnt, NULL );
+		} else if ( !Q_stricmp( hit->classname, "plat_trigger" )
+			&& trap_EntityContact( aiEnt->r.absmin, aiEnt->r.absmax, hit ) ) {
+			hit->touch( hit, aiEnt, NULL );
 		}
+	}
+	if ( aiEnt->s.groundEntityNum >= 0 && aiEnt->s.groundEntityNum < ENTITYNUM_WORLD ) {
+		gentity_t *floor = &g_entities[aiEnt->s.groundEntityNum];
+		if ( floor->inuse && floor->touch && floor->classname
+			&& !Q_stricmp( floor->classname, "func_plat" ) ) floor->touch( floor, aiEnt, NULL );
 	}
 }
 
@@ -4084,6 +4185,116 @@ static gentity_t *G_RtcwAiMovementFireTarget( gentity_t *ent, svRtcwAiState_t *s
 	return NULL;
 }
 
+static qboolean G_RtcwAiPauseScriptForInspection( gentity_t *ent, svRtcwAiState_t *st ) {
+	gentity_t *body;
+	if ( !st->inspectBodyEntPlusOne ) return qfalse;
+	body = &g_entities[st->inspectBodyEntPlusOne - 1];
+	if ( !body->inuse || !( body->s.eFlags & EF_DEAD ) || ( body->s.eFlags & EF_NODRAW )
+		|| st->brainState != AI_BRAIN_RELAXED || st->scriptDenyEvent ) {
+		if ( st->inspectOwnsScript && st->brainState != AI_BRAIN_DEAD
+			&& !( ent->s.eFlags & EF_DEAD ) && ent->scriptStatus.scriptId == st->inspectEventScriptId )
+			ent->scriptStatus = st->inspectScriptBackup;
+		st->inspectBodyEntPlusOne = 0;
+		st->inspectOwnsScript = qfalse;
+		G_RtcwAiCancelNavigation( st );
+		return qfalse;
+	}
+	if ( !st->inspectOwnsScript && ent->scriptStatus.scriptEventIndex < 0 ) {
+		/* A delayed inspectbodystart handler has finished. Resume the saved
+		 * patrol after investigation, not while approaching the corpse. */
+		ent->scriptStatus = st->inspectScriptBackup;
+		st->inspectOwnsScript = qtrue;
+		st->inspectEventScriptId = ent->scriptStatus.scriptId;
+	}
+	if ( ent->scriptStatus.scriptId != st->inspectEventScriptId ) {
+		/* A newly triggered mission sequence takes precedence. */
+		st->inspectBodyEntPlusOne = 0;
+		st->inspectOwnsScript = qfalse;
+		return qfalse;
+	}
+	return st->inspectOwnsScript;
+}
+
+static void G_RtcwAiFindBody( gentity_t *ent, svRtcwAiState_t *st ) {
+	int i;
+	vec3_t forward;
+
+	if ( st->inspectBodyEntPlusOne || st->scriptForceFire || st->mountedGunEnt >= 0
+		|| level.time < st->inspectNextScanTime || st->aiState >= RTCW_ASTATE_COMBAT ) return;
+	st->inspectNextScanTime = level.time + 500;
+	AngleVectors( ent->r.currentAngles, forward, NULL, NULL );
+	for ( i = MAX_CLIENTS; i < level.num_entities; i++ ) {
+		gentity_t *body = &g_entities[i];
+		vec3_t direction;
+		float distance;
+		if ( !body->inuse || body == ent || body->s.eType != ET_AI_CHARACTER
+			|| !( body->s.eFlags & EF_DEAD ) || ( body->s.eFlags & EF_NODRAW )
+			|| !body->aiName || !body->aiName[0] || G_IsRtcwFriendlyAi( body ) != st->friendly
+			|| ( s_svInspectedBodies[ent->s.number][i / 32] & ( 1u << ( i & 31 ) ) ) ) continue;
+		VectorSubtract( body->r.currentOrigin, ent->r.currentOrigin, direction );
+		distance = VectorNormalize( direction );
+		if ( distance > 650.0f || ( distance > st->innerDetectRadius && st->fovDeg < 360.0f
+			&& DotProduct( direction, forward ) < cos( DEG2RAD( st->fovDeg * 0.5f ) ) )
+			|| !G_RtcwAiHasLineOfSight( ent, body ) ) continue;
+		s_svInspectedBodies[ent->s.number][i / 32] |= 1u << ( i & 31 );
+		st->inspectScriptBackup = ent->scriptStatus;
+		st->scriptDenyEvent = qfalse;
+		G_Script_ScriptEvent( ent, "inspectbodystart", body->aiName );
+		if ( !ent->inuse || st->scriptDenyEvent || st->brainState != AI_BRAIN_RELAXED ) return;
+		st->inspectBodyEntPlusOne = i + 1;
+		st->inspectOwnsScript = ent->scriptStatus.scriptId == st->inspectScriptBackup.scriptId;
+		st->inspectEventScriptId = ent->scriptStatus.scriptId;
+		G_RtcwAiCancelNavigation( st );
+		st->crowdYieldUntil = st->crowdAvoidUntil = 0;
+		if ( st->fovDeg < 220.0f ) st->fovDeg = 220.0f;
+		if ( trap_Cvar_VariableIntegerValue( "g_debugAAS" ) ) G_Printf( "RTCW AI %s: investigating body %s\n", ent->aiName, body->aiName );
+		return;
+	}
+}
+
+static qboolean G_RtcwAiRunBodyInspection( gentity_t *ent, svRtcwAiState_t *st,
+	const rtcwAiCharDef_t *def, const svRtcwCharCache_t *cc, float dt ) {
+	gentity_t *body;
+	vec3_t direction;
+	float distance, routeDistance, speed;
+	int routeStatus;
+	if ( !G_RtcwAiPauseScriptForInspection( ent, st ) ) return qfalse;
+	body = &g_entities[st->inspectBodyEntPlusOne - 1];
+	VectorSubtract( body->r.currentOrigin, ent->r.currentOrigin, direction );
+	direction[2] = 0.0f;
+	distance = VectorNormalize( direction );
+	ent->s.eFlags &= ~EF_FIRING;
+	st->velocity[0] = st->velocity[1] = 0.0f;
+	if ( distance <= 64.0f && fabs( body->r.currentOrigin[2] - ent->r.currentOrigin[2] ) <= 64.0f
+		&& G_RtcwAiHasLineOfSight( ent, body ) ) {
+		/* Completion is physical arrival, never a timer or a death broadcast.
+		 * This event starts authored alarm/sniper sequences in assault.ai. */
+		ent->scriptStatus = st->inspectScriptBackup;
+		st->inspectBodyEntPlusOne = 0;
+		st->inspectOwnsScript = qfalse;
+		st->scriptDenyEvent = qfalse;
+		G_RtcwAiCancelNavigation( st );
+		if ( trap_Cvar_VariableIntegerValue( "g_debugAAS" ) ) G_Printf( "RTCW AI %s: reached body %s at %.0f %.0f %.0f\n",
+			ent->aiName, body->aiName, ent->r.currentOrigin[0], ent->r.currentOrigin[1], ent->r.currentOrigin[2] );
+		G_Script_ScriptEvent( ent, "inspectbodyend", body->aiName );
+		return qtrue;
+	}
+	routeStatus = G_RtcwAiRouteDirection( ent, st, body->r.currentOrigin, direction, &routeDistance, body );
+	if ( routeStatus != 0 ) {
+		speed = G_RtcwAiGetActiveWalkSpeed( st, def, cc );
+		if ( routeStatus > 0 && dt > 0.001f && speed * dt > routeDistance ) speed = routeDistance / dt;
+		if ( ent->s.groundEntityNum != ENTITYNUM_NONE ) {
+			st->velocity[0] = direction[0] * speed;
+			st->velocity[1] = direction[1] * speed;
+		}
+		st->idealYaw = vectoyaw( direction );
+		G_RtcwAiTurnTowardYaw( ent, st->idealYaw, def->yawSpeed, dt );
+	}
+	if ( cc ) G_RtcwAiApplyLocomotionAnim( ent, st, cc, RTCW_ASTATE_ALERT,
+		routeStatus != 0 ? RTCW_AMOVE_WALK : RTCW_AMOVE_IDLE, 0 );
+	return qtrue;
+}
+
 static void G_RtcwAiCheckRelaxedSight( gentity_t *ent, svRtcwAiState_t *st, const svRtcwCharCache_t *cc ) {
 	int foundEnemy;
 
@@ -4092,6 +4303,7 @@ static void G_RtcwAiCheckRelaxedSight( gentity_t *ent, svRtcwAiState_t *st, cons
 	if ( st->brainState == AI_BRAIN_RELAXED && level.time >= st->nosightEndTime ) {
 		foundEnemy = G_RtcwAiFindBestEnemy( ent, st, 1350.0f );
 		if ( foundEnemy >= 0 ) G_RtcwAiWakeToCombat( ent, st, cc, foundEnemy, qtrue );
+		else G_RtcwAiFindBody( ent, st );
 	}
 }
 
@@ -4127,6 +4339,34 @@ static qboolean G_RtcwRunScriptedOverride( gentity_t *ent, svRtcwAiState_t *st,
 	const rtcwAiCharDef_t *def, const svRtcwCharCache_t *cc, float dt )
 {
 	qboolean onGround = ( ent->s.groundEntityNum != ENTITYNUM_NONE );
+
+	if ( G_RtcwAiRunBodyInspection( ent, st, def, cc, dt ) ) return qtrue;
+
+	if ( st->scriptForceFire ) {
+		if ( ent->scriptStatus.scriptEventIndex < 0 || st->scriptFireStepKey != G_RtcwScriptStepKey( ent ) ) {
+			st->scriptForceFire = qfalse;
+			st->scriptFireTargetEnt = -1;
+			ent->s.eFlags &= ~EF_FIRING;
+		} else {
+			gentity_t *target = &g_entities[st->scriptFireTargetEnt];
+			st->velocity[0] = st->velocity[1] = 0.0f;
+			if ( target->inuse ) {
+				vec3_t targetPoint, direction, angles;
+				G_RtcwAiTargetPoint( target, targetPoint );
+				VectorSubtract( targetPoint, ent->r.currentOrigin, direction );
+				direction[2] -= 30.0f;
+				vectoangles( direction, angles );
+				st->idealYaw = angles[YAW];
+				G_RtcwAiTurnTowardYaw( ent, st->idealYaw, def->yawSpeed, dt );
+				ent->s.angles2[PITCH] = Com_Clamp( -45, 45, AngleNormalize180( angles[PITCH] ) );
+				if ( cc ) G_RtcwAiApplyLocomotionAnim( ent, st, cc, RTCW_ASTATE_ALERT, RTCW_AMOVE_IDLE, 0 );
+				/* Authored fire can target non-solid aim points beyond cover.
+				 * The projectile/world trace and friendly-fire check still apply. */
+				G_RtcwAiRunWeaponFire( ent, st, cc, target, qtrue, VectorLength( direction ), qtrue );
+			}
+			return qtrue;
+		}
+	}
 
 	/* 1. Active scripted marker locomotion (walktomarker / runtomarker / gotomarker) */
 	if ( ent->scriptStatus.scriptEventIndex >= 0
@@ -4288,6 +4528,41 @@ static qboolean G_RtcwRunScriptedOverride( gentity_t *ent, svRtcwAiState_t *st,
 	return qfalse;
 }
 
+/* AAS controls intent, while the ordinary full-hull slide mover applies every
+ * displacement. Keep special traversal alive across intermediate route changes. */
+static void G_RtcwAiRunNavigation( gentity_t *ent, svRtcwAiState_t *st,
+	const rtcwAiCharDef_t *def, const svRtcwCharCache_t *cc, float dt ) {
+	const aas_actorroute_t *route = NULL;
+	float speed = (float)sqrt( st->velocity[0] * st->velocity[0] + st->velocity[1] * st->velocity[1] );
+	int anim = -1;
+
+	if ( st->brainState != AI_BRAIN_DEAD && !( ent->s.eFlags & EF_DEAD )
+		&& st->mountedGunEnt < 0 && level.time >= st->knockbackEndTime
+		&& ( st->action == AI_ACT_NONE || st->action == AI_ACT_RELOAD )
+		&& !st->routeExplicit
+		&& ( st->nav.phase || ( st->routeUsedTime == level.time && st->routeValid && !st->routeLocal ) ) ) route = &st->route;
+	if ( speed < 1 ) speed = st->scriptGoalWalk ? G_RtcwAiGetActiveWalkSpeed( st, def, cc ) : def->runSpeed;
+	st->navFlags = G_RtcwNavUpdate( ent, &st->nav, route, st->velocity, speed, dt );
+	if ( st->navFlags & RTCW_NAV_COMPLETE ) st->routeNextTime = 0;
+	if ( !( st->navFlags & RTCW_NAV_CONTROLLED ) ) return;
+	st->crowdAvoidUntil = st->crowdYieldUntil = 0;
+	if ( st->velocity[0] * st->velocity[0] + st->velocity[1] * st->velocity[1] > 4 ) {
+		st->idealYaw = vectoyaw( st->velocity );
+		G_RtcwAiTurnTowardYaw( ent, st->idealYaw, def->yawSpeed, dt );
+	}
+	if ( !cc || st->scriptAnimForever || level.time < st->scriptAnimEndTime ) return;
+	if ( st->nav.travelType == TRAVEL_LADDER && st->nav.phase == 2 ) {
+		anim = G_RtcwFindNonEmptyAnim( &cc->animTable, st->velocity[2] >= 0 ? "climb_up" : "climb_down" );
+		if ( anim >= 0 ) G_RtcwAiSetTorsoAnim( ent, st, cc, anim, qfalse, 100 );
+	} else if ( st->nav.travelType == TRAVEL_SWIM ) {
+		anim = G_RtcwFindNonEmptyAnim( &cc->animTable, "legs_swim" );
+	} else if ( st->nav.phase == 2 && ( st->nav.travelType == TRAVEL_JUMP
+		|| st->nav.travelType == TRAVEL_BARRIERJUMP || st->nav.travelType == TRAVEL_WATERJUMP ) ) {
+		anim = cc->animLegsJump;
+	}
+	if ( anim >= 0 ) G_RtcwAiSetLegsAnim( ent, st, cc, anim, qfalse, 100 );
+}
+
 void G_RunRtcwAiCharacter( gentity_t *ent ) {
 	svRtcwAiState_t *st;
 	const rtcwAiCharDef_t *def;
@@ -4344,7 +4619,7 @@ void G_RunRtcwAiCharacter( gentity_t *ent ) {
 	}
 
 	// Death events can wait before alerting corpse brushes or failing a mission.
-	if ( ent->scriptEvents ) {
+	if ( ent->scriptEvents && !G_RtcwAiPauseScriptForInspection( ent, st ) ) {
 		G_Script_ScriptRun( ent );
 		if ( !ent->inuse ) return;
 	}
@@ -4399,6 +4674,7 @@ void G_RunRtcwAiCharacter( gentity_t *ent ) {
 				VectorLengthSquared( st->velocity ) > 100.0f ? RTCW_AMOVE_WALKCR : RTCW_AMOVE_IDLECR, 0 );
 		}
 	}
+	G_RtcwAiRunNavigation( ent, st, def, cc, dt );
 	cleanMove = G_RtcwAiStepSlideMove( ent, st, dt );
 	if ( st->brainState != AI_BRAIN_DEAD && !( ent->s.eFlags & EF_DEAD ) ) {
 		G_RtcwAiTouchDoorTriggers( ent );
@@ -4658,6 +4934,7 @@ static gentity_t *G_RtcwMaterializeCharacterOnEntity( gentity_t *ai,
 	trap_LinkEntity( ai );
 
 	if ( ai->s.number >= 0 && ai->s.number < MAX_GENTITIES ) {
+		G_RtcwClearAiState( ai );
 		st = &s_svAiStates[ai->s.number];
 		Com_Memset( st, 0, sizeof( *st ) );
 		st->active = qtrue;
@@ -5145,11 +5422,15 @@ qboolean G_RtcwAiScriptAction_ResetScript( gentity_t *ent ) {
 	}
 	st = &s_svAiStates[ent->s.number];
 	if ( st->active ) {
+		G_RtcwAiCancelNavigation( st );
+		st->inspectBodyEntPlusOne = 0;
+		st->inspectOwnsScript = qfalse;
 		st->scriptGoalEnt = -1;
 		st->scriptGoalCrouch = qfalse;
 		st->scriptFollowEnt = -1;
 		st->scriptFollowNoAttack = qfalse;
 		st->scriptFireTargetEnt = -1;
+		st->scriptForceFire = qfalse;
 		st->scriptLookEnt = -1;
 		st->scriptWaitEndTime = 0;
 		st->scriptWaitForever = qfalse;
@@ -5226,6 +5507,8 @@ static qboolean G_RtcwAiScriptMoveTo( gentity_t *ent, char *params, int moveMode
 		}
 		st->scriptGoalStepKey = stepKey;
 		st->scriptGoalEnt = goal->s.number;
+		G_RtcwAiCancelNavigation( st );
+		st->scriptGoalVertical = qfalse;
 		st->routeNextTime = 0;
 		st->crowdAvoidUntil = 0;
 		st->scriptGoalProgressTime = level.time;
@@ -5272,6 +5555,12 @@ static qboolean G_RtcwAiScriptMoveTo( gentity_t *ent, char *params, int moveMode
 			&& g_entities[occupied.entityNum].health > 0 ) reachDist += 0.25f;
 	}
 	routeStatus = G_RtcwAiRouteDirection( ent, st, goal->r.currentOrigin, routeDirection, &routeDistance, goal );
+	if ( st->routeValid && !st->routeLocal && ( st->route.travelType == TRAVEL_LADDER ||
+		st->route.travelType == TRAVEL_SWIM || st->route.travelType == TRAVEL_WATERJUMP ||
+		st->route.travelType == TRAVEL_JUMP || st->route.travelType == TRAVEL_BARRIERJUMP ||
+		st->route.travelType == TRAVEL_WALKOFFLEDGE || st->route.travelType == TRAVEL_ELEVATOR ||
+		st->route.travelType == TRAVEL_FUNCBOB ||
+		( ( st->route.startContents | st->route.endContents ) & AREACONTENTS_WATER ) ) ) st->scriptGoalVertical = qtrue;
 	VectorSubtract( ent->r.currentOrigin, st->scriptGoalProgressOrigin, progress );
 	if ( VectorLengthSquared( progress ) >= 1024.0f ) {
 		st->scriptGoalProgressTime = level.time;
@@ -5297,7 +5586,10 @@ static qboolean G_RtcwAiScriptMoveTo( gentity_t *ent, char *params, int moveMode
 			return qtrue;
 		}
 	}
-	if ( dist2d <= reachDist && dz <= ( isCast ? 48.0f : 72.0f )
+	/* Vertical travel cannot use the broad Z tolerance of ground markers.
+	 * Check the route before its controller starts, including in-area water. */
+	if ( !st->nav.phase && dist2d <= reachDist && dz <= ( isCast ? 48.0f :
+		( st->scriptGoalVertical ? 8.0f : 72.0f ) )
 		&& G_RtcwAiNearbyGoalClear( ent, st, goal->r.currentOrigin, goal ) ) {
 		if ( !st->scriptGoalNoStop ) {
 			st->velocity[0] = 0.0f;
@@ -5350,6 +5642,7 @@ qboolean G_RtcwAiScriptAction_FollowCast( gentity_t *ent, char *params ) {
 		G_Printf( "RTCW AI: missing followcast '%s'\n", token );
 		return qtrue;
 	}
+	G_RtcwAiCancelNavigation( st );
 	st->scriptGoalEnt = -1;
 	st->scriptFireTargetEnt = -1;
 	st->scriptFollowEnt = leader->s.number;
@@ -5475,6 +5768,7 @@ qboolean G_RtcwAiScriptAction_Wait( gentity_t *ent, char *params ) {
 
 	stepKey = G_RtcwScriptStepKey( ent );
 	if ( st->scriptWaitStepKey != stepKey ) {
+		if ( noMove || st->scriptFollowEnt < 0 ) G_RtcwAiCancelNavigation( st );
 		st->scriptWaitStepKey = stepKey;
 		st->scriptWaitForever = forever;
 		st->scriptWaitNoMove = noMove;
@@ -5566,6 +5860,10 @@ qboolean G_RtcwAiScriptAction_PlayAnim( gentity_t *ent, char *params ) {
 	if ( st->scriptAnimStepKey != stepKey ) {
 		int animIdx = -1;
 		int durMs = 650;
+
+		/* Legs/both animation owns locomotion; a torso gesture can accompany
+		 * an existing follow or traversal. Keep launched jumps landing safely. */
+		if ( bodyPart != 1 ) G_RtcwAiCancelNavigation( st );
 
 		if ( cc && cc->animTable.valid ) {
 			animIdx = G_RtcwFindNonEmptyAnim( &cc->animTable, animName );
@@ -5925,6 +6223,23 @@ qboolean G_RtcwAiScriptAction_SetAmmo( gentity_t *ent, char *params ) {
 		} else {
 			ps->ammo[BG_FindAmmoForWeapon( weapon )] = 0;
 		}
+	} else if ( ent->s.eType == ET_AI_CHARACTER ) {
+		svRtcwAiState_t *st = &s_svAiStates[ent->s.number];
+		int ammoIndex = BG_FindAmmoForWeapon( weapon );
+		rtcwAiWeaponProfile_t profile;
+		if ( ammoIndex >= 0 && ammoIndex < MAX_WEAPONS ) {
+			st->scriptAmmoKnown[ammoIndex / 32] |= 1u << ( ammoIndex & 31 );
+			if ( amt <= 0 ) st->scriptAmmo[ammoIndex] = 0;
+			else if ( amt >= 999 ) st->scriptAmmo[ammoIndex] = 999;
+			else {
+				st->scriptAmmo[ammoIndex] += amt;
+				if ( st->scriptAmmo[ammoIndex] > 999 ) st->scriptAmmo[ammoIndex] = 999;
+			}
+			if ( BG_FindAmmoForWeapon( ent->s.weapon ) == ammoIndex
+				&& G_RtcwGetAiWeaponProfile( ent->s.weapon, &profile ) ) {
+				st->clipAmmo = st->scriptAmmo[ammoIndex] < profile.clipSize ? st->scriptAmmo[ammoIndex] : profile.clipSize;
+			}
+		}
 	}
 	return qtrue;
 }
@@ -5947,7 +6262,21 @@ qboolean G_RtcwAiScriptAction_SetClip( gentity_t *ent, char *params ) {
 	if ( ent == level.playerScriptEnt && g_entities[0].inuse && g_entities[0].client ) {
 		g_entities[0].client->ps.ammoclip[BG_FindClipForWeapon( weapon )] = amt;
 	} else if ( ent->s.eType == ET_AI_CHARACTER && s_svAiStates[ent->s.number].active ) {
-		s_svAiStates[ent->s.number].clipAmmo = amt;
+		svRtcwAiState_t *st = &s_svAiStates[ent->s.number];
+		int ammoIndex = BG_FindAmmoForWeapon( weapon );
+		if ( ammoIndex >= 0 && ammoIndex < MAX_WEAPONS
+			&& ( st->scriptAmmoKnown[ammoIndex / 32] & ( 1u << ( ammoIndex & 31 ) ) )
+			&& st->scriptAmmo[ammoIndex] < 999 ) {
+			/* scriptAmmo is total remaining ammunition, including this clip.
+			 * Replace loaded rounds without consuming or duplicating reserve.
+			 * crypt1 deliberately clears 9mm ammo then loads exactly 25 rounds. */
+			int loaded = BG_FindAmmoForWeapon( ent->s.weapon ) == ammoIndex ? st->clipAmmo : 0;
+			if ( loaded < 0 ) loaded = 0;
+			if ( loaded > st->scriptAmmo[ammoIndex] ) loaded = st->scriptAmmo[ammoIndex];
+			st->scriptAmmo[ammoIndex] += ( amt > 0 ? amt : 0 ) - loaded;
+			if ( st->scriptAmmo[ammoIndex] > 999 ) st->scriptAmmo[ammoIndex] = 999;
+		}
+		st->clipAmmo = amt;
 	}
 	return qtrue;
 }
@@ -6013,6 +6342,85 @@ qboolean G_RtcwAiScriptAction_Attack( gentity_t *ent, char *params ) {
 	return qtrue;
 }
 
+qboolean G_RtcwAiScriptAction_FireAtTarget( gentity_t *ent, char *params ) {
+	svRtcwAiState_t *st;
+	gentity_t *target;
+	char *text, *token;
+	int stepKey;
+
+	if ( !ent || ent->s.eType != ET_AI_CHARACTER ) return qtrue;
+	st = &s_svAiStates[ent->s.number];
+	if ( !st->active ) return qtrue;
+	stepKey = G_RtcwScriptStepKey( ent );
+	if ( !st->scriptForceFire || st->scriptFireStepKey != stepKey ) {
+		text = params;
+		token = COM_ParseExt( &text, qfalse );
+		target = G_RtcwFindScriptTargetEntity( token );
+		if ( !target ) {
+			G_Printf( "RTCW AI %s: fireattarget cannot find '%s'\n", ent->aiName ? ent->aiName : "actor", token );
+			return qtrue;
+		}
+		st->scriptFireTargetEnt = target->s.number;
+		st->scriptFireStepKey = stepKey;
+		st->scriptFireStartTime = level.time;
+		token = COM_ParseExt( &text, qfalse );
+		st->scriptFireDuration = token[0] ? atoi( token ) : 0;
+		if ( st->scriptFireDuration < 0 ) st->scriptFireDuration = 0;
+		st->scriptFireHasShot = qfalse;
+		st->scriptForceFire = qtrue;
+		G_RtcwAiCancelNavigation( st );
+		st->crowdYieldUntil = st->crowdAvoidUntil = 0;
+		st->burstShotsLeft = 0;
+		/* Keep the actual weapon's cooldown. A new script action must not
+		 * bypass reload, spin-up, or the preceding projectile's fire rate. */
+		st->nextBurstTime = st->nextShotTime;
+	}
+	/* iortcw's duration is milliseconds from entering the action, with an
+	 * additional real-shot requirement. Turning or an empty gun cannot
+	 * acknowledge a one-shot command before anything has been fired. */
+	if ( !st->scriptFireHasShot || level.time - st->scriptFireStartTime < st->scriptFireDuration ) {
+		return qfalse;
+	}
+	if ( trap_Cvar_VariableIntegerValue( "g_debugAAS" ) ) G_Printf( "RTCW AI %s: fireattarget complete after %d ms, last shot %d\n",
+		ent->aiName ? ent->aiName : "actor", level.time - st->scriptFireStartTime, st->lastWeaponShotTime );
+	st->scriptForceFire = qfalse;
+	st->scriptFireTargetEnt = -1;
+	st->burstShotsLeft = 0;
+	ent->s.eFlags &= ~EF_FIRING;
+	return qtrue;
+}
+
+qboolean G_RtcwAiScriptAction_NoAvoid( gentity_t *ent, char *params ) {
+	(void)params; /* Original RTCW ignores optional on/off tokens here. */
+	if ( ent && ent->s.eType == ET_AI_CHARACTER ) {
+		svRtcwAiState_t *st = &s_svAiStates[ent->s.number];
+		st->noAvoid = qtrue;
+		st->crowdYieldUntil = st->crowdAvoidUntil = 0;
+	}
+	return qtrue;
+}
+
+qboolean G_RtcwAiScriptAction_Avoid( gentity_t *ent, char *params ) {
+	(void)params;
+	if ( ent && ent->s.eType == ET_AI_CHARACTER ) s_svAiStates[ent->s.number].noAvoid = qfalse;
+	return qtrue;
+}
+
+qboolean G_RtcwAiScriptAction_AnimCondition( gentity_t *ent, char *params ) {
+	char *text = params, *token;
+	if ( !ent || ent->s.eType != ET_AI_CHARACTER ) return qtrue;
+	token = COM_ParseExt( &text, qfalse );
+	if ( !Q_stricmp( token, "special_condition" ) ) {
+		token = COM_ParseExt( &text, qfalse );
+		Q_strncpyz( s_svAiStates[ent->s.number].scriptSpecialCondition,
+			!Q_stricmp( token, "none" ) ? "" : token,
+			sizeof( s_svAiStates[ent->s.number].scriptSpecialCondition ) );
+	} else {
+		G_Printf( "RTCW AI: unsupported anim_condition '%s'\n", token );
+	}
+	return qtrue;
+}
+
 qboolean G_RtcwAiScriptAction_Teleport( gentity_t *ent, char *params ) {
 	char *pString, *token;
 	gentity_t *dest;
@@ -6040,9 +6448,14 @@ qboolean G_RtcwAiScriptAction_Teleport( gentity_t *ent, char *params ) {
 		VectorCopy( dest->s.angles, ent->s.angles );
 		ent->s.eFlags ^= EF_TELEPORT_BIT;
 		if ( st->active ) {
+			/* A teleported actor cannot retain a landing/ladder/platform from
+			 * its old position, including an already launched ballistic reach. */
+			G_RtcwNavReset( &st->nav );
+			G_RtcwAiCancelNavigation( st );
 			VectorClear( st->velocity );
 			st->idealYaw = dest->s.angles[YAW];
 		}
+		ent->s.groundEntityNum = ENTITYNUM_NONE;
 		trap_LinkEntity( ent );
 	}
 	return qtrue;
@@ -6092,6 +6505,9 @@ qboolean G_RtcwAiScriptAction_Mount( gentity_t *ent, char *params ) {
 		return qtrue;		// taken or wrecked: skip like iortcw
 	}
 
+	/* Repeated frames of one mount approach must keep their active reach. */
+	if ( st->scriptGoalEnt != gun->s.number ||
+		st->scriptGoalStepKey != G_RtcwScriptStepKey( ent ) ) G_RtcwAiCancelNavigation( st );
 	G_Mg42GunnerPosition( gun, gunnerPos );
 	VectorSubtract( gunnerPos, ent->r.currentOrigin, toGunner );
 	toGunner[2] = 0.0f;

@@ -38,6 +38,7 @@ typedef struct {
 	vec3_t	origin;
 	vec3_t	angles;
 	float	deltayaw;
+	int		groundEntityNum;
 } pushed_t;
 pushed_t	pushed[MAX_GENTITIES], *pushed_p;
 
@@ -131,6 +132,7 @@ qboolean	G_TryPushingEntity( gentity_t *check, gentity_t *pusher, vec3_t move, v
 		G_Error( "pushed_p > &pushed[MAX_GENTITIES]" );
 	}
 	pushed_p->ent = check;
+	pushed_p->groundEntityNum = check->s.groundEntityNum;
 	VectorCopy (check->s.pos.trBase, pushed_p->origin);
 	VectorCopy (check->s.apos.trBase, pushed_p->angles);
 	if ( check->client ) {
@@ -161,6 +163,9 @@ qboolean	G_TryPushingEntity( gentity_t *check, gentity_t *pusher, vec3_t move, v
 		// make sure the client's view rotates when on a rotating mover
 		check->client->ps.delta_angles[YAW] += ANGLE2SHORT(amove[YAW]);
 	}
+	else if ( check->s.eType == ET_AI_CHARACTER ) {
+		check->s.apos.trBase[YAW] += amove[YAW];
+	}
 
 	// may have pushed them off an edge
 	if ( check->s.groundEntityNum != pusher->s.number ) {
@@ -174,6 +179,11 @@ qboolean	G_TryPushingEntity( gentity_t *check, gentity_t *pusher, vec3_t move, v
 			VectorCopy( check->client->ps.origin, check->r.currentOrigin );
 		} else {
 			VectorCopy( check->s.pos.trBase, check->r.currentOrigin );
+		}
+		if ( check->s.eType == ET_AI_CHARACTER ) {
+			VectorCopy( check->r.currentOrigin, check->s.origin );
+			VectorCopy( check->s.apos.trBase, check->r.currentAngles );
+			VectorCopy( check->r.currentAngles, check->s.angles );
 		}
 		trap_LinkEntity (check);
 		return qtrue;
@@ -190,6 +200,13 @@ qboolean	G_TryPushingEntity( gentity_t *check, gentity_t *pusher, vec3_t move, v
 	block = G_TestEntityPosition (check);
 	if ( !block ) {
 		check->s.groundEntityNum = ENTITYNUM_NONE;
+		if ( check->s.eType == ET_AI_CHARACTER ) {
+			VectorCopy( check->s.pos.trBase, check->r.currentOrigin );
+			VectorCopy( check->r.currentOrigin, check->s.origin );
+			VectorCopy( check->s.apos.trBase, check->r.currentAngles );
+			VectorCopy( check->r.currentAngles, check->s.angles );
+			trap_LinkEntity( check );
+		}
 		pushed_p--;
 		return qtrue;
 	}
@@ -353,8 +370,9 @@ qboolean G_MoverPush( gentity_t *pusher, vec3_t move, vec3_t amove, gentity_t **
 			}
 		}
 #endif
-		// only push items and players
-		if ( check->s.eType != ET_ITEM && check->s.eType != ET_PLAYER && !check->physicsObject ) {
+		// RTCW actors ride and collide with movers just like players.
+		if ( check->s.eType != ET_ITEM && check->s.eType != ET_PLAYER &&
+			check->s.eType != ET_AI_CHARACTER && !check->physicsObject ) {
 			continue;
 		}
 
@@ -402,6 +420,13 @@ qboolean G_MoverPush( gentity_t *pusher, vec3_t move, vec3_t amove, gentity_t **
 			if ( p->ent->client ) {
 				p->ent->client->ps.delta_angles[YAW] = p->deltayaw;
 				VectorCopy (p->origin, p->ent->client->ps.origin);
+			}
+			if ( p->ent->s.eType == ET_AI_CHARACTER ) {
+				VectorCopy( p->origin, p->ent->r.currentOrigin );
+				VectorCopy( p->origin, p->ent->s.origin );
+				VectorCopy( p->angles, p->ent->r.currentAngles );
+				VectorCopy( p->angles, p->ent->s.angles );
+				p->ent->s.groundEntityNum = p->groundEntityNum;
 			}
 			trap_LinkEntity (p->ent);
 		}
@@ -2231,7 +2256,8 @@ Don't allow decent if a living player is on it
 ===============
 */
 void Touch_Plat( gentity_t *ent, gentity_t *other, trace_t *trace ) {
-	if ( !other->client || other->client->ps.stats[STAT_HEALTH] <= 0 ) {
+	if ( other->client ? other->client->ps.stats[STAT_HEALTH] <= 0 :
+		other->s.eType != ET_AI_CHARACTER || other->health <= 0 ) {
 		return;
 	}
 
@@ -2249,7 +2275,7 @@ If the plat is at the bottom position, start it going up
 ===============
 */
 void Touch_PlatCenterTrigger(gentity_t *ent, gentity_t *other, trace_t *trace ) {
-	if ( !other->client ) {
+	if ( !other->client && ( other->s.eType != ET_AI_CHARACTER || other->health <= 0 ) ) {
 		return;
 	}
 

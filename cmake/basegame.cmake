@@ -80,6 +80,7 @@ set(GAME_SOURCES
     ${SOURCE_DIR}/game/g_weapon.c
     ${SOURCE_DIR}/game/g_rtcw_animscript.c
     ${SOURCE_DIR}/game/g_rtcw_ai.c
+    ${SOURCE_DIR}/game/g_rtcw_nav.c
 )
 
 set(GAME_BINARY_SOURCES ${SOURCE_DIR}/game/g_syscalls.c)
