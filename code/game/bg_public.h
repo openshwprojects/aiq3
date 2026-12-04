@@ -233,7 +233,8 @@ typedef enum {
 	STAT_MAX_HEALTH,				// health / armor limit, changeable by handicap
 	STAT_RTCW_MODE,					// non-zero when running Return to Castle Wolfenstein assets
 	STAT_GRENADETIME,				// RTCW active grenade/dynamite fuse timer (msec)
-	STAT_SPRINTTIME					// RTCW player sprint stamina pool (0..RTCW_SPRINTTIME msec)
+	STAT_SPRINTTIME,					// RTCW player sprint stamina pool (0..RTCW_SPRINTTIME msec)
+	STAT_KEYS						// RTCW inventory key bitmask
 } statIndex_t;
 
 

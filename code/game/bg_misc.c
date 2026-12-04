@@ -2369,8 +2369,11 @@ qboolean BG_CanItemBeGrabbed( int gametype, const entityState_t *ent, const play
 		return qtrue;
 
 	case IT_TREASURE:
-	case IT_KEY:
 		return qtrue;
+
+	case IT_KEY:
+		return item->giTag >= 0 && item->giTag < 16
+			&& !( ps->stats[STAT_KEYS] & ( 1 << item->giTag ) );
 
 	case IT_CLIPBOARD:
 		if ( ent->frame ) {

@@ -48,7 +48,8 @@ void multi_trigger( gentity_t *ent, gentity_t *activator ) {
 		return;		// can't retrigger until the wait is over
 	}
 
-	if ( activator->client ) {
+	if ( activator && activator->client
+		&& ( !ent->classname || Q_stricmp( ent->classname, "trigger_deathCheck" ) ) ) {
 		if ( ( ent->spawnflags & 1 ) &&
 			activator->client->sess.sessionTeam != TEAM_RED ) {
 			return;
@@ -107,9 +108,49 @@ void SP_trigger_multiple( gentity_t *ent ) {
 	trap_LinkEntity (ent);
 }
 
-void SP_trigger_once( gentity_t *ent ) {
+// RTCW scripts alert this brush after a named actor dies. It is an overlap
+// test, not a count of the enemies remaining in the map.
+static void trigger_deathCheck_alert( gentity_t *ent ) {
+	gentity_t *actor;
+	vec3_t mins, maxs, velocity;
+	if ( !Q_stricmp( ent->aiName, "player" ) ) {
+		actor = g_entities[0].inuse ? &g_entities[0] : NULL;
+	} else {
+		actor = NULL;
+		while ( ( actor = G_Find( actor, FOFS( aiName ), ent->aiName ) ) != NULL ) {
+			if ( actor->s.eType == ET_AI_CHARACTER || actor->client ) break;
+		}
+	}
+	if ( !actor || ( ( ent->spawnflags & 2 ) && actor->health <= GIB_HEALTH ) ) return;
+	VectorAdd( actor->r.currentOrigin, actor->r.mins, mins );
+	VectorAdd( actor->r.currentOrigin, actor->r.maxs, maxs );
+	if ( !trap_EntityContact( mins, maxs, ent ) ) return;
+	multi_trigger( ent, actor );
+	if ( ent->s.angles2[YAW] ) {
+		AngleVectors( ent->s.angles2, velocity, NULL, NULL );
+		VectorScale( velocity, 32, velocity );
+		if ( actor->client ) VectorCopy( velocity, actor->client->ps.velocity );
+		else G_RtcwAiDeathCheckPush( actor, velocity );
+	}
+}
+
+void SP_trigger_deathCheck( gentity_t *ent ) {
+	if ( !ent->aiName || !ent->aiName[0] ) {
+		G_Printf( "WARNING: trigger_deathCheck requires ainame\n" );
+		G_FreeEntity( ent );
+		return;
+	}
+	VectorCopy( ent->s.angles, ent->s.angles2 );
 	ent->wait = -1;
+	ent->use = Use_Multi;
+	ent->scriptAlert = trigger_deathCheck_alert;
+	InitTrigger( ent );
+	trap_LinkEntity( ent );
+}
+
+void SP_trigger_once( gentity_t *ent ) {
 	SP_trigger_multiple( ent );
+	ent->wait = -1;
 }
 
 

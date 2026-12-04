@@ -498,6 +498,9 @@ static int Pickup_Treasure( gentity_t *ent, gentity_t *other ) {
 }
 
 static int Pickup_Key( gentity_t *ent, gentity_t *other ) {
+	if ( ent->item->giTag >= 0 && ent->item->giTag < 16 ) {
+		other->client->ps.stats[STAT_KEYS] |= 1 << ent->item->giTag;
+	}
 	return -1;
 }
 

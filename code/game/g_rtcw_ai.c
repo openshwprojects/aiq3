@@ -802,6 +802,12 @@ void G_RtcwAiRecordHitInfo( gentity_t *targ, const vec3_t point, int mod ) {
 	}
 }
 
+void G_RtcwAiDeathCheckPush( gentity_t *ent, const vec3_t velocity ) {
+	if ( ent && ent->s.eType == ET_AI_CHARACTER && s_svAiStates[ent->s.number].active ) {
+		VectorCopy( velocity, s_svAiStates[ent->s.number].velocity );
+	}
+}
+
 void G_RtcwAiApplyKnockback( gentity_t *targ, const vec3_t dir, int knockback ) {
 	svRtcwAiState_t *st;
 	const rtcwAiCharDef_t *def;
@@ -1388,8 +1394,14 @@ static void G_RtcwAiDie( gentity_t *self, gentity_t *inflictor, gentity_t *attac
 		VectorClear( self->s.angles2 );
 
 		if ( self->numScriptEvents > 0 ) {
-			G_Script_ScriptEvent( self, "death", "" );
+			const char *killer = "";
+			if ( attacker ) {
+				if ( attacker->client && !( attacker->r.svFlags & SVF_BOT ) ) killer = "player";
+				else if ( attacker->aiName ) killer = attacker->aiName;
+			}
 			self->scriptStatus.scriptEventIndex = -1;
+			self->scriptStatus.scriptFlags &= ~( SCFL_GOING_TO_MARKER | SCFL_ANIMATING );
+			G_Script_ScriptEvent( self, "death", killer );
 		}
 
 		/* Drop carried firearm as a collectible pickup (Luger, MP40, Mauser, FG42, etc.) */
@@ -3694,13 +3706,13 @@ void G_RunRtcwAiCharacter( gentity_t *ent ) {
 		}
 	}
 
+	// Death events can wait before alerting corpse brushes or failing a mission.
+	if ( ent->scriptEvents ) {
+		G_Script_ScriptRun( ent );
+		if ( !ent->inuse ) return;
+	}
+
 	if ( st->brainState != AI_BRAIN_DEAD && !( ent->s.eFlags & EF_DEAD ) ) {
-		if ( ent->scriptEvents ) {
-			G_Script_ScriptRun( ent );
-			if ( !ent->inuse ) {
-				return;
-			}
-		}
 
 		if ( !( st->mountedGunEnt >= 0 && G_RtcwRunMountedGunBrain( ent, st, def, cc, dt ) )
 			&& !G_RtcwRunScriptedOverride( ent, st, def, cc, dt ) ) {

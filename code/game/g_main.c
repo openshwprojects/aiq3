@@ -1820,7 +1820,7 @@ static void G_CheckLevelChange( void ) {
 	}
 
 	skipPressed = qfalse;
-	if ( level.time - level.changeLevelStartTime >= 600
+	if ( !level.missionFailed && level.time - level.changeLevelStartTime >= 600
 		&& g_entities[0].inuse && g_entities[0].client ) {
 		int buttons = g_entities[0].client->pers.cmd.buttons;
 		if ( buttons & ( BUTTON_ATTACK | BUTTON_USE_HOLDABLE ) ) {

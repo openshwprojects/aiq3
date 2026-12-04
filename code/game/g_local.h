@@ -198,6 +198,7 @@ struct gentity_s {
 	void		(*blocked)(gentity_t *self, gentity_t *other);
 	void		(*touch)(gentity_t *self, gentity_t *other, trace_t *trace);
 	void		(*use)(gentity_t *self, gentity_t *other, gentity_t *activator);
+	void (*scriptAlert)( struct gentity_s *self );
 	void		(*pain)(gentity_t *self, gentity_t *attacker, int damage);
 	void		(*die)(gentity_t *self, gentity_t *inflictor, gentity_t *attacker, int damage, int mod);
 
@@ -551,6 +552,8 @@ typedef struct {
 	qboolean	persistantLoaded;
 	qboolean	changeLevelPending;
 	qboolean	changeLevelEndgame;
+	qboolean	missionFailed;
+	int			campaignEntryPersId;
 	int			changeLevelStartTime;
 	int			changeLevelTime;
 	char		nextMapName[MAX_QPATH];
@@ -1169,6 +1172,7 @@ void G_RtcwClearAiState( gentity_t *ent );
 void G_StartPlayerCamera( gentity_t *player, const char *camName, qboolean startBlack );
 void G_StopPlayerCamera( gentity_t *player, qboolean sendClientCmd );
 void G_RunRtcwAiCharacter( gentity_t *ent );
+void G_RtcwAiDeathCheckPush( gentity_t *ent, const vec3_t velocity );
 void G_RtcwAiApplyKnockback( gentity_t *targ, const vec3_t dir, int knockback );
 void G_RtcwAiRecordHitInfo( gentity_t *targ, const vec3_t point, int mod );
 void G_RtcwAiUpdateArmorDamage( gentity_t *targ );

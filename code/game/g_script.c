@@ -617,7 +617,9 @@ static qboolean G_ScriptAction_AlertEntity( gentity_t *ent, char *params ) {
 
 	while ( ( alertent = G_Find( alertent, FOFS( targetname ), token ) ) != NULL ) {
 		found++;
-		if ( alertent->use ) {
+		if ( alertent->scriptAlert ) {
+			alertent->scriptAlert( alertent );
+		} else if ( alertent->use ) {
 			alertent->use( alertent, ent, ent );
 		}
 	}
@@ -625,7 +627,9 @@ static qboolean G_ScriptAction_AlertEntity( gentity_t *ent, char *params ) {
 	if ( !found ) {
 		alertent = NULL;
 		while ( ( alertent = G_Find( alertent, FOFS( aiName ), token ) ) != NULL ) {
-			if ( alertent->use ) {
+			if ( alertent->scriptAlert ) {
+				alertent->scriptAlert( alertent );
+			} else if ( alertent->use ) {
 				alertent->use( alertent, ent, ent );
 			}
 		}
@@ -1289,6 +1293,7 @@ qboolean G_RtcwLoadPersistant( gentity_t *ent ) {
 		return qfalse;
 	}
 
+	level.campaignEntryPersId = expectedPersId;
 	cl = ent->client;
 	ent->health = data.health;
 	cl->ps.stats[STAT_HEALTH] = data.health;
@@ -1340,6 +1345,44 @@ static qboolean G_ScriptAction_SavePersistant( gentity_t *ent, char *params ) {
 			G_RtcwSavePersistant( mapTok );
 		}
 	}
+	return qtrue;
+}
+
+static qboolean G_ScriptAction_MissionFailed( gentity_t *ent, char *params ) {
+	static const char *reasons[] = {
+		"", "You Killed a Civilian", "You Killed a Kreisau Agent",
+		"You Killed Kessler", "You Killed Karl", "You Have Been Detected",
+		"Rocket Launched", "The Scientist Has Been Killed"
+	};
+	char *p = params, *token;
+	int seconds = 6, reason = 0;
+	(void)ent;
+	if ( level.missionFailed ) {
+		return qtrue;
+	}
+	if ( p && p[0] ) {
+		token = COM_ParseExt( &p, qfalse );
+		if ( token[0] ) seconds = atoi( token );
+		token = COM_ParseExt( &p, qfalse );
+		if ( token[0] ) reason = atoi( token );
+	}
+	seconds = Com_Clamp( 0, 60, seconds );
+	if ( reason < 0 || reason >= ARRAY_LEN( reasons ) ) reason = 0;
+	level.missionFailed = qtrue;
+	level.changeLevelPending = qtrue;
+	level.changeLevelEndgame = qfalse;
+	level.changeLevelStartTime = level.time;
+	level.changeLevelTime = level.time + 1000 + seconds * 1000;
+	trap_Cvar_VariableStringBuffer( "mapname", level.nextMapName, sizeof( level.nextMapName ) );
+	// Full RTCW savegames are not implemented yet. Restart the mission, restoring
+	// the campaign entry inventory when a valid transition record is available.
+	trap_Cvar_Set( "persid", va( "%d", level.campaignEntryPersId ) );
+	trap_SendServerCommand( -1, "mu_stop" );
+	trap_SendServerCommand( -1, "mu_play sound/music/l_failed_1.wav" );
+	trap_SendServerCommand( -1, va( "cp \"Mission Failed\n%s\"", reasons[reason] ) );
+	G_Printf( "Mission Failed: %s; restarting %s in %d ms\n", reasons[reason],
+		level.nextMapName, 1000 + seconds * 1000 );
+	trap_SetConfigstring( CS_SCREENFADE, va( "1 %i %i", level.time + 250, seconds * 1000 ) );
 	return qtrue;
 }
 
@@ -1511,7 +1554,7 @@ static g_script_stack_action_t gScriptActions[] = {
 	{ "stopcam",				G_ScriptAction_StopCam },
 	{ "stopcamblack",			G_ScriptAction_StopCam },
 	{ "attachtotag",			G_ScriptAction_TagConnect },
-	{ "missionfailed",			G_ScriptAction_Noop },
+	{ "missionfailed",			G_ScriptAction_MissionFailed },
 	{ "missionsuccess",			G_ScriptAction_ObjectiveMet },
 	{ "objectivemet",			G_ScriptAction_ObjectiveMet },
 	{ "objectivesneeded",		G_ScriptAction_ObjectivesNeeded },
@@ -1585,7 +1628,7 @@ static g_script_event_define_t gScriptEvents[] = {
 	{ "playerstart",				NULL },
 	{ "trigger",					G_Script_EventMatch_StringEqual },
 	{ "pain",						G_Script_EventMatch_IntInRange },
-	{ "death",						NULL },
+	{ "death",						G_Script_EventMatch_StringEqual },
 	{ "activate",					G_Script_EventMatch_StringEqual },
 	{ "stopcam",					NULL },
 	{ "enemysight",					G_Script_EventMatch_StringEqual },

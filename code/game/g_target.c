@@ -394,11 +394,44 @@ void target_relay_use (gentity_t *self, gentity_t *other, gentity_t *activator) 
 		}
 		return;
 	}
+	if ( activator && self->key ) {
+		qboolean locked = self->key >= KEY_LOCKED_TARGET;
+		if ( !locked && self->key > KEY_NONE && self->key < KEY_NUM_KEYS ) {
+			qboolean hasKey = activator->client &&
+				( activator->client->ps.stats[STAT_KEYS] & ( 1 << self->key ) );
+			locked = ( self->spawnflags & 8 ) ? hasKey : !hasKey;
+		}
+		if ( locked ) {
+			if ( self->soundPos1 ) G_Sound( self, CHAN_AUTO, self->soundPos1 );
+			return;
+		}
+		if ( ( self->spawnflags & 16 ) && activator->client && self->key > 0 && self->key < 16 ) {
+			activator->client->ps.stats[STAT_KEYS] &= ~( 1 << self->key );
+		}
+	}
 	G_UseTargets (self, activator);
 }
 
+static void target_relay_alert( gentity_t *self ) {
+	// Script alerts intentionally bypass the player's inventory check in RTCW.
+	self->use( self, NULL, NULL );
+}
+
 void SP_target_relay (gentity_t *self) {
+	int key;
+	char *sound;
 	self->use = target_relay_use;
+	self->scriptAlert = target_relay_alert;
+	G_SpawnInt( "key", "0", &key );
+	self->key = key == -1 ? KEY_LOCKED_ENT : key;
+	if ( self->key != KEY_LOCKED_ENT && ( key < KEY_NONE || key >= KEY_NUM_KEYS ) ) {
+		G_Printf( "WARNING: invalid target_relay key %d\n", key );
+		self->key = KEY_NONE;
+	}
+	if ( self->key && !( self->spawnflags & 32 ) ) {
+		G_SpawnString( "lockednoise", "sound/movers/doors/default_door_locked.wav", &sound );
+		self->soundPos1 = G_SoundIndex( sound );
+	}
 }
 
 
