@@ -77,12 +77,12 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 
 #ifdef ROUTING_DEBUG
-int numareacacheupdates;
-int numportalcacheupdates;
+#define numareacacheupdates aasworld.areaCacheUpdates
+#define numportalcacheupdates aasworld.portalCacheUpdates
 #endif //ROUTING_DEBUG
 
-int routingcachesize;
-int max_routingcachesize;
+#define routingcachesize aasworld.routingCacheBytes
+#define max_routingcachesize aasworld.routingCacheLimit
 
 //===========================================================================
 //
@@ -364,6 +364,8 @@ int AAS_GetAreaContentsTravelFlags(int areanum)
 		tfl |= TFL_AIR;
 	if (contents & AREACONTENTS_DONOTENTER)
 		tfl |= TFL_DONOTENTER;
+	if (aasworldindex == 1 && (contents & AREACONTENTS_DONOTENTER_LARGE))
+		tfl |= TFL_DONOTENTER;
 	if (contents & AREACONTENTS_NOTTEAM1)
 		tfl |= TFL_NOTTEAM1;
 	if (contents & AREACONTENTS_NOTTEAM2)
@@ -484,8 +486,11 @@ unsigned short int AAS_AreaTravelTime(int areanum, vec3_t start, vec3_t end)
 	else if (AAS_AreaSwim(areanum)) dist *= DISTANCEFACTOR_SWIM;
 	//normal walk area
 	else dist *= DISTANCEFACTOR_WALK;
+	// RTCW's extra v8 area field penalizes steep ground (up to 20x).
+	if (aasworld.groundsteepness) dist *= 1.0f + 19.0f * aasworld.groundsteepness[areanum];
 	//
 	intdist = (int) dist;
+	if (aasworld.fileversion == AASVERSION_RTCW && intdist > 65535) intdist = 65535;
 	//make sure the distance isn't zero
 	if (intdist <= 0) intdist = 1;
 	return intdist;
@@ -944,6 +949,7 @@ void AAS_WriteRouteCache(void)
 	char filename[MAX_QPATH];
 	routecacheheader_t routecacheheader;
 
+	if (aasworld.fileversion == AASVERSION_RTCW) return;
 	numportalcache = 0;
 	for (i = 0; i < aasworld.numareas; i++)
 	{
@@ -1244,7 +1250,7 @@ void AAS_InitRouting(void)
 	routingcachesize = 0;
 	max_routingcachesize = 1024 * (int) LibVarValue("max_routingcache", "4096");
 	// read any routing cache if available
-	AAS_ReadRouteCache();
+	if (aasworld.fileversion != AASVERSION_RTCW) AAS_ReadRouteCache();
 } //end of the function AAS_InitRouting
 //===========================================================================
 //
@@ -1281,6 +1287,9 @@ void AAS_FreeRoutingCaches(void)
 	// free area contents travel flags look up table
 	if (aasworld.areacontentstravelflags) FreeMemory(aasworld.areacontentstravelflags);
 	aasworld.areacontentstravelflags = NULL;
+	if (aasworld.hideTravelTimes) FreeMemory(aasworld.hideTravelTimes);
+	aasworld.hideTravelTimes = NULL;
+	routingcachesize = 0;
 } //end of the function AAS_FreeRoutingCaches
 //===========================================================================
 // update the given routing cache
@@ -2089,7 +2098,7 @@ int AAS_NearestHideArea(int srcnum, vec3_t origin, int areanum, int enemynum, ve
 {
 	int i, j, nextareanum, badtravelflags, numreach, bestarea;
 	unsigned short int t, besttraveltime;
-	static unsigned short int *hidetraveltimes;
+	unsigned short int *hidetraveltimes = aasworld.hideTravelTimes;
 	aas_routingupdate_t *updateliststart, *updatelistend, *curupdate, *nextupdate;
 	aas_reachability_t *reach;
 	float dist1, dist2;
@@ -2100,6 +2109,7 @@ int AAS_NearestHideArea(int srcnum, vec3_t origin, int areanum, int enemynum, ve
 	if (!hidetraveltimes)
 	{
 		hidetraveltimes = (unsigned short int *) GetClearedMemory(aasworld.numareas * sizeof(unsigned short int));
+		aasworld.hideTravelTimes = hidetraveltimes;
 	} //end if
 	else
 	{

@@ -62,6 +62,7 @@ bot_state_t	*botstates[MAX_CLIENTS];
 int numbots;
 //whether BotInitLibrary succeeded
 static qboolean botlib_initialized = qfalse;
+static qboolean botlib_navigationOnly = qfalse;
 //floating point time
 float floattime;
 //time to do a regular update
@@ -1386,7 +1387,9 @@ int BotAILoadMap( int restart ) {
 		}
 	}
 
-	BotSetupDeathmatchAI();
+	if ( !botlib_navigationOnly ) {
+		BotSetupDeathmatchAI();
+	}
 
 	return qtrue;
 }
@@ -1411,6 +1414,9 @@ int BotAIStartFrame(int time) {
 
 	if ( !botlib_initialized ) {
 		return qfalse;
+	}
+	if ( botlib_navigationOnly ) {
+		return trap_BotLibStartFrame( (float)time / 1000 ) == BLERR_NOERROR;
 	}
 
 	G_CheckBotSpawn();
@@ -1668,6 +1674,7 @@ BotAISetup
 */
 int BotAISetup( int restart ) {
 	int			errnum;
+	char		state[16];
 
 	trap_Cvar_Register(&bot_thinktime, "bot_thinktime", "100", CVAR_CHEAT);
 	trap_Cvar_Register(&bot_memorydump, "bot_memorydump", "0", CVAR_CHEAT);
@@ -1684,6 +1691,10 @@ int BotAISetup( int restart ) {
 
 	//if the game is restarted for a tournament
 	if (restart) {
+		trap_BotLibVarGet( "botlib_setup", state, sizeof(state) );
+		botlib_initialized = atoi( state ) != 0;
+		trap_BotLibVarGet( "botlib_aas_only", state, sizeof(state) );
+		botlib_navigationOnly = atoi( state ) != 0;
 		return botlib_initialized;
 	}
 
@@ -1692,6 +1703,8 @@ int BotAISetup( int restart ) {
 
 	errnum = BotInitLibrary();
 	botlib_initialized = (errnum == BLERR_NOERROR) ? qtrue : qfalse;
+	trap_BotLibVarGet( "botlib_aas_only", state, sizeof(state) );
+	botlib_navigationOnly = atoi( state ) != 0;
 	return botlib_initialized;
 }
 

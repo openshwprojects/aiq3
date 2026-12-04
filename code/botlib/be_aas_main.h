@@ -31,7 +31,12 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #ifdef AASINTERN
 
-extern aas_t aasworld;
+#define MAX_AAS_WORLDS 2
+extern aas_t aasworlds[MAX_AAS_WORLDS];
+extern aas_t *aasworldptr;
+extern int aasworldindex;
+#define aasworld (*aasworldptr)
+void AAS_SetCurrentWorld(int world);
 
 //AAS error message
 void QDECL AAS_Error(char *fmt, ...) Q_PRINTF_FUNC(1, 2);
@@ -53,5 +58,8 @@ int AAS_Initialized(void);
 int AAS_Loaded(void);
 //returns the current time
 float AAS_Time(void);
+struct aas_actorroute_s;
+int AAS_ActorRoute(int world, vec3_t start, vec3_t goal, vec3_t mins, vec3_t maxs,
+	int travelFlags, struct aas_actorroute_s *route);
 //
 void AAS_ProjectPointOntoVector( vec3_t point, vec3_t vStart, vec3_t vEnd, vec3_t vProj );

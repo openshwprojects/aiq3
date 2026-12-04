@@ -53,9 +53,12 @@ typedef struct midrangearea_s
 	unsigned short goaltime;
 } midrangearea_t;
 
-midrangearea_t *midrangeareas;
-int *clusterareas;
-int numclusterareas;
+static midrangearea_t *worldMidrangeAreas[MAX_AAS_WORLDS];
+static int *worldClusterAreas[MAX_AAS_WORLDS];
+static int worldNumClusterAreas[MAX_AAS_WORLDS];
+#define midrangeareas worldMidrangeAreas[aasworldindex]
+#define clusterareas worldClusterAreas[aasworldindex]
+#define numclusterareas worldNumClusterAreas[aasworldindex]
 
 //===========================================================================
 //

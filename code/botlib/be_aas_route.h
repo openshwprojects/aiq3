@@ -41,6 +41,8 @@ void AAS_CreateAllRoutingCache(void);
 void AAS_WriteRouteCache(void);
 //
 void AAS_RoutingInfo(void);
+int AAS_AreaRouteToGoalArea(int areanum, vec3_t origin, int goalareanum,
+	int travelflags, int *traveltime, int *reachnum);
 #endif //AASINTERN
 
 //returns the travel flag for the given travel type
@@ -63,5 +65,4 @@ int AAS_AreaTravelTimeToGoalArea(int areanum, vec3_t origin, int goalareanum, in
 int AAS_PredictRoute(struct aas_predictroute_s *route, int areanum, vec3_t origin,
 							int goalareanum, int travelflags, int maxareas, int maxtime,
 							int stopevent, int stopcontents, int stoptfl, int stopareanum);
-
 

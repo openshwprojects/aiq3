@@ -175,6 +175,11 @@ typedef struct aas_reachabilityareas_s
 
 typedef struct aas_s
 {
+	int fileversion;
+	float *groundsteepness;
+	int routingCacheBytes, routingCacheLimit;
+	int areaCacheUpdates, portalCacheUpdates;
+	unsigned short *hideTravelTimes;
 	int loaded;									//true when an AAS file is loaded
 	int initialized;							//true when AAS has been initialized
 	int savefile;								//set true when file should be saved

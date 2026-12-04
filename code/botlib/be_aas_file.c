@@ -182,6 +182,9 @@ void AAS_SwapAASData(void)
 //===========================================================================
 void AAS_DumpAASData(void)
 {
+	aasworld.fileversion = 0;
+	if (aasworld.groundsteepness) FreeMemory(aasworld.groundsteepness);
+	aasworld.groundsteepness = NULL;
 	aasworld.numbboxes = 0;
 	if (aasworld.bboxes) FreeMemory(aasworld.bboxes);
 	aasworld.bboxes = NULL;
@@ -314,7 +317,7 @@ char *AAS_LoadAASLump(fileHandle_t fp, int offset, int length, int *lastoffset, 
 	if (length)
 	{
 		botimport.FS_Read(buf, length, fp );
-		*lastoffset += length;
+		*lastoffset = offset + length;
 	} //end if
 	return buf;
 } //end of the function AAS_LoadAASLump
@@ -333,6 +336,56 @@ void AAS_DData(unsigned char *data, int size)
 		data[i] ^= (unsigned char) i * 119;
 	} //end for
 } //end of the function AAS_DData
+
+// v8 supplies already compiled routing data. Check its references before the
+// shared cache builder uses them; Q3 still follows its original compile path.
+static qboolean AAS_ValidateRtcwGraph(void)
+{
+	int i, side;
+	if (aasworld.numareas != aasworld.numareasettings || aasworld.numareas < 2 ||
+		aasworld.numnodes < 2 || aasworld.numclusters < 1 || aasworld.reachabilitysize < 1)
+		return qfalse;
+	for (i = 1; i < aasworld.numareas; i++) {
+		aas_areasettings_t *s = &aasworld.areasettings[i];
+		if (s->firstreachablearea < 0 || s->numreachableareas < 0 || s->numreachableareas > 255 ||
+			s->firstreachablearea > aasworld.reachabilitysize - s->numreachableareas ||
+			s->cluster >= aasworld.numclusters || s->cluster <= -aasworld.numportals) return qfalse;
+		if (s->cluster > 0 && (s->clusterareanum < 0 ||
+			s->clusterareanum >= aasworld.clusters[s->cluster].numareas)) return qfalse;
+	}
+	for (i = 1; i < aasworld.reachabilitysize; i++) {
+		aas_reachability_t *r = &aasworld.reachability[i];
+		// Some shipped maps retain disabled reachabilities to solid area zero.
+		if (r->areanum < 0 || r->areanum >= aasworld.numareas ||
+			(r->traveltype & TRAVELTYPE_MASK) >= MAX_TRAVELTYPES) return qfalse;
+	}
+	for (i = 1; i < aasworld.numnodes; i++) {
+		aas_node_t *node = &aasworld.nodes[i];
+		if (node->planenum < 0 || node->planenum >= aasworld.numplanes) return qfalse;
+		for (side = 0; side < 2; side++) {
+			if (node->children[side] >= aasworld.numnodes ||
+				node->children[side] <= -aasworld.numareas || node->children[side] == i) return qfalse;
+		}
+	}
+	for (i = 1; i < aasworld.numclusters; i++) {
+		aas_cluster_t *c = &aasworld.clusters[i];
+		if (c->numareas < 0 || c->numareas > aasworld.numareas || c->numreachabilityareas < 0 ||
+			c->numreachabilityareas > c->numareas || c->firstportal < 0 || c->numportals < 0 ||
+			c->firstportal > aasworld.portalindexsize - c->numportals) return qfalse;
+	}
+	for (i = 1; i < aasworld.numportals; i++) {
+		aas_portal_t *p = &aasworld.portals[i];
+		if (p->areanum <= 0 || p->areanum >= aasworld.numareas ||
+			p->frontcluster <= 0 || p->frontcluster >= aasworld.numclusters ||
+			p->backcluster <= 0 || p->backcluster >= aasworld.numclusters ||
+			p->clusterareanum[0] < 0 || p->clusterareanum[0] >= aasworld.clusters[p->frontcluster].numareas ||
+			p->clusterareanum[1] < 0 || p->clusterareanum[1] >= aasworld.clusters[p->backcluster].numareas) return qfalse;
+	}
+	for (i = 0; i < aasworld.portalindexsize; i++) {
+		if (aasworld.portalindex[i] < 0 || aasworld.portalindex[i] >= aasworld.numportals) return qfalse;
+	}
+	return qtrue;
+}
 //===========================================================================
 // load an aas file
 //
@@ -344,18 +397,22 @@ int AAS_LoadAASFile(char *filename)
 {
 	fileHandle_t fp;
 	aas_header_t header;
-	int offset, length, lastoffset;
+	int offset, length, lastoffset, filelength, i;
 
 	botimport.Print(PRT_MESSAGE, "trying to load %s\n", filename);
 	//dump current loaded aas file
 	AAS_DumpAASData();
 	//open the file
-	botimport.FS_FOpenFile( filename, &fp, FS_READ );
+	filelength = botimport.FS_FOpenFile( filename, &fp, FS_READ );
 	if (!fp)
 	{
 		AAS_Error("can't open %s\n", filename);
 		return BLERR_CANNOTOPENAASFILE;
 	} //end if
+	if (filelength < (int)sizeof(header)) {
+		botimport.FS_FCloseFile(fp);
+		return BLERR_CANNOTREADAASLUMP;
+	}
 	//read the header
 	botimport.FS_Read(&header, sizeof(aas_header_t), fp );
 	lastoffset = sizeof(aas_header_t);
@@ -370,18 +427,36 @@ int AAS_LoadAASFile(char *filename)
 	//check the version
 	header.version = LittleLong(header.version);
 	//
-	if (header.version != AASVERSION_OLD && header.version != AASVERSION)
+	if (header.version != AASVERSION_OLD && header.version != AASVERSION && header.version != AASVERSION_RTCW)
 	{
 		AAS_Error("aas file %s is version %i, not %i\n", filename, header.version, AASVERSION);
 		botimport.FS_FCloseFile(fp);
 		return BLERR_WRONGAASFILEVERSION;
 	} //end if
 	//
-	if (header.version == AASVERSION)
+	if (header.version == AASVERSION || header.version == AASVERSION_RTCW)
 	{
 		AAS_DData((unsigned char *) &header + 8, sizeof(aas_header_t) - 8);
 	} //end if
-	//
+	// Check decoded offsets and record alignment before allocating any lump.
+	for (i = 0; i < AAS_LUMPS; i++) {
+		static const int sizes[AAS_LUMPS] = {
+			sizeof(aas_bbox_t), sizeof(aas_vertex_t), sizeof(aas_plane_t),
+			sizeof(aas_edge_t), sizeof(aas_edgeindex_t), sizeof(aas_face_t),
+			sizeof(aas_faceindex_t), sizeof(aas_area_t), sizeof(aas_areasettings_t),
+			sizeof(aas_reachability_t), sizeof(aas_node_t), sizeof(aas_portal_t),
+			sizeof(aas_portalindex_t), sizeof(aas_cluster_t)
+		};
+		int recordsize = (i == AASLUMP_AREASETTINGS && header.version == AASVERSION_RTCW) ? 32 : sizes[i];
+		offset = LittleLong(header.lumps[i].fileofs);
+		length = LittleLong(header.lumps[i].filelen);
+		if (offset < 0 || length < 0 || offset > filelength || length > filelength - offset || length % recordsize) {
+			botimport.Print(PRT_ERROR, "Invalid AAS lump %d in %s\n", i, filename);
+			botimport.FS_FCloseFile(fp);
+			return BLERR_CANNOTREADAASLUMP;
+		}
+	}
+	aasworld.fileversion = header.version;
 	aasworld.bspchecksum = atoi(LibVarGetString( "sv_mapChecksum"));
 	if (LittleLong(header.bspchecksum) != aasworld.bspchecksum)
 	{
@@ -441,8 +516,35 @@ int AAS_LoadAASFile(char *filename)
 	//area settings
 	offset = LittleLong(header.lumps[AASLUMP_AREASETTINGS].fileofs);
 	length = LittleLong(header.lumps[AASLUMP_AREASETTINGS].filelen);
-	aasworld.areasettings = (aas_areasettings_t *) AAS_LoadAASLump(fp, offset, length, &lastoffset, sizeof(aas_areasettings_t));
-	aasworld.numareasettings = length / sizeof(aas_areasettings_t);
+	if (header.version == AASVERSION_RTCW) {
+		// v8 adds a float after the seven common integers. Retain the Q3
+		// 28-byte native/disk structure so legacy loading/writing is unchanged.
+		byte *records;
+		if (botimport.FS_Seek(fp, offset, FS_SEEK_SET) < 0) {
+			AAS_DumpAASData();
+			botimport.FS_FCloseFile(fp);
+			return BLERR_CANNOTREADAASLUMP;
+		}
+		records = (byte *)GetMemory(length + 1);
+		botimport.FS_Read(records, length, fp);
+		lastoffset = offset + length;
+		aasworld.numareasettings = length / 32;
+		aasworld.areasettings = (aas_areasettings_t *)GetClearedHunkMemory(
+			aasworld.numareasettings * sizeof(aas_areasettings_t) + 1);
+		aasworld.groundsteepness = (float *)GetClearedHunkMemory(
+			aasworld.numareasettings * sizeof(float) + 1);
+		for (i = 0; i < aasworld.numareasettings; i++) {
+			float steepness;
+			Com_Memcpy(&aasworld.areasettings[i], records + i * 32, sizeof(aas_areasettings_t));
+			Com_Memcpy(&steepness, records + i * 32 + 28, sizeof(steepness));
+			steepness = LittleFloat(steepness);
+			aasworld.groundsteepness[i] = Q_isnan(steepness) ? 0 : Com_Clamp(0, 1, steepness);
+		}
+		FreeMemory(records);
+	} else {
+		aasworld.areasettings = (aas_areasettings_t *) AAS_LoadAASLump(fp, offset, length, &lastoffset, sizeof(aas_areasettings_t));
+		aasworld.numareasettings = length / sizeof(aas_areasettings_t);
+	}
 	if (aasworld.numareasettings && !aasworld.areasettings) return BLERR_CANNOTREADAASLUMP;
 	//reachability list
 	offset = LittleLong(header.lumps[AASLUMP_REACHABILITY].fileofs);
@@ -476,6 +578,22 @@ int AAS_LoadAASFile(char *filename)
 	if (aasworld.numclusters && !aasworld.clusters) return BLERR_CANNOTREADAASLUMP;
 	//swap everything
 	AAS_SwapAASData();
+	if (header.version == AASVERSION_RTCW) {
+		for (i = 0; i < aasworld.numareasettings; i++) {
+			int contents = aasworld.areasettings[i].contents;
+			// RTCW's 1024/2048 mean large-hull exclusion/mover, whereas Q3
+			// uses these bits for mover/team restrictions. Normalize once.
+			aasworld.areasettings[i].contents = (contents & ~(1024 | 2048 | 4096)) |
+				((contents & 1024) ? AREACONTENTS_DONOTENTER_LARGE : 0) |
+				((contents & 2048) ? AREACONTENTS_MOVER : 0);
+		}
+		if (!AAS_ValidateRtcwGraph()) {
+			botimport.Print(PRT_ERROR, "Invalid RTCW AAS graph in %s\n", filename);
+			AAS_DumpAASData();
+			botimport.FS_FCloseFile(fp);
+			return BLERR_CANNOTREADAASLUMP;
+		}
+	}
 	//aas file is loaded
 	aasworld.loaded = qtrue;
 	//close the file
@@ -525,6 +643,7 @@ qboolean AAS_WriteAASFile(char *filename)
 	aas_header_t header;
 	fileHandle_t fp;
 
+	if (aasworld.fileversion == AASVERSION_RTCW) return qfalse;
 	botimport.Print(PRT_MESSAGE, "writing %s\n", filename);
 	//swap the aas data
 	AAS_SwapAASData();

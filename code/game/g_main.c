@@ -516,9 +516,10 @@ void G_InitGame( int levelTime, int randomSeed, int restart ) {
 		G_ModelIndex( SP_PODIUM_MODEL );
 	}
 
-	if ( trap_Cvar_VariableIntegerValue( "bot_enable" ) ) {
-		if ( BotAISetup( restart ) ) {
-			BotAILoadMap( restart );
+	// Initialize shared navigation independently of client bot spawning.
+	if ( BotAISetup( restart ) ) {
+		BotAILoadMap( restart );
+		if ( trap_Cvar_VariableIntegerValue( "bot_enable" ) ) {
 			G_InitBots( restart );
 		}
 	}
@@ -548,9 +549,7 @@ void G_ShutdownGame( int restart ) {
 	// write all the client session data so we can get it back
 	G_WriteSessionData();
 
-	if ( trap_Cvar_VariableIntegerValue( "bot_enable" ) ) {
-		BotAIShutdown( restart );
-	}
+	BotAIShutdown( restart );
 }
 
 
@@ -1870,6 +1869,12 @@ void G_RunFrame( int levelTime ) {
 
 	// get any cvar changes
 	G_UpdateCvars();
+
+	// SV_BotFrame drives the normal bot path. Without bots, advance AAS here
+	// so routing initialization and per-frame cache budgets still progress.
+	if ( !trap_Cvar_VariableIntegerValue( "bot_enable" ) ) {
+		BotAIStartFrame( level.time );
+	}
 
 	// Fire RTCW player spawn + playerstart script events once all map entities,
 	// FinishSpawningItem (FRAMETIME*2), and the local client have settled.

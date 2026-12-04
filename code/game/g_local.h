@@ -1025,6 +1025,9 @@ int		trap_AAS_AreaInfo( int areanum, void /* struct aas_areainfo_s */ *info );
 void	trap_AAS_EntityInfo(int entnum, void /* struct aas_entityinfo_s */ *info);
 
 int		trap_AAS_Initialized(void);
+struct aas_actorroute_s;
+int trap_AAS_ActorRoute( int world, vec3_t start, vec3_t goal,
+	vec3_t mins, vec3_t maxs, int travelFlags, struct aas_actorroute_s *route );
 void	trap_AAS_PresenceTypeBoundingBox(int presencetype, vec3_t mins, vec3_t maxs);
 float	trap_AAS_Time(void);
 
@@ -1226,5 +1229,4 @@ void Cmd_Spawn_f( gentity_t *ent );
 void Cmd_SpawnFriend_f( gentity_t *ent );
 void Cmd_SpawnClear_f( gentity_t *ent );
 void Cmd_RtcwMoveSpeeds_f( gentity_t *ent );
-
 

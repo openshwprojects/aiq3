@@ -205,6 +205,8 @@ typedef struct botlib_import_s
 	void		(*DebugPolygonDelete)(int id);
 } botlib_import_t;
 
+struct aas_actorroute_s;
+
 typedef struct aas_export_s
 {
 	//-----------------------------------
@@ -263,6 +265,9 @@ typedef struct aas_export_s
 											int cmdframes,
 											int maxframes, float frametime,
 											int stopevent, int stopareanum, int visualize);
+	// Appended to preserve the existing Q3 export table order.
+	int (*AAS_ActorRoute)(int world, vec3_t start, vec3_t goal, vec3_t mins, vec3_t maxs,
+		int travelFlags, struct aas_actorroute_s *route);
 } aas_export_t;
 
 typedef struct ea_export_s

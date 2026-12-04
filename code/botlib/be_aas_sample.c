@@ -76,6 +76,15 @@ void AAS_PresenceTypeBoundingBox(int presencetype, vec3_t mins, vec3_t maxs)
 	vec3_t boxmins[3] = {{0, 0, 0}, {-15, -15, -24}, {-15, -15, -24}};
 	vec3_t boxmaxs[3] = {{0, 0, 0}, { 15,  15,  32}, { 15,  15,   8}};
 
+	if (aasworld.fileversion == AASVERSION_RTCW) {
+		for (index = 0; index < aasworld.numbboxes; index++) {
+			if (aasworld.bboxes[index].presencetype == presencetype) {
+				VectorCopy(aasworld.bboxes[index].mins, mins);
+				VectorCopy(aasworld.bboxes[index].maxs, maxs);
+				return;
+			}
+		}
+	}
 	if (presencetype == PRESENCE_NORMAL) index = 1;
 	else if (presencetype == PRESENCE_CROUCH) index = 2;
 	else

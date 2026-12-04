@@ -444,16 +444,14 @@ SV_BotLibSetup
 ===============
 */
 int SV_BotLibSetup( void ) {
-	if (!bot_enable) {
-		return 0;
-	}
-
 	if ( !botlib_export ) {
 		Com_Printf( S_COLOR_RED "Error: SV_BotLibSetup without SV_BotInitBotLib\n" );
 		return -1;
 	}
 
 	botlib_export->BotLibVarSet( "basegame", com_basegame->string );
+	// Campaign actors need routing even when Quake III client bots are disabled.
+	botlib_export->BotLibVarSet( "aas_only", bot_enable ? "0" : "1" );
 
 	return botlib_export->BotLibSetup();
 }

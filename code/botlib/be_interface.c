@@ -61,6 +61,7 @@ botlib_import_t botimport;
 int botDeveloper;
 //qtrue if the library is setup
 int botlibsetup = qfalse;
+static qboolean botlibAasOnly;
 
 //===========================================================================
 //
@@ -154,16 +155,20 @@ int Export_BotLibSetup(void)
 
 	errnum = AAS_Setup();			//be_aas_main.c
 	if (errnum != BLERR_NOERROR) return errnum;
-	errnum = EA_Setup();			//be_ea.c
-	if (errnum != BLERR_NOERROR) return errnum;
-	errnum = BotSetupWeaponAI();	//be_ai_weap.c
-	if (errnum != BLERR_NOERROR)return errnum;
-	errnum = BotSetupGoalAI();		//be_ai_goal.c
-	if (errnum != BLERR_NOERROR) return errnum;
-	errnum = BotSetupChatAI();		//be_ai_chat.c
-	if (errnum != BLERR_NOERROR) return errnum;
-	errnum = BotSetupMoveAI();		//be_ai_move.c
-	if (errnum != BLERR_NOERROR) return errnum;
+	botlibAasOnly = LibVarValue("aas_only", "0") != 0;
+	if (!botlibAasOnly) {
+		errnum = EA_Setup();			//be_ea.c
+		if (errnum != BLERR_NOERROR) return errnum;
+		errnum = BotSetupWeaponAI();	//be_ai_weap.c
+		if (errnum != BLERR_NOERROR)return errnum;
+		errnum = BotSetupGoalAI();		//be_ai_goal.c
+		if (errnum != BLERR_NOERROR) return errnum;
+		errnum = BotSetupChatAI();		//be_ai_chat.c
+		if (errnum != BLERR_NOERROR) return errnum;
+		errnum = BotSetupMoveAI();		//be_ai_move.c
+		if (errnum != BLERR_NOERROR) return errnum;
+
+	}
 
 	botlibsetup = qtrue;
 	botlibglobals.botlibsetup = qtrue;
@@ -183,16 +188,18 @@ int Export_BotLibShutdown(void)
 	//DumpFileCRCs();
 #endif //DEMO
 	//
-	BotShutdownChatAI();		//be_ai_chat.c
-	BotShutdownMoveAI();		//be_ai_move.c
-	BotShutdownGoalAI();		//be_ai_goal.c
-	BotShutdownWeaponAI();		//be_ai_weap.c
-	BotShutdownWeights();		//be_ai_weight.c
-	BotShutdownCharacters();	//be_ai_char.c
+	if (!botlibAasOnly) {
+		BotShutdownChatAI();		//be_ai_chat.c
+		BotShutdownMoveAI();		//be_ai_move.c
+		BotShutdownGoalAI();		//be_ai_goal.c
+		BotShutdownWeaponAI();		//be_ai_weap.c
+		BotShutdownWeights();		//be_ai_weight.c
+		BotShutdownCharacters();	//be_ai_char.c
+		EA_Shutdown();
+	}
 	//shud down aas
 	AAS_Shutdown();
-	//shut down bot elemantary actions
-	EA_Shutdown();
+
 	//free all libvars
 	LibVarDeAllocAll();
 	//remove all global defines from the pre compiler
@@ -234,6 +241,16 @@ int Export_BotLibVarGet(const char *var_name, char *value, int size)
 {
 	char *varvalue;
 
+	// Game DLL/QVM data is reset by map_restart while this library survives.
+	// Report actual retained state, including maps with no usable AAS file.
+	if (!strcmp(var_name, "botlib_setup")) {
+		Q_strncpyz(value, botlibsetup ? "1" : "0", size);
+		return BLERR_NOERROR;
+	}
+	if (!strcmp(var_name, "botlib_aas_only")) {
+		Q_strncpyz(value, botlibAasOnly ? "1" : "0", size);
+		return BLERR_NOERROR;
+	}
 	varvalue = LibVarGetString(var_name);
 	Q_strncpyz(value, varvalue, size);
 	return BLERR_NOERROR;
@@ -269,8 +286,10 @@ int Export_BotLibLoadMap(const char *mapname)
 	errnum = AAS_LoadMap(mapname);
 	if (errnum != BLERR_NOERROR) return errnum;
 	//initialize the items in the level
-	BotInitLevelItems();		//be_ai_goal.h
-	BotSetBrushModelTypes();	//be_ai_move.h
+	if (!botlibAasOnly) {
+		BotInitLevelItems();		//be_ai_goal.h
+		BotSetBrushModelTypes();	//be_ai_move.h
+	}
 	//
 	botimport.Print(PRT_MESSAGE, "-------------------------------------\n");
 #ifdef DEBUG
@@ -287,10 +306,16 @@ int Export_BotLibLoadMap(const char *mapname)
 //===========================================================================
 int Export_BotLibUpdateEntity(int ent, bot_entitystate_t *state)
 {
+	int world, previous = aasworldindex, result = BLERR_NOAASFILE;
 	if (!BotLibSetup("BotUpdateEntity")) return BLERR_LIBRARYNOTSETUP;
 	if (!ValidEntityNumber(ent, "BotUpdateEntity")) return BLERR_INVALIDENTITYNUMBER;
 
-	return AAS_UpdateEntity(ent, state);
+	for (world = 0; world < MAX_AAS_WORLDS; world++) {
+		AAS_SetCurrentWorld(world);
+		if (aasworld.loaded) result = AAS_UpdateEntity(ent, state);
+	}
+	AAS_SetCurrentWorld(previous);
+	return result;
 } //end of the function Export_BotLibUpdateEntity
 //===========================================================================
 //
@@ -656,6 +681,7 @@ Init_AAS_Export
 ============
 */
 static void Init_AAS_Export( aas_export_t *aas ) {
+	aas->AAS_ActorRoute = AAS_ActorRoute;
 	//--------------------------------------------
 	// be_aas_entity.c
 	//--------------------------------------------

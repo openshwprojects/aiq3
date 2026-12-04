@@ -34,6 +34,19 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define MAX_STRINGFIELD				80
 #endif
 
+// Non-client actors request a route without allocating a bot client/move state.
+// world=-1 selects the smallest loaded navigation hull that contains the actor.
+// A failed query sets world=-1 only when no suitable initialized world exists.
+// reachability/travelType zero identify a final goal within the current area.
+// presenceType includes crouch-only current/next areas even on WALK reaches;
+// crouchMaxZ is the selected world's compiled ceiling for that crouch hull.
+typedef struct aas_actorroute_s {
+	int world, startArea, goalArea, reachability, travelType, travelTime;
+	int presenceType;
+	float crouchMaxZ;
+	vec3_t waypoint, reachEnd;
+} aas_actorroute_t;
+
 //travel flags
 #define TFL_INVALID				0x00000001	//traveling temporary not possible
 #define TFL_WALK				0x00000002	//walking

@@ -488,6 +488,9 @@ intptr_t SV_GameSystemCalls( intptr_t *args ) {
 
 	case BOTLIB_AAS_INITIALIZED:
 		return botlib_export->aas.AAS_Initialized();
+	case BOTLIB_AAS_ACTOR_ROUTE:
+		return botlib_export->aas.AAS_ActorRoute( args[1], VMA(2), VMA(3),
+			VMA(4), VMA(5), args[6], VMA(7) );
 	case BOTLIB_AAS_PRESENCE_TYPE_BOUNDING_BOX:
 		botlib_export->aas.AAS_PresenceTypeBoundingBox( args[1], VMA(2), VMA(3) );
 		return 0;

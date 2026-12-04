@@ -11,6 +11,8 @@ pain/death/corpse handling, and live combat AI (Loper, Zombie, WarZombie, Soldie
 #include "bg_rtcw_ai.h"
 #include "g_rtcw_animscript.h"
 #include "bg_mg42.h"
+#include "../botlib/be_aas.h"
+#include "../botlib/aasfile.h"
 
 #define RTCW_AI_STEPSIZE		18.0f
 #define RTCW_AI_MIN_WALK_NORMAL	0.7f
@@ -98,6 +100,7 @@ typedef struct {
 	vec3_t				velocity;
 	vec3_t				leapDir;
 	float				idealYaw;
+	float				frameStartYaw;
 	float				aimPitch;
 	int					enemyNum;
 	vec3_t				lastEnemyPos;
@@ -122,6 +125,19 @@ typedef struct {
 	int					electricZapEndTime;
 	int					groundZapEndTime;
 	int					blockedTime;
+	aas_actorroute_t		route;
+	qboolean			routeValid;
+	int					routeNextTime;
+	int					routeCrouchTime;
+	int					routeDebugTime;
+	int					routeDebugKey;
+	vec3_t				routeGoal;
+	vec3_t				routeOrigin;
+	vec3_t				routeMins;
+	vec3_t				routeMaxs;
+	int					scriptGoalProgressTime;
+	int					scriptGoalWarningTime;
+	vec3_t				scriptGoalProgressOrigin;
 	float				strafeSign;
 	int					lastHitMod;
 	rtcwImpactPoint_t	lastImpactPoint;
@@ -1865,13 +1881,129 @@ static gentity_t *G_RtcwFindLeaderPlayer( const gentity_t *aiEnt, const svRtcwAi
 	return best;
 }
 
+static qboolean G_RtcwAiSetCrouchHull( gentity_t *ent, const rtcwAiCharDef_t *def, qboolean crouch );
+static float G_RtcwAiGetActiveWalkSpeed( const svRtcwAiState_t *st, const rtcwAiCharDef_t *def,
+	const svRtcwCharCache_t *cc );
+
+/* AAS supplies only the next steering point: gravity, steps, doors and entity
+ * collisions remain owned by the shared actor physics. An unavailable hull
+ * keeps the scriptless fallback; a known but unreachable goal must wait. */
+static int G_RtcwAiRouteDirection( gentity_t *ent, svRtcwAiState_t *st,
+	vec3_t goal, vec3_t direction, float *distance ) {
+	vec3_t delta;
+	qboolean refresh;
+
+	VectorSubtract( goal, st->routeGoal, delta );
+	refresh = level.time >= st->routeNextTime || VectorLengthSquared( delta ) > 256.0f
+		|| !VectorCompare( ent->r.mins, st->routeMins )
+		|| !VectorCompare( ent->r.maxs, st->routeMaxs );
+	VectorSubtract( ent->r.currentOrigin, st->routeOrigin, delta );
+	if ( VectorLengthSquared( delta ) > 4096.0f ) refresh = qtrue;
+	if ( st->routeValid ) {
+		VectorSubtract( st->route.waypoint, ent->r.currentOrigin, delta );
+		if ( VectorLengthSquared( delta ) < 256.0f ) refresh = qtrue;
+	}
+	if ( refresh ) {
+		int debugKey;
+		Com_Memset( &st->route, 0, sizeof( st->route ) );
+		st->route.world = -1;
+		// Ledge/jump reaches need launch-speed and landing control beyond our
+		// grounded step-slide mover; leave them to the Quake III bot mover.
+		// TFL_AIR permits ordinary dry areas; it does not enable air steering.
+		st->routeValid = trap_AAS_ActorRoute( -1, ent->r.currentOrigin, goal,
+			ent->r.mins, ent->r.maxs, TFL_WALK | TFL_CROUCH | TFL_AIR, &st->route );
+		st->routeNextTime = level.time + ( st->routeValid ? 200 : 500 );
+		VectorCopy( goal, st->routeGoal );
+		VectorCopy( ent->r.currentOrigin, st->routeOrigin );
+		VectorCopy( ent->r.mins, st->routeMins );
+		VectorCopy( ent->r.maxs, st->routeMaxs );
+		debugKey = ( st->route.world + 2 ) ^ ( st->route.startArea * 3 )
+			^ ( st->route.goalArea * 7 ) ^ ( st->route.reachability * 11 )
+			^ ( st->route.presenceType << 24 ) ^ ( st->routeValid << 28 );
+		if ( level.time >= st->routeDebugTime && debugKey != st->routeDebugKey
+			&& trap_Cvar_VariableIntegerValue( "g_debugAAS" ) ) {
+			G_Printf( "RTCW AAS %s: world %d area %d -> %d reach %d type %d time %d status %d presence %d crouchZ %.0f at %.0f %.0f %.0f\n",
+				ent->aiName ? ent->aiName : ent->classname, st->route.world, st->route.startArea,
+				st->route.goalArea, st->route.reachability, st->route.travelType, st->route.travelTime,
+				st->routeValid, st->route.presenceType, st->route.crouchMaxZ,
+				ent->r.currentOrigin[0], ent->r.currentOrigin[1], ent->r.currentOrigin[2] );
+			st->routeDebugKey = debugKey;
+			st->routeDebugTime = level.time + 1000;
+		}
+	}
+	if ( st->route.world < 0 ) return -1;
+	if ( !st->routeValid ) {
+		VectorClear( direction );
+		*distance = 0.0f;
+		return 0;
+	}
+	VectorSubtract( st->route.waypoint, ent->r.currentOrigin, direction );
+	direction[2] = 0.0f;
+	*distance = VectorNormalize( direction );
+	if ( st->route.presenceType == PRESENCE_CROUCH ) {
+		st->routeCrouchTime = level.time;
+	}
+	return 1;
+}
+
+/* Distance alone can report arrival through a wall or on another floor. Keep
+ * the original fallback on maps without navigation, and test the final short
+ * segment against world/door solids on maps with compatible AAS. */
+static qboolean G_RtcwAiNearbyGoalClear( gentity_t *ent, svRtcwAiState_t *st, vec3_t goal ) {
+	vec3_t direction, start, end;
+	float distance;
+	int routeStatus = G_RtcwAiRouteDirection( ent, st, goal, direction, &distance );
+	trace_t tr;
+
+	if ( routeStatus < 0 ) return qtrue;
+	if ( !routeStatus ) return qfalse;
+	VectorCopy( ent->r.currentOrigin, start );
+	VectorCopy( goal, end );
+	start[2] += 12.0f;
+	end[2] += 12.0f;
+	trap_Trace( &tr, start, NULL, NULL, end, ent->s.number, ent->clipmask & ~CONTENTS_BODY );
+	return !tr.startsolid && !tr.allsolid && tr.fraction == 1.0f;
+}
+
+/* Called only for ordinary pursuit, after its existing speed/animation choice.
+ * Attack lunges, leaps, tactical strafes and knockback retain their own motion. */
+static void G_RtcwAiRouteChase( gentity_t *ent, svRtcwAiState_t *st,
+	const rtcwAiCharDef_t *def, const svRtcwCharCache_t *cc, vec3_t goal, float dt ) {
+	vec3_t direction;
+	float distance, speed;
+	int routeStatus = G_RtcwAiRouteDirection( ent, st, goal, direction, &distance );
+	qboolean crouch;
+
+	if ( routeStatus < 0 ) return;
+	speed = (float)sqrt( st->velocity[0] * st->velocity[0] + st->velocity[1] * st->velocity[1] );
+	crouch = G_RtcwAiSetCrouchHull( ent, def, st->routeCrouchTime == level.time );
+	if ( crouch ) {
+		G_RtcwAiApplyLocomotionAnim( ent, st, cc, st->animState,
+			routeStatus ? RTCW_AMOVE_WALKCR : RTCW_AMOVE_IDLECR, 0 );
+		speed = G_RtcwAiGetActiveWalkSpeed( st, def, cc );
+	} else if ( !routeStatus ) {
+		G_RtcwAiApplyLocomotionAnim( ent, st, cc, st->animState, RTCW_AMOVE_IDLE, 0 );
+	}
+	if ( dt > 0.001f && speed * dt > distance ) speed = distance / dt;
+	st->velocity[0] = direction[0] * speed;
+	st->velocity[1] = direction[1] * speed;
+	if ( routeStatus && distance > 1.0f ) {
+		st->idealYaw = vectoyaw( direction );
+		/* Ordinary combat already turned toward the enemy this frame. Spend
+		 * that same turn budget on the path instead of cancelling both turns. */
+		ent->r.currentAngles[YAW] = st->frameStartYaw;
+		G_RtcwAiTurnTowardYaw( ent, st->idealYaw, def->yawSpeed, dt );
+	}
+}
+
 static qboolean G_RtcwRunFriendlyFollowLeader( gentity_t *ent, svRtcwAiState_t *st,
 	const rtcwAiCharDef_t *def, const svRtcwCharCache_t *cc, qboolean onGround, float dt )
 {
 	gentity_t *leader;
 	vec3_t toLeader, flatDir, steer, sepVec, right;
-	float dist2d, sepLen, spacing;
-	int i;
+	float dist2d, followDist, routeDistance = 0.0f, sepLen, spacing;
+	int i, routeStatus;
+	qboolean routeDetour, crouch;
 
 	if ( st->scriptFollowEnt >= 0 ) {
 		leader = &g_entities[st->scriptFollowEnt];
@@ -1895,6 +2027,10 @@ static qboolean G_RtcwRunFriendlyFollowLeader( gentity_t *ent, svRtcwAiState_t *
 	VectorSubtract( leader->r.currentOrigin, ent->r.currentOrigin, toLeader );
 	VectorSet( flatDir, toLeader[0], toLeader[1], 0.0f );
 	dist2d = VectorNormalize( flatDir );
+	routeStatus = G_RtcwAiRouteDirection( ent, st, leader->r.currentOrigin, flatDir, &routeDistance );
+	routeDetour = routeStatus >= 0 && ( !routeStatus || fabs( toLeader[2] ) > 48.0f
+		|| ( dist2d < spacing + 135.0f && !G_RtcwAiNearbyGoalClear( ent, st, leader->r.currentOrigin ) ) );
+	followDist = routeDetour && dist2d < spacing + 136.0f ? spacing + 136.0f : dist2d;
 
 	/* Lateral separation from fellow friendly squadmates so multiple friends stand side-by-side */
 	VectorClear( sepVec );
@@ -1927,22 +2063,23 @@ static qboolean G_RtcwRunFriendlyFollowLeader( gentity_t *ent, svRtcwAiState_t *
 
 	/* Hysteresis so squadmates never jitter between run, walk, and comfortable idle spacing */
 	if ( st->followMoveMode == 2 ) {
-		if ( dist2d < spacing + 75.0f ) {
-			st->followMoveMode = ( dist2d > spacing + 5.0f ) ? 1 : 0;
+		if ( followDist < spacing + 75.0f ) {
+			st->followMoveMode = ( followDist > spacing + 5.0f ) ? 1 : 0;
 		}
 	} else if ( st->followMoveMode == 1 ) {
-		if ( dist2d > spacing + 135.0f ) {
+		if ( followDist > spacing + 135.0f ) {
 			st->followMoveMode = 2;
-		} else if ( dist2d < spacing && sepLen < 0.25f ) {
+		} else if ( followDist < spacing && sepLen < 0.25f ) {
 			st->followMoveMode = 0;
 		}
 	} else {
-		if ( dist2d > spacing + 135.0f ) {
+		if ( followDist > spacing + 135.0f ) {
 			st->followMoveMode = 2;
-		} else if ( dist2d > spacing + 30.0f || sepLen >= 0.35f ) {
+		} else if ( followDist > spacing + 30.0f || sepLen >= 0.35f ) {
 			st->followMoveMode = 1;
 		}
 	}
+	if ( !routeStatus ) st->followMoveMode = 0;
 
 	if ( st->followMoveMode == 0 ) {
 		if ( dist2d > 24.0f ) {
@@ -1953,7 +2090,10 @@ static qboolean G_RtcwRunFriendlyFollowLeader( gentity_t *ent, svRtcwAiState_t *
 			st->velocity[0] = 0.0f;
 			st->velocity[1] = 0.0f;
 		}
-		if ( st->charId == RTCW_AICHAR_LOPER ) {
+		crouch = G_RtcwAiSetCrouchHull( ent, def, st->routeCrouchTime == level.time );
+		if ( crouch ) {
+			G_RtcwAiApplyLocomotionAnim( ent, st, cc, RTCW_ASTATE_ALERT, RTCW_AMOVE_IDLECR, 0 );
+		} else if ( st->charId == RTCW_AICHAR_LOPER ) {
 			G_RtcwAiSetLegsAnim( ent, st, cc, cc->animLegsIdle, qfalse, 0 );
 			G_RtcwAiSetTorsoAnim( ent, st, cc, cc->animTorsoStand, qfalse, 0 );
 		} else {
@@ -1962,14 +2102,14 @@ static qboolean G_RtcwRunFriendlyFollowLeader( gentity_t *ent, svRtcwAiState_t *
 		return qtrue;
 	}
 
-	if ( dist2d > spacing + 5.0f ) {
+	if ( followDist > spacing + 5.0f ) {
 		VectorCopy( flatDir, steer );
-		VectorMA( steer, 0.95f, sepVec, steer );
+		VectorMA( steer, routeStatus > 0 ? 0.25f : 0.95f, sepVec, steer );
 	} else {
 		VectorCopy( sepVec, steer );
 	}
 
-	if ( level.time < st->blockedTime ) {
+	if ( routeStatus < 0 && level.time < st->blockedTime ) {
 		AngleVectors( ent->r.currentAngles, NULL, right, NULL );
 		VectorMA( steer, 0.70f * st->strafeSign, right, steer );
 	}
@@ -1980,16 +2120,22 @@ static qboolean G_RtcwRunFriendlyFollowLeader( gentity_t *ent, svRtcwAiState_t *
 
 	if ( onGround ) {
 		float spd = ( st->followMoveMode == 2 ) ? def->runSpeed : ( def->walkSpeed * 1.2f );
-		if ( st->scriptFollowEnt >= 0 && dt > 0.001f && spd * dt > dist2d - spacing ) {
+		crouch = G_RtcwAiSetCrouchHull( ent, def, st->routeCrouchTime == level.time );
+		if ( crouch ) {
+			G_RtcwAiApplyLocomotionAnim( ent, st, cc, RTCW_ASTATE_ALERT, RTCW_AMOVE_WALKCR, 0 );
+			spd = G_RtcwAiGetActiveWalkSpeed( st, def, cc );
+		}
+		if ( !routeDetour && st->scriptFollowEnt >= 0 && dt > 0.001f && spd * dt > dist2d - spacing ) {
 			spd = ( dist2d > spacing ) ? ( dist2d - spacing ) / dt : 0.0f;
 		}
+		if ( routeStatus > 0 && dt > 0.001f && spd * dt > routeDistance ) spd = routeDistance / dt;
 		st->velocity[0] = steer[0] * spd;
 		st->velocity[1] = steer[1] * spd;
-		if ( st->charId == RTCW_AICHAR_LOPER ) {
+		if ( !crouch && st->charId == RTCW_AICHAR_LOPER ) {
 			int lAnim = ( st->followMoveMode == 2 && cc->animLegsRun >= 0 ) ? cc->animLegsRun : cc->animLegsWalk;
 			G_RtcwAiSetLegsAnim( ent, st, cc, lAnim >= 0 ? lAnim : cc->animLegsRun, qfalse, 0 );
 			G_RtcwAiSetTorsoAnim( ent, st, cc, cc->animTorsoMove, qfalse, 0 );
-		} else {
+		} else if ( !crouch ) {
 			G_RtcwAiApplyLocomotionAnim( ent, st, cc, RTCW_ASTATE_ALERT,
 				( st->followMoveMode == 2 ) ? RTCW_AMOVE_RUN : RTCW_AMOVE_WALK, 0 );
 		}
@@ -2158,6 +2304,7 @@ static void G_RtcwRunZombieBrain( gentity_t *ent, svRtcwAiState_t *st,
 		G_RtcwAiApplyLocomotionAnim( ent, st, cc, RTCW_ASTATE_COMBAT,
 			wounded ? RTCW_AMOVE_WALK : RTCW_AMOVE_RUN,
 			wounded ? RTCW_ACOND_SECONDLIFE : RTCW_ACOND_CHARGING );
+		G_RtcwAiRouteChase( ent, st, def, cc, enemy->r.currentOrigin, dt );
 	}
 }
 
@@ -2762,6 +2909,7 @@ static void G_RtcwRunHumanBrain( gentity_t *ent, svRtcwAiState_t *st,
 				st->velocity[0] = steer[0] * def->runSpeed;
 				st->velocity[1] = steer[1] * def->runSpeed;
 				G_RtcwAiApplyLocomotionAnim( ent, st, cc, RTCW_ASTATE_COMBAT, RTCW_AMOVE_RUN, 0 );
+				G_RtcwAiRouteChase( ent, st, def, cc, enemy->r.currentOrigin, dt );
 			} else if ( st->tacticMode == 0 ) {
 				st->velocity[0] = right[0] * st->strafeSign * ( def->runSpeed * 0.72f );
 				st->velocity[1] = right[1] * st->strafeSign * ( def->runSpeed * 0.72f );
@@ -2789,6 +2937,7 @@ static void G_RtcwRunHumanBrain( gentity_t *ent, svRtcwAiState_t *st,
 			}
 			st->velocity[0] = steer[0] * chaseSpd;
 			st->velocity[1] = steer[1] * chaseSpd;
+			G_RtcwAiRouteChase( ent, st, def, cc, enemy->r.currentOrigin, dt );
 		} else if ( dist2d < wprof.minComfortDist && wprof.burstMax <= 3 ) {
 			st->velocity[0] = -fwd[0] * ( def->walkSpeed * 1.15f );
 			st->velocity[1] = -fwd[1] * ( def->walkSpeed * 1.15f );
@@ -3072,6 +3221,7 @@ static void G_RtcwRunLoperBrain( gentity_t *ent, svRtcwAiState_t *st,
 		G_RtcwAiSetLegsAnim( ent, st, cc,
 			cc->animLegsRun >= 0 ? cc->animLegsRun : cc->animLegsWalk, qfalse, 0 );
 		G_RtcwAiSetTorsoAnim( ent, st, cc, cc->animTorsoMove, qfalse, 0 );
+		G_RtcwAiRouteChase( ent, st, def, cc, enemy->r.currentOrigin, dt );
 	}
 }
 
@@ -3329,6 +3479,7 @@ static void G_RtcwRunBossBrain( gentity_t *ent, svRtcwAiState_t *st,
 		}
 		G_RtcwAiSetLegsAnim( ent, st, cc, moveAnim, qfalse, 0 );
 		G_RtcwAiSetTorsoAnim( ent, st, cc, moveAnim, qfalse, 0 );
+		G_RtcwAiRouteChase( ent, st, def, cc, enemy->r.currentOrigin, dt );
 	}
 }
 
@@ -3578,23 +3729,27 @@ static qboolean G_RtcwRunMountedGunBrain( gentity_t *ent, svRtcwAiState_t *st,
  * change explicitly, including a headroom check before standing again. */
 static qboolean G_RtcwAiSetCrouchHull( gentity_t *ent, const rtcwAiCharDef_t *def, qboolean crouch ) {
 	trace_t tr;
-	vec3_t standMaxs;
-	float crouchZ = def->maxs[2] - 16.0f;
+	vec3_t desiredMaxs;
+	svRtcwAiState_t *st = &s_svAiStates[ent->s.number];
+	float desiredZ = crouch ? def->maxs[2] - 16.0f : def->maxs[2];
 
-	if ( crouch ) {
-		ent->r.maxs[2] = crouchZ;
-		return qtrue;
+	if ( crouch && st->routeCrouchTime == level.time && st->routeValid
+		&& st->route.presenceType == PRESENCE_CROUCH && st->route.crouchMaxZ < desiredZ ) {
+		desiredZ = st->route.crouchMaxZ;
 	}
-	if ( ent->r.maxs[2] < def->maxs[2] ) {
-		VectorCopy( def->maxs, standMaxs );
-		trap_Trace( &tr, ent->r.currentOrigin, ent->r.mins, standMaxs,
+	/* This also guards expansion from navigation crouch to a taller scripted
+	 * crouch while the actor still partly overlaps the low ceiling. */
+	if ( ent->r.maxs[2] < desiredZ ) {
+		VectorCopy( def->maxs, desiredMaxs );
+		desiredMaxs[2] = desiredZ;
+		trap_Trace( &tr, ent->r.currentOrigin, ent->r.mins, desiredMaxs,
 			ent->r.currentOrigin, ent->s.number, ent->clipmask );
 		if ( tr.startsolid || tr.allsolid ) {
 			return qtrue;
 		}
 	}
-	ent->r.maxs[2] = def->maxs[2];
-	return qfalse;
+	ent->r.maxs[2] = desiredZ;
+	return crouch;
 }
 
 static gentity_t *G_RtcwAiMovementFireTarget( gentity_t *ent, svRtcwAiState_t *st, const vec3_t moveDir ) {
@@ -3643,7 +3798,8 @@ static qboolean G_RtcwRunScriptedOverride( gentity_t *ent, svRtcwAiState_t *st,
 		gentity_t *goal = &g_entities[st->scriptGoalEnt];
 		if ( goal->inuse ) {
 			vec3_t goalOrigin, toGoal, flatDir, right, steer;
-			float dist2d, moveSpd;
+			float dist2d, moveSpd, routeDistance = 0.0f, stopDistance;
+			int routeStatus;
 			gentity_t *fireTarget;
 
 			ent->s.eFlags &= ~EF_FIRING;
@@ -3657,10 +3813,14 @@ static qboolean G_RtcwRunScriptedOverride( gentity_t *ent, svRtcwAiState_t *st,
 			VectorSet( flatDir, toGoal[0], toGoal[1], 0.0f );
 			dist2d = VectorNormalize( flatDir );
 			fireTarget = G_RtcwAiMovementFireTarget( ent, st, flatDir );
+			routeStatus = G_RtcwAiRouteDirection( ent, st, goalOrigin, flatDir, &routeDistance );
+			stopDistance = st->scriptGoalCast ? 64.0f : 0.0f;
+			if ( routeStatus > 0 && ( dist2d > 128.0f
+				|| !G_RtcwAiNearbyGoalClear( ent, st, goalOrigin ) ) ) stopDistance = 0.0f;
 
-			if ( dist2d > 2.0f ) {
+			if ( ( routeStatus < 0 && dist2d > 2.0f ) || ( routeStatus > 0 && routeDistance > 0.1f ) ) {
 				VectorCopy( flatDir, steer );
-				if ( level.time < st->blockedTime ) {
+				if ( routeStatus < 0 && level.time < st->blockedTime ) {
 					AngleVectors( ent->r.currentAngles, NULL, right, NULL );
 					VectorMA( steer, 0.72f * st->strafeSign, right, steer );
 					VectorNormalize( steer );
@@ -3676,7 +3836,7 @@ static qboolean G_RtcwRunScriptedOverride( gentity_t *ent, svRtcwAiState_t *st,
 				G_RtcwAiTurnTowardYaw( ent, st->idealYaw, def->yawSpeed * 1.15f, dt );
 				{
 					qboolean doCrouch = G_RtcwAiSetCrouchHull( ent, def,
-						st->scriptGoalCrouch || st->scriptMoveMode == 2 );
+						st->scriptGoalCrouch || st->scriptMoveMode == 2 || st->routeCrouchTime == level.time );
 					qboolean doWalk = ( st->scriptGoalWalk || st->scriptMoveMode == 1 ) ? qtrue : qfalse;
 
 					if ( cc ) {
@@ -3695,17 +3855,23 @@ static qboolean G_RtcwRunScriptedOverride( gentity_t *ent, svRtcwAiState_t *st,
 							moveSpd = def->runSpeed;
 						}
 						if ( !st->scriptGoalNoStop && dt > 0.001f
-							&& moveSpd * dt > dist2d - ( st->scriptGoalCast ? 64.0f : 0.0f ) ) {
-							moveSpd = ( dist2d - ( st->scriptGoalCast ? 64.0f : 0.0f ) ) / dt;
+							&& ( routeStatus < 0 || !st->route.reachability || stopDistance > 0.0f )
+							&& moveSpd * dt > dist2d - stopDistance ) {
+							moveSpd = ( dist2d - stopDistance ) / dt;
 							if ( moveSpd < 0.0f ) moveSpd = 0.0f;
 						}
+						if ( routeStatus > 0 && dt > 0.001f && moveSpd * dt > routeDistance ) moveSpd = routeDistance / dt;
 						st->velocity[0] = steer[0] * moveSpd;
 						st->velocity[1] = steer[1] * moveSpd;
 					}
 				}
 			} else if ( onGround ) {
+				qboolean doCrouch = G_RtcwAiSetCrouchHull( ent, def,
+					st->scriptGoalCrouch || st->scriptMoveMode == 2 || st->routeCrouchTime == level.time );
 				st->velocity[0] = 0.0f;
 				st->velocity[1] = 0.0f;
+				if ( cc ) G_RtcwAiApplyLocomotionAnim( ent, st, cc, st->aiState,
+					doCrouch ? RTCW_AMOVE_IDLECR : RTCW_AMOVE_IDLE, 0 );
 			}
 			if ( fireTarget && !st->scriptGoalNoAttack && level.time >= st->noattackEndTime ) {
 				G_RtcwAiRunWeaponFire( ent, st, cc, fireTarget,
@@ -3840,6 +4006,7 @@ void G_RunRtcwAiCharacter( gentity_t *ent ) {
 		if ( !ent->inuse ) return;
 	}
 
+	st->frameStartYaw = ent->r.currentAngles[YAW];
 	if ( st->brainState != AI_BRAIN_DEAD && !( ent->s.eFlags & EF_DEAD ) ) {
 
 		if ( level.time < st->knockbackEndTime ) {
@@ -3873,6 +4040,7 @@ void G_RunRtcwAiCharacter( gentity_t *ent ) {
 	}
 
 	if ( st->brainState != AI_BRAIN_DEAD && !( ent->s.eFlags & EF_DEAD )
+		&& st->routeCrouchTime != level.time
 		&& !( st->scriptGoalEnt >= 0
 			&& st->scriptGoalStepKey == G_RtcwScriptStepKey( ent )
 			&& ( st->scriptGoalCrouch || st->scriptMoveMode == 2 ) ) ) {
@@ -4670,8 +4838,9 @@ static qboolean G_RtcwAiScriptMoveTo( gentity_t *ent, char *params, int moveMode
 	char goalName[MAX_QPATH], fireName[MAX_QPATH];
 	qboolean noStop = qfalse, noAttack = qfalse;
 	gentity_t *goal, *fireTarget;
-	int stepKey;
-	float dx, dy, dz, dist2d, reachDist;
+	int stepKey, routeStatus;
+	float dx, dy, dz, dist2d, reachDist, routeDistance;
+	vec3_t routeDirection, progress;
 
 	if ( !ent || ent->s.eType != ET_AI_CHARACTER || !params || !params[0] ) {
 		return qtrue;
@@ -4707,6 +4876,10 @@ static qboolean G_RtcwAiScriptMoveTo( gentity_t *ent, char *params, int moveMode
 		}
 		st->scriptGoalStepKey = stepKey;
 		st->scriptGoalEnt = goal->s.number;
+		st->routeNextTime = 0;
+		st->scriptGoalProgressTime = level.time;
+		st->scriptGoalWarningTime = level.time;
+		VectorCopy( ent->r.currentOrigin, st->scriptGoalProgressOrigin );
 		st->scriptGoalWalk = ( moveMode == 1 );
 		st->scriptGoalCrouch = ( moveMode == 2 );
 		st->scriptGoalCast = isCast;
@@ -4736,16 +4909,32 @@ static qboolean G_RtcwAiScriptMoveTo( gentity_t *ent, char *params, int moveMode
 	dz = (float)fabs( goal->r.currentOrigin[2] - ent->r.currentOrigin[2] );
 	dist2d = (float)sqrt( dx * dx + dy * dy );
 	reachDist = isCast ? 64.0f : ( noStop ? 32.0f : 8.0f );
-
-	/* Retain the marker safety fallback, but do not time out chasing a moving
-	 * cast member merely because the player kept moving for 18 seconds. */
-	if ( !isCast && level.time - ent->scriptStatus.scriptStackChangeTime > 18000 ) {
-		G_Printf( "RTCW AI: timed out reaching marker '%s'\n", goalName );
-		st->scriptGoalEnt = -1;
-		st->scriptFireTargetEnt = -1;
-		return qtrue;
+	routeStatus = G_RtcwAiRouteDirection( ent, st, goal->r.currentOrigin, routeDirection, &routeDistance );
+	VectorSubtract( ent->r.currentOrigin, st->scriptGoalProgressOrigin, progress );
+	if ( VectorLengthSquared( progress ) >= 1024.0f ) {
+		st->scriptGoalProgressTime = level.time;
+		VectorCopy( ent->r.currentOrigin, st->scriptGoalProgressOrigin );
 	}
-	if ( dist2d <= reachDist && dz <= ( isCast ? 48.0f : 72.0f ) ) {
+
+	/* Detours can legitimately take much longer than 18 seconds. A stalled AAS
+	 * goal stays pending (doors or blockers can change); only the old no-AAS
+	 * marker fallback may abandon a goal after 18 seconds without movement. */
+	if ( !isCast && level.time - st->scriptGoalProgressTime > 18000
+		&& level.time - st->scriptGoalWarningTime > 18000 ) {
+		G_Printf( "RTCW AI %s: stalled reaching marker '%s' at %.0f %.0f %.0f, goal %.0f %.0f %.0f (%s)\n",
+			ent->aiName ? ent->aiName : "<unnamed>", goalName,
+			ent->r.currentOrigin[0], ent->r.currentOrigin[1], ent->r.currentOrigin[2],
+			goal->r.currentOrigin[0], goal->r.currentOrigin[1], goal->r.currentOrigin[2],
+			routeStatus < 0 ? "no AAS fallback" : "AAS goal remains pending" );
+		st->scriptGoalWarningTime = level.time;
+		if ( routeStatus < 0 ) {
+			st->scriptGoalEnt = -1;
+			st->scriptFireTargetEnt = -1;
+			return qtrue;
+		}
+	}
+	if ( dist2d <= reachDist && dz <= ( isCast ? 48.0f : 72.0f )
+		&& G_RtcwAiNearbyGoalClear( ent, st, goal->r.currentOrigin ) ) {
 		if ( !st->scriptGoalNoStop ) {
 			st->velocity[0] = 0.0f;
 			st->velocity[1] = 0.0f;
@@ -5511,7 +5700,8 @@ qboolean G_RtcwAiScriptAction_Mount( gentity_t *ent, char *params ) {
 	G_Mg42GunnerPosition( gun, gunnerPos );
 	VectorSubtract( gunnerPos, ent->r.currentOrigin, toGunner );
 	toGunner[2] = 0.0f;
-	if ( VectorLength( toGunner ) > 48.0f ) {
+	if ( VectorLength( toGunner ) > 48.0f
+		|| !G_RtcwAiNearbyGoalClear( ent, st, gunnerPos ) ) {
 		// still walking up to the gun
 		st->scriptGoalEnt = gun->s.number;
 		st->scriptFollowEnt = -1;

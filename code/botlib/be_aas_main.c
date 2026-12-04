@@ -44,7 +44,16 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "be_interface.h"
 #include "be_aas_def.h"
 
-aas_t aasworld;
+aas_t aasworlds[MAX_AAS_WORLDS];
+aas_t *aasworldptr = &aasworlds[0];
+int aasworldindex;
+
+void AAS_SetCurrentWorld(int world)
+{
+	if (world < 0 || world >= MAX_AAS_WORLDS) return;
+	aasworldindex = world;
+	aasworldptr = &aasworlds[world];
+}
 
 libvar_t *saveroutingcache;
 
@@ -113,6 +122,13 @@ void AAS_ContinueInit(float time)
 	if (!aasworld.loaded) return;
 	//if AAS is already initialized
 	if (aasworld.initialized) return;
+	// RTCW ships compiled reachability/clusters for both actor hulls. Do not
+	// regenerate or write them with Q3's different movement/content semantics.
+	if (aasworld.fileversion == AASVERSION_RTCW) {
+		AAS_InitRouting();
+		AAS_SetInitialized();
+		return;
+	}
 	//calculate reachability, if not finished return
 	if (AAS_ContinueInitReachability(time)) return;
 	//initialize clustering for the new map
@@ -145,7 +161,7 @@ void AAS_ContinueInit(float time)
 // Returns:					-
 // Changes Globals:		-
 //===========================================================================
-int AAS_StartFrame(float time)
+static int AAS_StartWorldFrame(float time)
 {
 	aasworld.time = time;
 	//unlink all entities that were not updated last frame
@@ -185,6 +201,17 @@ int AAS_StartFrame(float time)
 	aasworld.numframes++;
 	return BLERR_NOERROR;
 } //end of the function AAS_StartFrame
+
+int AAS_StartFrame(float time)
+{
+	int world, previous = aasworldindex;
+	for (world = 0; world < MAX_AAS_WORLDS; world++) {
+		AAS_SetCurrentWorld(world);
+		if (aasworld.loaded) AAS_StartWorldFrame(time);
+	}
+	AAS_SetCurrentWorld(previous);
+	return BLERR_NOERROR;
+}
 //===========================================================================
 //
 // Parameter:				-
@@ -195,6 +222,142 @@ float AAS_Time(void)
 {
 	return aasworld.time;
 } //end of the function AAS_Time
+
+// Select only a compiled hull which contains the actor's collision bounds.
+// Keeping the worlds separate preserves each hull's portals and route caches.
+static float AAS_ActorHullVolume(vec3_t mins, vec3_t maxs)
+{
+	int box, axis;
+	float volume, best = 0;
+	for (box = 0; box < aasworld.numbboxes; box++) {
+		aas_bbox_t *bbox = &aasworld.bboxes[box];
+		if (!(bbox->presencetype & PRESENCE_NORMAL)) continue;
+		for (axis = 0; axis < 3; axis++) {
+			if (mins[axis] < bbox->mins[axis] - 0.1f || maxs[axis] > bbox->maxs[axis] + 0.1f) break;
+		}
+		if (axis != 3) continue;
+		volume = (bbox->maxs[0] - bbox->mins[0]) *
+			(bbox->maxs[1] - bbox->mins[1]) * (bbox->maxs[2] - bbox->mins[2]);
+		if (!best || volume < best) best = volume;
+	}
+	return best;
+}
+
+static int AAS_ActorPointArea(vec3_t origin)
+{
+	int area, candidate;
+	vec3_t start, end;
+	aas_trace_t trace;
+	VectorCopy(origin, start);
+	start[2] += 1;
+	area = AAS_PointAreaNum(start);
+	if (!area) area = AAS_PointAreaNum(origin);
+	if (area && aasworld.areasettings[area].numreachableareas) return area;
+	// An airborne origin may lie in an area without outgoing connections.
+	// Drop within the same open column; do not snap sideways through walls.
+	if (area) {
+		VectorCopy(start, end);
+		end[2] -= 50;
+		trace = AAS_TraceClientBBox(start, end, PRESENCE_CROUCH, -1);
+		if (!trace.startsolid) {
+			candidate = AAS_PointAreaNum(trace.endpos);
+			if (candidate && aasworld.areasettings[candidate].numreachableareas) return candidate;
+		}
+	}
+	return area;
+}
+
+// Most compiled crouch passages use WALK reaches into crouch-only areas, not
+// TRAVEL_CROUCH. Return the required presence and the compiled clearance rather
+// than assuming the actor's authored crouch height matches this navigation hull.
+static int AAS_ActorRoutePresence(aas_actorroute_t *route, int nextArea,
+	vec3_t mins, vec3_t maxs, int travelFlags)
+{
+	int box, axis, found = 0;
+	route->presenceType = PRESENCE_NORMAL;
+	if ((aasworld.areasettings[route->startArea].presencetype & PRESENCE_NORMAL) &&
+		(aasworld.areasettings[nextArea].presencetype & PRESENCE_NORMAL) &&
+		route->travelType != TRAVEL_CROUCH) return 1;
+	route->presenceType = PRESENCE_CROUCH;
+	if (!(travelFlags & TFL_CROUCH)) return 0;
+	for (box = 0; box < aasworld.numbboxes; box++) {
+		aas_bbox_t *bbox = &aasworld.bboxes[box];
+		if (!(bbox->presencetype & PRESENCE_CROUCH)) continue;
+		for (axis = 0; axis < 2; axis++) {
+			if (mins[axis] < bbox->mins[axis] - 0.1f || maxs[axis] > bbox->maxs[axis] + 0.1f) break;
+		}
+		if (axis != 2 || mins[2] < bbox->mins[2] - 0.1f || bbox->maxs[2] <= mins[2]) continue;
+		if (!found || bbox->maxs[2] < route->crouchMaxZ) route->crouchMaxZ = bbox->maxs[2];
+		found = 1;
+	}
+	return found;
+}
+
+int AAS_ActorRoute(int world, vec3_t start, vec3_t goal, vec3_t mins, vec3_t maxs,
+	int travelFlags, aas_actorroute_t *route)
+{
+	int previous = aasworldindex, selected = -1, index, axis, found = 0;
+	float volume, bestVolume = 0;
+	vec3_t delta;
+	aas_reachability_t *reach;
+	if (!route) return 0;
+	Com_Memset(route, 0, sizeof(*route));
+	route->world = -1;
+	if (!start || !goal || !mins || !maxs || world < -1 || world >= MAX_AAS_WORLDS) return 0;
+	for (axis = 0; axis < 3; axis++) {
+		if (Q_isnan(start[axis]) || Q_isnan(goal[axis]) || Q_isnan(mins[axis]) ||
+			Q_isnan(maxs[axis]) || mins[axis] > maxs[axis] ||
+			fabs(start[axis]) > 1048576 || fabs(goal[axis]) > 1048576) return 0;
+	}
+	for (index = 0; index < MAX_AAS_WORLDS; index++) {
+		if (world >= 0 && world != index) continue;
+		AAS_SetCurrentWorld(index);
+		if (!aasworld.loaded || !aasworld.initialized) continue;
+		volume = AAS_ActorHullVolume(mins, maxs);
+		if (volume > 0 && (!bestVolume || volume < bestVolume)) {
+			bestVolume = volume;
+			selected = index;
+		}
+	}
+	if (selected < 0) goto done;
+	AAS_SetCurrentWorld(selected);
+	route->world = selected;
+	route->startArea = AAS_ActorPointArea(start);
+	route->goalArea = AAS_ActorPointArea(goal);
+	if (!route->startArea || !route->goalArea) goto done;
+	if ((aasworld.areasettings[route->startArea].areaflags |
+		aasworld.areasettings[route->goalArea].areaflags) & AREA_DISABLED) goto done;
+	if (!travelFlags) travelFlags = TFL_WALK | TFL_CROUCH | TFL_WALKOFFLEDGE | TFL_AIR | TFL_WATER;
+	if (route->startArea == route->goalArea) {
+		if (!AAS_ActorRoutePresence(route, route->goalArea, mins, maxs, travelFlags)) goto done;
+		VectorCopy(goal, route->waypoint);
+		VectorCopy(goal, route->reachEnd);
+		route->travelTime = 1;
+		found = 1;
+		goto done;
+	}
+	if (!aasworld.areasettings[route->startArea].cluster ||
+		!aasworld.areasettings[route->goalArea].cluster) goto done;
+	if (!AAS_AreaRouteToGoalArea(route->startArea, start, route->goalArea, travelFlags,
+		&route->travelTime, &route->reachability) || route->travelTime <= 0 ||
+		route->reachability <= 0 || route->reachability >= aasworld.reachabilitysize) goto done;
+	reach = &aasworld.reachability[route->reachability];
+	route->travelType = reach->traveltype & TRAVELTYPE_MASK;
+	if (route->travelType <= 0 || route->travelType >= MAX_TRAVELTYPES ||
+		(aasworld.travelflagfortype[route->travelType] & ~travelFlags)) goto done;
+	if (reach->areanum <= 0 || reach->areanum >= aasworld.numareas ||
+		!AAS_ActorRoutePresence(route, reach->areanum, mins, maxs, travelFlags)) goto done;
+	VectorCopy(reach->start, route->waypoint);
+	VectorCopy(reach->end, route->reachEnd);
+	VectorSubtract(start, reach->start, delta);
+	if (delta[0] * delta[0] + delta[1] * delta[1] <= 144 && fabs(delta[2]) <= 32) {
+		VectorCopy(reach->end, route->waypoint);
+	}
+	found = 1;
+done:
+	AAS_SetCurrentWorld(previous);
+	return found;
+}
 //===========================================================================
 //
 // Parameter:			-
@@ -227,8 +390,7 @@ int AAS_LoadFiles(const char *mapname)
 	// the AAS link heap and BSP link heap are reset after respectively the
 	// AAS file and BSP file are loaded
 	AAS_ResetEntityLinks();
-	// load bsp info
-	AAS_LoadBSPFile();
+	// The BSP entity dictionary is shared by all navigation worlds.
 
 	//load the aas file
 	Com_sprintf(aasfile, sizeof(aasfile), "maps/%s.aas", mapname);
@@ -247,40 +409,68 @@ int AAS_LoadFiles(const char *mapname)
 // Returns:					-
 // Changes Globals:		-
 //===========================================================================
+static void AAS_ClearWorld(void)
+{
+	AAS_ResetEntityLinks();
+	AAS_ShutdownAlternativeRouting();
+	AAS_FreeRoutingCaches();
+	AAS_FreeAASLinkHeap();
+	AAS_FreeAASLinkedEntities();
+	AAS_DumpAASData();
+	AAS_InvalidateEntities();
+	aasworld.numframes = 0;
+}
+
+static int AAS_LoadWorld(const char *mapname)
+{
+	int error = AAS_LoadFiles(mapname);
+	if (error != BLERR_NOERROR) return error;
+	AAS_InitSettings();
+	AAS_InitAASLinkHeap();
+	AAS_InitAASLinkedEntities();
+	if (aasworld.fileversion != AASVERSION_RTCW) AAS_InitReachability();
+	AAS_InitAlternativeRouting();
+	return BLERR_NOERROR;
+}
+
 int AAS_LoadMap(const char *mapname)
 {
-	int	errnum;
-
-	//if no mapname is provided then the string indexes are updated
-	if (!mapname)
-	{
-		return 0;
-	} //end if
-	//
-	aasworld.initialized = qfalse;
-	//NOTE: free the routing caches before loading a new map because
-	// to free the caches the old number of areas, number of clusters
-	// and number of areas in a clusters must be available
-	AAS_FreeRoutingCaches();
-	//load the map
-	errnum = AAS_LoadFiles(mapname);
-	if (errnum != BLERR_NOERROR)
-	{
-		aasworld.loaded = qfalse;
-		return errnum;
-	} //end if
-	//
-	AAS_InitSettings();
-	//initialize the AAS link heap for the new map
-	AAS_InitAASLinkHeap();
-	//initialize the AAS linked entities for the new map
-	AAS_InitAASLinkedEntities();
-	//initialize reachability for the new map
-	AAS_InitReachability();
-	//initialize the alternative routing
-	AAS_InitAlternativeRouting();
-	//everything went ok
-	return 0;
+	int world, error = BLERR_CANNOTOPENAASFILE, firstLoaded = -1;
+	char filename[MAX_QPATH], worldname[MAX_QPATH];
+	fileHandle_t file;
+	if (!mapname) return BLERR_NOERROR;
+	for (world = 0; world < MAX_AAS_WORLDS; world++) {
+		AAS_SetCurrentWorld(world);
+		AAS_ClearWorld();
+	}
+	AAS_LoadBSPFile();
+	AAS_SetCurrentWorld(0);
+	// Preserve the Q3 name and format, including maps that do not use RTCW.
+	Com_sprintf(filename, sizeof(filename), "maps/%s.aas", mapname);
+	file = 0;
+	if (botimport.FS_FOpenFile(filename, &file, FS_READ) >= 0 && file) {
+		botimport.FS_FCloseFile(file);
+		error = AAS_LoadWorld(mapname);
+		if (error == BLERR_NOERROR) return error;
+		AAS_ClearWorld();
+	}
+	// RTCW has independently compiled small and large actor navigation hulls.
+	for (world = 0; world < MAX_AAS_WORLDS; world++) {
+		AAS_SetCurrentWorld(world);
+		Com_sprintf(worldname, sizeof(worldname), "%s_b%d", mapname, world);
+		Com_sprintf(filename, sizeof(filename), "maps/%s.aas", worldname);
+		file = 0;
+		if (botimport.FS_FOpenFile(filename, &file, FS_READ) < 0 || !file) continue;
+		botimport.FS_FCloseFile(file);
+		error = AAS_LoadWorld(worldname);
+		if (error == BLERR_NOERROR) {
+			if (firstLoaded < 0) firstLoaded = world;
+		} else {
+			AAS_ClearWorld();
+		}
+	}
+	AAS_SetCurrentWorld(firstLoaded < 0 ? 0 : firstLoaded);
+	return firstLoaded < 0 ? error : BLERR_NOERROR;
 } //end of the function AAS_LoadMap
 //===========================================================================
 // called when the library is first loaded
@@ -291,19 +481,18 @@ int AAS_LoadMap(const char *mapname)
 //===========================================================================
 int AAS_Setup(void)
 {
-	aasworld.maxclients = (int) LibVarValue("maxclients", "128");
-	aasworld.maxentities = (int) LibVarValue("maxentities", "1024");
-	// as soon as it's set to 1 the routing cache will be saved
+	int world;
 	saveroutingcache = LibVar("saveroutingcache", "0");
-	//allocate memory for the entities
-	if (aasworld.entities) FreeMemory(aasworld.entities);
-	aasworld.entities = (aas_entity_t *) GetClearedHunkMemory(aasworld.maxentities * sizeof(aas_entity_t));
-	//invalidate all the entities
-	AAS_InvalidateEntities();
-	//force some recalculations
-	//LibVarSet("forceclustering", "1");			//force clustering calculation
-	//LibVarSet("forcereachability", "1");		//force reachability calculation
-	aasworld.numframes = 0;
+	for (world = 0; world < MAX_AAS_WORLDS; world++) {
+		AAS_SetCurrentWorld(world);
+		aasworld.maxclients = (int)LibVarValue("maxclients", "128");
+		aasworld.maxentities = (int)LibVarValue("maxentities", "1024");
+		if (aasworld.entities) FreeMemory(aasworld.entities);
+		aasworld.entities = (aas_entity_t *)GetClearedHunkMemory(aasworld.maxentities * sizeof(aas_entity_t));
+		AAS_InvalidateEntities();
+		aasworld.numframes = 0;
+	}
+	AAS_SetCurrentWorld(0);
 	return BLERR_NOERROR;
 } //end of the function AAS_Setup
 //===========================================================================
@@ -314,25 +503,14 @@ int AAS_Setup(void)
 //===========================================================================
 void AAS_Shutdown(void)
 {
-	AAS_ShutdownAlternativeRouting();
-	//
+	int world;
+	for (world = 0; world < MAX_AAS_WORLDS; world++) {
+		AAS_SetCurrentWorld(world);
+		AAS_ClearWorld();
+		if (aasworld.entities) FreeMemory(aasworld.entities);
+		Com_Memset(&aasworld, 0, sizeof(aas_t));
+	}
 	AAS_DumpBSPData();
-	//free routing caches
-	AAS_FreeRoutingCaches();
-	//free aas link heap
-	AAS_FreeAASLinkHeap();
-	//free aas linked entities
-	AAS_FreeAASLinkedEntities();
-	//free the aas data
-	AAS_DumpAASData();
-	//free the entities
-	if (aasworld.entities) FreeMemory(aasworld.entities);
-	//clear the aasworld structure
-	Com_Memset(&aasworld, 0, sizeof(aas_t));
-	//aas has not been initialized
-	aasworld.initialized = qfalse;
-	//NOTE: as soon as a new .bsp file is loaded the .bsp file memory is
-	// freed and reallocated, so there's no need to free that memory here
-	//print shutdown
+	AAS_SetCurrentWorld(0);
 	botimport.Print(PRT_MESSAGE, "AAS shutdown.\n");
 } //end of the function AAS_Shutdown

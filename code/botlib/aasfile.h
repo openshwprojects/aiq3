@@ -27,6 +27,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define AASID						(('S'<<24)+('A'<<16)+('A'<<8)+'E')
 #define AASVERSION_OLD				4
 #define AASVERSION					5
+#define AASVERSION_RTCW				8
 
 //presence types
 #define PRESENCE_NONE				1
@@ -83,6 +84,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define AREACONTENTS_MOVER				1024
 #define AREACONTENTS_NOTTEAM1			2048
 #define AREACONTENTS_NOTTEAM2			4096
+// Internal normalized RTCW-only contents bit; disk versions 4/5 stay unchanged.
+#define AREACONTENTS_DONOTENTER_LARGE	8192
 //number of model of the mover inside this area
 #define AREACONTENTS_MODELNUMSHIFT		24
 #define AREACONTENTS_MAXMODELNUM		0xFF

@@ -357,6 +357,11 @@ int trap_AAS_EnableRoutingArea( int areanum, int enable ) {
 	return syscall( BOTLIB_AAS_ENABLE_ROUTING_AREA, areanum, enable );
 }
 
+int trap_AAS_ActorRoute( int world, vec3_t start, vec3_t goal,
+	vec3_t mins, vec3_t maxs, int travelFlags, struct aas_actorroute_s *route ) {
+	return syscall( BOTLIB_AAS_ACTOR_ROUTE, world, start, goal, mins, maxs, travelFlags, route );
+}
+
 int trap_AAS_PredictRoute(void /*struct aas_predictroute_s*/ *route, int areanum, vec3_t origin,
 							int goalareanum, int travelflags, int maxareas, int maxtime,
 							int stopevent, int stopcontents, int stoptfl, int stopareanum) {
