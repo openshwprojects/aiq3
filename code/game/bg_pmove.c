@@ -2322,6 +2322,10 @@ Generates weapon events and modifes the weapon counter
 static void PM_Weapon( void ) {
 	int		addTime;
 
+	if ( pm->ps->eFlags & EF_MG42_ACTIVE ) {
+		return;		// hands are on the mounted MG42; no weapon changes or fire
+	}
+
 	if ( BG_IsRtcwWeapon( pm->ps->weapon ) ) {
 		PM_WeaponRtcw();
 		return;
@@ -2854,6 +2858,15 @@ void PmoveSingle (pmove_t *pmove) {
 		pm->ps->eFlags |= EF_TALK;
 	} else {
 		pm->ps->eFlags &= ~EF_TALK;
+	}
+
+	// RTCW mounted MG42: the gunner is held behind the gun by the server and the
+	// gun fires from the server-side misc_mg42 think, so no movement or own weapon fire
+	if ( pm->ps->eFlags & EF_MG42_ACTIVE ) {
+		pm->cmd.forwardmove = 0;
+		pm->cmd.rightmove = 0;
+		pm->cmd.upmove = 0;
+		pm->cmd.buttons &= ~BUTTON_ATTACK;
 	}
 
 	// set the firing flag for continuous beam and rotary weapons

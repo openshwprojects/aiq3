@@ -283,6 +283,16 @@ struct gentity_s {
 	char				*targetdeath;
 	gentity_t			*tagParent;
 	char				*tagName;
+
+	// RTCW mounted misc_mg42 (g_mg42.c)
+	float				mg42Harc;			// half horizontal fire arc around the rest yaw
+	float				mg42Varc;			// vertical fire arc
+	float				mg42Accuracy;		// AI gunner spread divisor ("accuracy" key)
+	vec3_t				mg42TargetAngles;	// where the gun is turning to
+	gentity_t			*mg42Gunner;		// player or ET_AI_CHARACTER manning the gun
+	gentity_t			*mg42Gun;			// tripod base -> gun link
+	int					mg42NextFireTime;
+	int					mg42NextClickTime;
 };
 
 
@@ -720,6 +730,22 @@ qboolean LogAccuracyHit( gentity_t *target, gentity_t *attacker );
 void CalcMuzzlePoint ( gentity_t *ent, vec3_t forward, vec3_t right, vec3_t up, vec3_t muzzlePoint );
 void SnapVectorTowards( vec3_t v, vec3_t to );
 void G_FireAiWeapon( gentity_t *ent, const vec3_t muzzleOrg, const vec3_t aimAngles, float spreadScale, float aimAccuracy );
+void G_FireMountedGun( gentity_t *attacker, const vec3_t muzzleOrg, const vec3_t aimAngles, float spread, int damage, int mod );
+
+//
+// g_mg42.c
+//
+void		SP_misc_mg42( gentity_t *ent );
+gentity_t	*G_Mg42FindByName( const char *targetname );
+gentity_t	*G_Mg42FindMountedBy( const gentity_t *gunner );
+qboolean	G_Mg42IsDestroyed( const gentity_t *gun );
+qboolean	G_Mg42Mount( gentity_t *gun, gentity_t *gunner );
+void		G_Mg42Dismount( gentity_t *gun );
+void		G_Mg42PlayerActivate( gentity_t *gun, gentity_t *player );
+void		G_Mg42GunnerPosition( const gentity_t *gun, vec3_t outOrigin );
+qboolean	G_Mg42AnglesInArc( const gentity_t *gun, const vec3_t angles, qboolean aiGunner );
+void		G_Mg42AimAt( gentity_t *gun, const vec3_t angles );
+void		G_Mg42FireRound( gentity_t *gun, gentity_t *gunner, float spread, int damage );
 qboolean CheckGauntletAttack( gentity_t *ent );
 void Weapon_HookFree (gentity_t *ent);
 void Weapon_HookThink (gentity_t *ent);
@@ -1172,6 +1198,8 @@ qboolean G_RtcwAiScriptAction_Sight( gentity_t *ent, char *params );
 qboolean G_RtcwAiScriptAction_NoAttack( gentity_t *ent, char *params );
 qboolean G_RtcwAiScriptAction_Attack( gentity_t *ent, char *params );
 qboolean G_RtcwAiScriptAction_Teleport( gentity_t *ent, char *params );
+qboolean G_RtcwAiScriptAction_Mount( gentity_t *ent, char *params );
+qboolean G_RtcwAiScriptAction_Unmount( gentity_t *ent, char *params );
 qboolean G_RtcwAiScriptAction_Attrib( gentity_t *ent, char *params );
 qboolean G_RtcwAiScriptAction_Deny( gentity_t *ent, char *params );
 qboolean G_RtcwAiScriptAction_ResetScript( gentity_t *ent );

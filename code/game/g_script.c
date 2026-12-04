@@ -1546,6 +1546,8 @@ static g_script_stack_action_t gScriptActions[] = {
 	{ "wm_endround",			G_ScriptAction_EndRound },
 	{ "changelevel",			G_ScriptAction_ChangeLevel },
 	{ "teleport",				G_RtcwAiScriptAction_Teleport },
+	{ "mount",					G_RtcwAiScriptAction_Mount },
+	{ "unmount",				G_RtcwAiScriptAction_Unmount },
 	{ "mu_start",				G_ScriptAction_MusicStart },
 	{ "mu_play",				G_ScriptAction_MusicPlay },
 	{ "mu_stop",				G_ScriptAction_MusicStop },
@@ -1597,6 +1599,7 @@ static g_script_event_define_t gScriptEvents[] = {
 	{ "avoiddanger",				G_Script_EventMatch_StringEqual },
 	{ "blocked",					G_Script_EventMatch_StringEqual },
 	{ "statechange",				G_Script_EventMatch_StringEqual },
+	{ "forced_mg42_unmount",		NULL },
 	{ NULL,							NULL }
 };
 

@@ -1038,7 +1038,7 @@ void ClientThink_real( gentity_t *ent ) {
 		if ( client->ps.stats[STAT_RTCW_MODE] || s_wolfKickAvailable ) {
 			if ( ( ucmd->buttons & BUTTON_WOLFKICK ) && !( client->oldbuttons & BUTTON_WOLFKICK ) &&
 				 ent->health > 0 && client->ps.pm_type == PM_NORMAL &&
-				 !( client->ps.eFlags & EF_VIEWING_CAMERA ) ) {
+				 !( client->ps.eFlags & ( EF_VIEWING_CAMERA | EF_MG42_ACTIVE ) ) ) {
 				if ( Cmd_WolfKick_f( ent ) ) {
 					client->wolfKickTimer = level.time + 700;
 				}

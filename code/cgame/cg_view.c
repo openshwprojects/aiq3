@@ -933,6 +933,9 @@ static int CG_CalcViewValues( void ) {
 		CG_OffsetFirstPersonView();
 	}
 
+	// RTCW mounted MG42: eye locked behind the gun, looking along the barrel
+	CG_Mg42OffsetView();
+
 	// apply RTCW distance-attenuated camera shake (Tesla coil tremor, Panzerfaust/grenade explosions)
 	{
 		float val, scale, dist, x, sx;

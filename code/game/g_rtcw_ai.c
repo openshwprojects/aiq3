@@ -10,6 +10,7 @@ pain/death/corpse handling, and live combat AI (Loper, Zombie, WarZombie, Soldie
 #include "g_local.h"
 #include "bg_rtcw_ai.h"
 #include "g_rtcw_animscript.h"
+#include "bg_mg42.h"
 
 #define RTCW_AI_STEPSIZE		18.0f
 #define RTCW_AI_MIN_WALK_NORMAL	0.7f
@@ -153,6 +154,10 @@ typedef struct {
 	int					scriptAnimBodyPart;
 	int					scriptAnimIndex;
 	qboolean			scriptDenyEvent;
+	int					mountedGunEnt;			/* misc_mg42 this AI is manning (-1 = none) */
+	int					mg42TriggerReleaseTime;	/* iortcw AIFunc_BattleMG42 trigger hold / release pacing */
+	int					mg42OutOfArcSince;		/* enemy known but outside the gun's arc since */
+	int					mg42NextUnmountEventTime;
 } svRtcwAiState_t;
 
 static svRtcwCharCache_t	s_svCharCache[RTCW_AICHAR_COUNT];
@@ -683,6 +688,9 @@ static void G_RtcwAiBuildAnimQuery( const gentity_t *ent, const svRtcwAiState_t 
 	outQuery->enemyWeaponMod = st->lastHitMod;
 	outQuery->impactPoint = st->lastImpactPoint;
 	outQuery->condFlags = extraFlags;
+	if ( ent->s.eFlags & EF_MG42_ACTIVE ) {
+		outQuery->condFlags |= RTCW_ACOND_MOUNTED;
+	}
 	if ( def && def->defaultHealth > 0 ) {
 		int curHp = ( ent->health > 0 ) ? ent->health : 0;
 		if ( curHp <= ( def->defaultHealth * 25 ) / 100 ) {
@@ -997,6 +1005,15 @@ static qboolean G_RtcwAiHasLineOfSight( const gentity_t *aiEnt, const gentity_t 
 
 	VectorCopy( aiEnt->r.currentOrigin, eye );
 	eye[2] += aiEnt->r.maxs[2] - 8.0f;
+	if ( aiEnt->s.eFlags & EF_MG42_ACTIVE ) {
+		gentity_t *gun = G_Mg42FindMountedBy( aiEnt );
+		if ( gun ) {
+			vec3_t angles, forward;
+			BG_EvaluateTrajectory( &gun->s.apos, level.time, angles );
+			AngleVectors( angles, forward, NULL, NULL );
+			VectorMA( gun->r.currentOrigin, MG42_MUZZLE_FORWARD, forward, eye );
+		}
+	}
 
 	VectorCopy( targ->r.currentOrigin, targChest );
 	targChest[2] += ( targ->r.maxs[2] > 12.0f ) ? ( targ->r.maxs[2] * 0.55f ) : 16.0f;
@@ -3347,6 +3364,144 @@ void Cmd_RtcwMoveSpeeds_f( gentity_t *ent ) {
 	}
 }
 
+/*
+==================
+G_RtcwRunMountedGunBrain
+
+AI manning a misc_mg42 (iortcw AIFunc_BattleMG42): track the nearest visible
+enemy inside the gun's fire arc and hold the trigger in ~3 s bursts with
+0.7-1.4 s pauses. An enemy that stays outside the arc fires the
+"forced_mg42_unmount" script event; unless the script answers "deny" the
+gunner lets go and returns to normal combat. Returns qfalse once the AI is no
+longer on the gun.
+==================
+*/
+#define RTCW_MG42_AI_SPREAD		200.0f	/* iortcw MG42_SPREAD, divided by the gun's accuracy */
+#define RTCW_MG42_AI_DAMAGE		9		/* iortcw MG42_DAMAGE_AI */
+
+static qboolean G_RtcwRunMountedGunBrain( gentity_t *ent, svRtcwAiState_t *st,
+	const rtcwAiCharDef_t *def, const svRtcwCharCache_t *cc, float dt )
+{
+	gentity_t *gun;
+	vec3_t gunAngles, aimAngles;
+	int enemyNum = -1;
+	qboolean haveEnemy = qfalse, inArc = qfalse;
+
+	if ( st->mountedGunEnt < 0 || st->mountedGunEnt >= MAX_GENTITIES ) {
+		st->mountedGunEnt = -1;
+		return qfalse;
+	}
+	gun = &g_entities[st->mountedGunEnt];
+	if ( !gun->inuse || gun->s.eType != ET_MG42 || gun->mg42Gunner != ent ) {
+		st->mountedGunEnt = -1;
+		ent->s.eFlags &= ~( EF_FIRING | EF_MG42_ACTIVE );
+		return qfalse;
+	}
+
+	st->velocity[0] = 0.0f;
+	st->velocity[1] = 0.0f;
+	ent->s.eFlags &= ~EF_FIRING;
+	gun->s.eFlags &= ~EF_FIRING;
+	VectorClear( ent->s.angles2 );
+
+	BG_EvaluateTrajectory( &gun->s.apos, level.time, gunAngles );
+	st->idealYaw = gunAngles[YAW];
+	G_RtcwAiTurnTowardYaw( ent, st->idealYaw, def->yawSpeed * 4.0f, dt );
+
+	if ( level.time >= st->nosightEndTime ) {
+		enemyNum = G_RtcwAiFindBestEnemy( ent, st, 4000.0f );
+		if ( enemyNum >= 0 ) {
+			if ( st->brainState == AI_BRAIN_RELAXED ) {
+				G_RtcwAiWakeToCombat( ent, st, cc, enemyNum, qtrue );
+			} else {
+				st->enemyNum = enemyNum;
+			}
+		}
+	}
+	// An enemysight/statechange script can unmount the AI synchronously.
+	if ( gun->mg42Gunner != ent ) {
+		st->mountedGunEnt = -1;
+		return qfalse;
+	}
+
+	if ( enemyNum >= 0 ) {
+		gentity_t *enemy = &g_entities[enemyNum];
+		vec3_t targChest, aimVec;
+
+		VectorCopy( enemy->r.currentOrigin, targChest );
+		targChest[2] += ( enemy->r.maxs[2] > 12.0f ) ? ( enemy->r.maxs[2] * 0.55f ) : 16.0f;
+		VectorSubtract( targChest, gun->r.currentOrigin, aimVec );
+		vectoangles( aimVec, aimAngles );
+		haveEnemy = qtrue;
+		inArc = G_Mg42AnglesInArc( gun, aimAngles, qtrue );
+	}
+	if ( haveEnemy && inArc ) {
+		st->mg42OutOfArcSince = 0;
+		G_Mg42AimAt( gun, aimAngles );
+
+		if ( level.time >= st->noattackEndTime && !G_Mg42IsDestroyed( gun )
+			&& G_RtcwAiHasLineOfSight( ent, &g_entities[enemyNum] ) ) {
+			if ( st->mg42TriggerReleaseTime < level.time ) {
+				float yawErr = (float)fabs( AngleNormalize180( gun->mg42TargetAngles[YAW] - gunAngles[YAW] ) );
+				float pitchErr = (float)fabs( AngleNormalize180( gun->mg42TargetAngles[PITCH] - gunAngles[PITCH] ) );
+				vec3_t forward, muzzleOrg, targChest;
+				gentity_t *enemy = &g_entities[enemyNum];
+
+				AngleVectors( gunAngles, forward, NULL, NULL );
+				VectorMA( gun->r.currentOrigin, MG42_MUZZLE_FORWARD, forward, muzzleOrg );
+				VectorCopy( enemy->r.currentOrigin, targChest );
+				targChest[2] += ( enemy->r.maxs[2] > 12.0f ) ? ( enemy->r.maxs[2] * 0.55f ) : 16.0f;
+				if ( yawErr < 12.0f && pitchErr < 12.0f
+					&& G_RtcwAiHasClearLineOfFire( ent, st, muzzleOrg, enemy, targChest ) ) {
+					if ( level.time >= gun->mg42NextFireTime ) {
+						G_Mg42FireRound( gun, ent, RTCW_MG42_AI_SPREAD / gun->mg42Accuracy,
+							gun->damage > 0 ? gun->damage : RTCW_MG42_AI_DAMAGE );
+						gun->mg42NextFireTime = level.time + MG42_FIRE_INTERVAL;
+					}
+					gun->s.eFlags |= EF_FIRING;
+				}
+				if ( st->mg42TriggerReleaseTime < level.time - 3000 ) {
+					st->mg42TriggerReleaseTime = level.time + 700 + ( rand() % 700 );
+				}
+			} else {
+				gun->s.eFlags &= ~EF_FIRING;
+			}
+		}
+	} else {
+		vec3_t rest;
+
+		gun->s.eFlags &= ~EF_FIRING;
+		VectorCopy( gun->s.angles2, rest );
+		G_Mg42AimAt( gun, rest );
+
+		if ( haveEnemy ) {
+			if ( !st->mg42OutOfArcSince ) {
+				st->mg42OutOfArcSince = level.time;
+			} else if ( level.time - st->mg42OutOfArcSince > 750 && level.time >= st->mg42NextUnmountEventTime ) {
+				st->scriptDenyEvent = qfalse;
+				if ( ent->numScriptEvents > 0 ) {
+					G_Script_ScriptEvent( ent, "forced_mg42_unmount", "" );
+				}
+				if ( !st->scriptDenyEvent ) {
+					G_Mg42Dismount( gun );
+					st->mountedGunEnt = -1;
+					return qfalse;
+				}
+				st->mg42NextUnmountEventTime = level.time + 1500;
+			}
+		} else {
+			st->mg42OutOfArcSince = 0;
+		}
+	}
+
+	if ( cc ) {
+		G_RtcwAiApplyLocomotionAnim( ent, st, cc,
+			haveEnemy ? RTCW_ASTATE_COMBAT : RTCW_ASTATE_ALERT, RTCW_AMOVE_IDLE,
+			( gun->s.eFlags & EF_FIRING ) ? RTCW_ACOND_FIRING : 0 );
+	}
+	return qtrue;
+}
+
 static qboolean G_RtcwRunScriptedOverride( gentity_t *ent, svRtcwAiState_t *st,
 	const rtcwAiCharDef_t *def, const svRtcwCharCache_t *cc, float dt )
 {
@@ -3366,12 +3521,17 @@ static qboolean G_RtcwRunScriptedOverride( gentity_t *ent, svRtcwAiState_t *st,
 		&& st->scriptGoalEnt >= 0 && st->scriptGoalEnt < MAX_GENTITIES ) {
 		gentity_t *goal = &g_entities[st->scriptGoalEnt];
 		if ( goal->inuse ) {
-			vec3_t toGoal, flatDir, right, steer;
+			vec3_t goalOrigin, toGoal, flatDir, right, steer;
 			float dist2d, moveSpd;
 
 			ent->s.eFlags &= ~EF_FIRING;
 			VectorClear( ent->s.angles2 );
-			VectorSubtract( goal->r.currentOrigin, ent->r.currentOrigin, toGoal );
+			if ( goal->s.eType == ET_MG42 ) {
+				G_Mg42GunnerPosition( goal, goalOrigin );
+			} else {
+				VectorCopy( goal->r.currentOrigin, goalOrigin );
+			}
+			VectorSubtract( goalOrigin, ent->r.currentOrigin, toGoal );
 			VectorSet( flatDir, toGoal[0], toGoal[1], 0.0f );
 			dist2d = VectorNormalize( flatDir );
 
@@ -3521,6 +3681,7 @@ void G_RunRtcwAiCharacter( gentity_t *ent ) {
 		st->scriptFireTargetEnt = -1;
 		st->scriptLookEnt = -1;
 		st->scriptAnimIndex = -1;
+		st->mountedGunEnt = -1;
 		st->fovDeg = 360.0f;
 		st->innerDetectRadius = 160.0f;
 		st->aimAccuracy = 0.5f;
@@ -3541,7 +3702,8 @@ void G_RunRtcwAiCharacter( gentity_t *ent ) {
 			}
 		}
 
-		if ( !G_RtcwRunScriptedOverride( ent, st, def, cc, dt ) ) {
+		if ( !( st->mountedGunEnt >= 0 && G_RtcwRunMountedGunBrain( ent, st, def, cc, dt ) )
+			&& !G_RtcwRunScriptedOverride( ent, st, def, cc, dt ) ) {
 			if ( st->charId == RTCW_AICHAR_LOPER && cc ) {
 				G_RtcwRunLoperBrain( ent, st, def, cc, dt );
 			} else if ( ( st->charId == RTCW_AICHAR_HELGA || st->charId == RTCW_AICHAR_HEINRICH ) && cc ) {
@@ -3843,6 +4005,7 @@ static gentity_t *G_RtcwMaterializeCharacterOnEntity( gentity_t *ai,
 		st->scriptFireTargetEnt = -1;
 		st->scriptLookEnt = -1;
 		st->scriptAnimIndex = -1;
+		st->mountedGunEnt = -1;
 		st->fovDeg = mapScripted ? 110.0f : 360.0f;
 		st->innerDetectRadius = mapScripted ? 192.0f : 256.0f;
 		st->aimAccuracy = 0.5f;
@@ -5024,6 +5187,96 @@ qboolean G_RtcwAiScriptAction_Teleport( gentity_t *ent, char *params ) {
 		}
 		trap_LinkEntity( ent );
 	}
+	return qtrue;
+}
+
+/*
+==================
+G_RtcwAiScriptAction_Mount
+
+	syntax: mount <mg42 targetname>
+
+iortcw AICast_ScriptAction_Mount: walk up behind the gun, then take it over.
+Blocks the script until the AI is on the gun (or the gun is gone / wrecked).
+==================
+*/
+qboolean G_RtcwAiScriptAction_Mount( gentity_t *ent, char *params ) {
+	char *pString, *token;
+	gentity_t *gun;
+	svRtcwAiState_t *st;
+	vec3_t gunnerPos, toGunner;
+
+	if ( !ent || ent->s.eType != ET_AI_CHARACTER || !params || !params[0] ) {
+		return qtrue;
+	}
+	st = &s_svAiStates[ent->s.number];
+	if ( !st->active ) {
+		return qfalse;		// "spawn" scripts run while the map is still spawning; wait for the first think
+	}
+	pString = params;
+	token = COM_ParseExt( &pString, qfalse );
+	gun = G_Mg42FindByName( token );
+	if ( !gun ) {
+		if ( level.time - level.startTime < 2000 ) {
+			return qfalse;	// "spawn" scripts can run before later map entities have spawned
+		}
+		G_Printf( S_COLOR_YELLOW "WARNING: mount cannot find misc_mg42 \"%s\"\n", token );
+		return qtrue;
+	}
+
+	if ( gun->mg42Gunner == ent ) {
+		st->mountedGunEnt = gun->s.number;
+		st->scriptGoalEnt = -1;
+		return qtrue;
+	}
+	if ( gun->mg42Gunner || G_Mg42IsDestroyed( gun ) ) {
+		st->scriptGoalEnt = -1;
+		return qtrue;		// taken or wrecked: skip like iortcw
+	}
+
+	G_Mg42GunnerPosition( gun, gunnerPos );
+	VectorSubtract( gunnerPos, ent->r.currentOrigin, toGunner );
+	toGunner[2] = 0.0f;
+	if ( VectorLength( toGunner ) > 48.0f ) {
+		// still walking up to the gun
+		st->scriptGoalEnt = gun->s.number;
+		st->scriptGoalWalk = qtrue;
+		st->scriptGoalNoStop = qfalse;
+		return qfalse;
+	}
+
+	st->scriptGoalEnt = -1;
+	if ( G_Mg42Mount( gun, ent ) ) {
+		st->mountedGunEnt = gun->s.number;
+		st->mg42TriggerReleaseTime = level.time;
+		st->mg42OutOfArcSince = 0;
+		st->mg42NextUnmountEventTime = 0;
+	}
+	return qtrue;
+}
+
+/*
+==================
+G_RtcwAiScriptAction_Unmount
+
+	syntax: unmount
+==================
+*/
+qboolean G_RtcwAiScriptAction_Unmount( gentity_t *ent, char *params ) {
+	svRtcwAiState_t *st;
+	gentity_t *gun;
+
+	(void)params;
+	if ( !ent || ent->s.eType != ET_AI_CHARACTER ) {
+		return qtrue;
+	}
+	st = &s_svAiStates[ent->s.number];
+	gun = G_Mg42FindMountedBy( ent );
+	if ( gun ) {
+		G_Mg42Dismount( gun );
+	}
+	st->mountedGunEnt = -1;
+	ent->s.eFlags &= ~( EF_FIRING | EF_MG42_ACTIVE );
 	return qtrue;
 }
 

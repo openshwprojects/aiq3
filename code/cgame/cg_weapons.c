@@ -2841,7 +2841,7 @@ void CG_AddViewWeapon( playerState_t *ps ) {
 		return;
 	}
 
-	if ( ps->eFlags & EF_MELEE_ACTIVE ) {
+	if ( ps->eFlags & ( EF_MELEE_ACTIVE | EF_MG42_ACTIVE ) ) {
 		return;
 	}
 
@@ -3347,7 +3347,7 @@ void CG_NextWeapon_f( void ) {
 	if ( cg.snap->ps.pm_flags & PMF_FOLLOW ) {
 		return;
 	}
-	if ( cg.predictedPlayerState.eFlags & EF_MELEE_ACTIVE ) {
+	if ( cg.predictedPlayerState.eFlags & ( EF_MELEE_ACTIVE | EF_MG42_ACTIVE ) ) {
 		return;
 	}
 	if ( CG_ScopeWheelZoom( qtrue ) ) {
@@ -3368,7 +3368,7 @@ void CG_PrevWeapon_f( void ) {
 	if ( cg.snap->ps.pm_flags & PMF_FOLLOW ) {
 		return;
 	}
-	if ( cg.predictedPlayerState.eFlags & EF_MELEE_ACTIVE ) {
+	if ( cg.predictedPlayerState.eFlags & ( EF_MELEE_ACTIVE | EF_MG42_ACTIVE ) ) {
 		return;
 	}
 	if ( CG_ScopeWheelZoom( qfalse ) ) {
@@ -3392,7 +3392,7 @@ void CG_Weapon_f( void ) {
 	if ( cg.snap->ps.pm_flags & PMF_FOLLOW ) {
 		return;
 	}
-	if ( cg.predictedPlayerState.eFlags & EF_MELEE_ACTIVE ) {
+	if ( cg.predictedPlayerState.eFlags & ( EF_MELEE_ACTIVE | EF_MG42_ACTIVE ) ) {
 		return;
 	}
 
@@ -3447,7 +3447,7 @@ void CG_WeaponBank_f( void ) {
 	if ( !cg.snap || ( cg.snap->ps.pm_flags & PMF_FOLLOW ) ) {
 		return;
 	}
-	if ( cg.predictedPlayerState.eFlags & EF_MELEE_ACTIVE ) {
+	if ( cg.predictedPlayerState.eFlags & ( EF_MELEE_ACTIVE | EF_MG42_ACTIVE ) ) {
 		return;
 	}
 
@@ -3493,7 +3493,7 @@ void CG_AltWeapon_f( void ) {
 	if ( !cg.snap || ( cg.snap->ps.pm_flags & PMF_FOLLOW ) ) {
 		return;
 	}
-	if ( cg.predictedPlayerState.eFlags & EF_MELEE_ACTIVE ) {
+	if ( cg.predictedPlayerState.eFlags & ( EF_MELEE_ACTIVE | EF_MG42_ACTIVE ) ) {
 		return;
 	}
 	if ( cg.snap->ps.weaponstate == WEAPON_RELOADING ) {

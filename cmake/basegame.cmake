@@ -34,6 +34,7 @@ set(CGAME_SOURCES
     ${SOURCE_DIR}/cgame/cg_weapons.c
     ${SOURCE_DIR}/cgame/cg_rtcw_ai.c
     ${SOURCE_DIR}/cgame/cg_camera.c
+    ${SOURCE_DIR}/cgame/cg_mg42.c
 )
 
 set(CGAME_BINARY_SOURCES ${SOURCE_DIR}/cgame/cg_syscalls.c)
@@ -62,6 +63,7 @@ set(GAME_SOURCES
     ${SOURCE_DIR}/game/g_items.c
     ${SOURCE_DIR}/game/g_mem.c
     ${SOURCE_DIR}/game/g_misc.c
+    ${SOURCE_DIR}/game/g_mg42.c
     ${SOURCE_DIR}/game/g_missile.c
     ${SOURCE_DIR}/game/g_mover.c
     ${SOURCE_DIR}/game/g_props.c

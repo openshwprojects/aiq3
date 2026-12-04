@@ -1465,6 +1465,9 @@ static void CG_ProcessEntity( centity_t *cent ) {
 	case ET_AI_CHARACTER:
 		CG_RtcwAiCharacter( cent );
 		break;
+	case ET_MG42:
+		CG_Mg42( cent );
+		break;
 	}
 }
 

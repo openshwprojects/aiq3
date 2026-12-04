@@ -386,6 +386,10 @@ static void CG_Obituary( entityState_t *ent ) {
 		case MOD_KICKED:
 			message = "was booted by";
 			break;
+		case MOD_MG42:
+			message = "was mowed down by";
+			message2 = "'s MG42";
+			break;
 		case MOD_BFG:
 		case MOD_BFG_SPLASH:
 			message = "was blasted by";
@@ -1415,6 +1419,10 @@ void CG_EntityEvent( centity_t *cent, vec3_t position ) {
 		DEBUGNAME("EV_FIRE_WEAPON_LASTSHOT");
 		cent->akimboFire = qfalse;
 		CG_FireWeapon( cent );
+		break;
+	case EV_FIRE_WEAPON_MG42:
+		DEBUGNAME("EV_FIRE_WEAPON_MG42");
+		CG_Mg42FireEvent( cent );
 		break;
 	case EV_GRENADE_SUICIDE:
 		DEBUGNAME("EV_GRENADE_SUICIDE");

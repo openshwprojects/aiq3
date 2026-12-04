@@ -1857,6 +1857,17 @@ void Cmd_Activate_f( gentity_t *ent ) {
 		return;
 	}
 
+	// +activate while manning a mounted MG42 lets go of it
+	if ( ent->client->ps.eFlags & EF_MG42_ACTIVE ) {
+		gentity_t *gun = G_Mg42FindMountedBy( ent );
+		if ( gun ) {
+			G_Mg42Dismount( gun );
+		} else {
+			ent->client->ps.eFlags &= ~EF_MG42_ACTIVE;
+		}
+		return;
+	}
+
 	// Skip non-interactive trigger volumes (door_trigger, trigger_multiple, trigger_hurt, etc.)
 	// so the ray reaches func_invisible_user or solid buttons/doors cleanly
 	for ( step = 0 ; step < 8 ; step++ ) {
@@ -1868,6 +1879,7 @@ void Cmd_Activate_f( gentity_t *ent ) {
 		traceEnt = &g_entities[tr.entityNum];
 		if ( traceEnt->r.contents == CONTENTS_TRIGGER &&
 			 !( traceEnt->s.eType == ET_ITEM && traceEnt->item && traceEnt->item->giType == IT_CLIPBOARD ) &&
+			 traceEnt->s.eType != ET_MG42 &&
 			 ( !traceEnt->classname || Q_stricmp( traceEnt->classname, "func_invisible_user" ) != 0 ) ) {
 			if ( numUnlinked < 8 ) {
 				unlinked[numUnlinked++] = traceEnt;
@@ -1938,6 +1950,11 @@ void Cmd_Activate_f( gentity_t *ent ) {
 		return;
 	}
 	if ( !traceEnt->classname ) {
+		return;
+	}
+
+	if ( traceEnt->s.eType == ET_MG42 ) {
+		G_Mg42PlayerActivate( traceEnt, ent );
 		return;
 	}
 

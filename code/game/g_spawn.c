@@ -329,6 +329,7 @@ spawn_t	spawns[] = {
 	{"script_multiplayer", SP_script_multiplayer},
 	{"script_camera", SP_script_camera},
 
+	{"misc_mg42", SP_misc_mg42},
 	{"props_chair", SP_Props_Chair},
 	{"props_chair_hiback", SP_Props_ChairHiback},
 	{"props_chair_side", SP_Props_ChairSide},

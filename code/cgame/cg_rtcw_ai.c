@@ -1438,12 +1438,16 @@ void CG_RtcwAiCharacter( centity_t *cent ) {
 
 	{
 		qboolean hasSkinWeapon = qfalse;
-		qboolean drawRealWeapon = ( !( es->eFlags & EF_DEAD ) && es->weapon > WP_NONE ) ? qtrue : qfalse;
+		qboolean drawRealWeapon = ( !( es->eFlags & ( EF_DEAD | EF_MG42_ACTIVE ) ) && es->weapon > WP_NONE ) ? qtrue : qfalse;
 
 		for ( i = 0; i < numActiveAccs; i++ ) {
 			const refEntity_t *parentRef = !Q_stricmp( activeAccs[i].tagName, "tag_mouth" ) ? &head : upperRef;
 			qboolean isSkinWeap = !Q_stricmp( activeAccs[i].tagName, "tag_weapon" ) ? qtrue : qfalse;
 			orientation_t checkTag;
+
+			if ( isSkinWeap && ( es->eFlags & EF_MG42_ACTIVE ) ) {
+				continue;
+			}
 
 			if ( es->modelindex == RTCW_AICHAR_SUPERSOLDIER
 				&& !Q_stricmp( activeAccs[i].tagName, "tag_mouth" )

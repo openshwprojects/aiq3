@@ -1320,6 +1320,25 @@ void G_FireAiWeapon( gentity_t *ent, const vec3_t muzzleOrg, const vec3_t aimAng
 	Bullet_Fire( ent, spread * spreadScale, damage, mod );
 }
 
+/*
+===============
+G_FireMountedGun
+
+One hitscan round from a fixed emplacement (misc_mg42) on behalf of its gunner,
+so kills are credited to the player / AI manning it (iortcw Fire_Lead).
+===============
+*/
+void G_FireMountedGun( gentity_t *attacker, const vec3_t muzzleOrg, const vec3_t aimAngles, float spread, int damage, int mod ) {
+	if ( !attacker ) {
+		return;
+	}
+	s_quadFactor = 1.0f;
+	AngleVectors( aimAngles, forward, right, up );
+	VectorCopy( muzzleOrg, muzzle );
+	SnapVector( muzzle );
+	Bullet_Fire( attacker, spread, damage, mod );
+}
+
 
 #ifdef MISSIONPACK
 

@@ -1148,6 +1148,8 @@ typedef struct {
 	sfxHandle_t	grenadeBounceMetal[2];
 	sfxHandle_t	grenadeBounceWood[2];
 	qhandle_t	wolfkickModel;
+	qhandle_t	mg42FlashModel;
+	sfxHandle_t	mg42FireSound;
 	sfxHandle_t	fkickwall;
 	sfxHandle_t	fkickflesh;
 	sfxHandle_t	fkickmiss;
@@ -1550,6 +1552,13 @@ void CG_Weapon_f( void );
 void CG_WeaponBank_f( void );
 void CG_AltWeapon_f( void );
 void CG_CheckScopeMovementExit( void );
+
+//
+// cg_mg42.c
+//
+void CG_Mg42( centity_t *cent );
+void CG_Mg42FireEvent( centity_t *cent );
+qboolean CG_Mg42OffsetView( void );
 
 void CG_RegisterWeapon( int weaponNum );
 void CG_RegisterItemVisuals( int itemNum );

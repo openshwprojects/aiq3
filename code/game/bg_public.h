@@ -289,6 +289,7 @@ typedef enum {
 #define EF_MELEE_ACTIVE		0x00100000		// RTCW carrying an interactive prop (chair)
 #define EF_VIEWING_CAMERA	0x00200000		// RTCW viewing through a scripted cutscene camera
 #define EF_TAGCONNECT		0x00400000		// RTCW entity attached to a parent entity's MD3/MDC/MDS tag
+#define EF_MG42_ACTIVE		0x00800000		// RTCW player / AI manning a mounted misc_mg42 (also set on the gun)
 
 // NOTE: may not have more than 16
 typedef enum {
@@ -550,7 +551,8 @@ typedef enum {
 	EV_GRENADE_SUICIDE,		// RTCW over-cooked grenade detonating in hand
 	EV_WOLFKICK_HIT_FLESH,	// RTCW player boot kick impacting enemy flesh
 	EV_WOLFKICK_HIT_WALL,	// RTCW player boot kick impacting door/prop/wall
-	EV_WOLFKICK_MISS		// RTCW player boot kick whiffing air
+	EV_WOLFKICK_MISS,		// RTCW player boot kick whiffing air
+	EV_FIRE_WEAPON_MG42		// RTCW mounted MG42 round fired (event on the gun entity)
 
 } entity_event_t;
 
@@ -740,7 +742,8 @@ typedef enum {
 	MOD_LOPER_LEAP,
 	MOD_LOPER_GROUND,
 	MOD_ZOMBIE_HIT,
-	MOD_ZOMBIE_SPIRIT
+	MOD_ZOMBIE_SPIRIT,
+	MOD_MG42
 } meansOfDeath_t;
 
 
@@ -850,6 +853,7 @@ typedef enum {
 	ET_PROP,				// RTCW carried interactive prop (chair)
 	ET_FLAMETHROWER_CHUNK,	// RTCW server-side flame damage chunk
 	ET_AI_CHARACTER,		// RTCW skeletal / multi-part AI character
+	ET_MG42,				// RTCW mounted misc_mg42 gun (otherEntityNum = gunner)
 
 	ET_EVENTS				// any of the EV_* events can be added freestanding
 							// by setting eType to ET_EVENTS + eventNum
