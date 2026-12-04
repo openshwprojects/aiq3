@@ -616,6 +616,12 @@ typedef struct {
 
 	// zoom key & RTCW optical scopes / weapon recoil kick
 	qboolean	zoomed;
+	qboolean	binocularsHeld;
+	qboolean	zoomedBinoc;
+	int			binocZoomTime;
+	float		binocZoomFov;
+	float		binocZoomFrom;
+	float		binocLastFov;
 	int			zoomTime;
 	float		zoomSensitivity;
 	float		zoomval;
@@ -844,6 +850,7 @@ typedef struct {
 
 	qhandle_t	selectShader;
 	qhandle_t	reticleShaderSimpleQ;
+	qhandle_t	binocShaderSimpleQ;
 	qhandle_t	snooperShaderSimple;
 	qhandle_t	viewBloodShader;
 	qhandle_t	tracerShader;
@@ -1323,6 +1330,8 @@ extern	vmCvar_t		cg_ignore;
 extern	vmCvar_t		cg_simpleItems;
 extern	vmCvar_t		cg_fov;
 extern	vmCvar_t		cg_zoomFov;
+extern	vmCvar_t		cg_zoomDefaultBinoc;
+extern	vmCvar_t		cg_zoomStepBinoc;
 extern	vmCvar_t		cg_thirdPersonRange;
 extern	vmCvar_t		cg_thirdPersonAngle;
 extern	vmCvar_t		cg_thirdPerson;

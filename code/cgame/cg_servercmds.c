@@ -534,6 +534,11 @@ static void CG_MapRestart( void ) {
 	cg.levelShot = qfalse;
 
 	cg.zoomed = qfalse;
+	cg.binocularsHeld = qfalse;
+	cg.zoomedBinoc = qfalse;
+	cg.binocZoomTime = 0;
+	cg.binocZoomFov = 0.0f;
+	cg.binocLastFov = 0.0f;
 	cg.zoomTime = 0;
 	cg.zoomval = 0.0f;
 	cg.lastScopedWeapon = WP_NONE;

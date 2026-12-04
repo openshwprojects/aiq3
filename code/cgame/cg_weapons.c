@@ -2846,6 +2846,10 @@ void CG_AddViewWeapon( playerState_t *ps ) {
 	}
 
 
+	if ( ps->stats[STAT_BINOCULARS] & BINOCULARS_ACTIVE ) {
+		return;
+	}
+
 	// allow the gun to be completely removed
 	if ( !cg_drawGun.integer ) {
 		vec3_t		origin;
@@ -3277,7 +3281,7 @@ RTCW cg_useWeapsForZoom: while looking through a scope the weapon cycle keys
 ===============
 */
 static qboolean CG_ScopeWheelZoom( qboolean next ) {
-	if ( cg.zoomval <= 0.0f || !CG_IsScopeWeapon( cg.predictedPlayerState.weapon ) ) {
+	if ( !cg.zoomedBinoc && ( cg.zoomval <= 0.0f || !CG_IsScopeWeapon( cg.predictedPlayerState.weapon ) ) ) {
 		return qfalse;
 	}
 	if ( cg_useWeapsForZoom.integer == 1 ) {

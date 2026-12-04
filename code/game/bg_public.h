@@ -217,6 +217,9 @@ void Pmove (pmove_t *pmove);
 
 #define RTCW_SPRINTTIME		20000
 #define RTCW_BONUSTIME		60000
+#define RTCW_KEY_BINOCULARS	( 1 << 1 )	// RTCW SP INV_BINOCS
+#define BINOCULARS_HELD		1
+#define BINOCULARS_ACTIVE	2
 
 // player_state->stats[] indexes
 // NOTE: may not have more than 16
@@ -234,7 +237,8 @@ typedef enum {
 	STAT_RTCW_MODE,					// non-zero when running Return to Castle Wolfenstein assets
 	STAT_GRENADETIME,				// RTCW active grenade/dynamite fuse timer (msec)
 	STAT_SPRINTTIME,					// RTCW player sprint stamina pool (0..RTCW_SPRINTTIME msec)
-	STAT_KEYS						// RTCW inventory key bitmask
+	STAT_KEYS,						// RTCW inventory key bitmask
+	STAT_BINOCULARS					// BINOCULARS_HELD / BINOCULARS_ACTIVE; no eFlags ABI change
 } statIndex_t;
 
 
@@ -806,6 +810,7 @@ gitem_t	*BG_FindItemForPowerup( powerup_t pw );
 gitem_t	*BG_FindItemForHoldable( holdable_t pw );
 qboolean	BG_IsRtcwItem( int itemIndex );
 qboolean	BG_IsRtcwWeapon( int weapon );
+qboolean BG_CanUseBinoculars( const playerState_t *ps );
 qboolean	BG_IsOneHandedRtcwWeapon( int weapon );
 qboolean	BG_IsClipOnlyWeapon( int weapon );
 qboolean	BG_PlayerHasWeapon( const playerState_t *ps, int weapon );

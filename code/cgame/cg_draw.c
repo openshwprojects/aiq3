@@ -2059,6 +2059,48 @@ Render full-screen optical scopes for WP_SNIPERRIFLE, WP_SNOOPERSCOPE, and WP_FG
 with true circular 1:1 aspect ratio on 16:9 widescreen displays, plus aim-stability gauge.
 =================
 */
+static void CG_DrawBinocReticle( void ) {
+	float vidW = (float)cgs.glconfig.vidWidth;
+	float vidH = (float)cgs.glconfig.vidHeight;
+	float scale = vidH / 480.0f;
+	float x, y, w, h;
+	int i;
+	static const int ticks[7][3] = {
+		{ 188, 234, 13 }, { 234, 226, 29 }, { 274, 234, 13 },
+		{ 320, 213, 55 }, { 360, 234, 13 }, { 406, 226, 29 }, { 452, 234, 13 }
+	};
+	vec4_t black = { 0, 0, 0, 1 };
+
+	if ( 640.0f * scale > vidW ) {
+		scale = vidW / 640.0f;
+	}
+	w = 320.0f * scale;
+	h = 240.0f * scale;
+	x = ( vidW - 2.0f * w ) * 0.5f;
+	y = ( vidH - 2.0f * h ) * 0.5f;
+	if ( x > 0.0f ) {
+		CG_DrawScopeRectPx( 0, 0, x, vidH, black );
+		CG_DrawScopeRectPx( x + 2.0f * w, 0, x, vidH, black );
+	}
+	if ( y > 0.0f ) {
+		CG_DrawScopeRectPx( 0, 0, vidW, y, black );
+		CG_DrawScopeRectPx( 0, y + 2.0f * h, vidW, y, black );
+	}
+	if ( !cgs.media.binocShaderSimpleQ ) {
+		cgs.media.binocShaderSimpleQ = trap_R_RegisterShader( "gfx/misc/binocsimple_quarter" );
+	}
+	trap_R_SetColor( NULL );
+	trap_R_DrawStretchPic( x, y, w, h, 0, 0, 1, 1, cgs.media.binocShaderSimpleQ );
+	trap_R_DrawStretchPic( x + w, y, w, h, 1, 0, 0, 1, cgs.media.binocShaderSimpleQ );
+	trap_R_DrawStretchPic( x, y + h, w, h, 0, 1, 1, 0, cgs.media.binocShaderSimpleQ );
+	trap_R_DrawStretchPic( x + w, y + h, w, h, 1, 1, 0, 0, cgs.media.binocShaderSimpleQ );
+	CG_DrawScopeRectPx( x + 146.0f * scale, y + 239.0f * scale, 348.0f * scale, scale, black );
+	for ( i = 0; i < 7; i++ ) {
+		CG_DrawScopeRectPx( x + ticks[i][0] * scale, y + ticks[i][1] * scale,
+			scale, ticks[i][2] * scale, black );
+	}
+}
+
 static void CG_DrawWeapReticle( void ) {
 	int weap;
 	float vidW, vidH, lensSize, lensX, lensY, half;
@@ -2067,6 +2109,11 @@ static void CG_DrawWeapReticle( void ) {
 	float stabFrac;
 
 	if ( cg.renderingThirdPerson ) {
+		return;
+	}
+
+	if ( cg.zoomedBinoc ) {
+		CG_DrawBinocReticle();
 		return;
 	}
 
@@ -2190,7 +2237,7 @@ static void CG_DrawCrosshair(void)
 	float		x, y;
 	int			ca;
 
-	if ( !cg_drawCrosshair.integer ) {
+	if ( !cg_drawCrosshair.integer || cg.zoomedBinoc ) {
 		return;
 	}
 
@@ -2263,7 +2310,7 @@ static void CG_DrawCrosshair3D(void)
 	char rendererinfos[128];
 	refEntity_t ent;
 
-	if ( !cg_drawCrosshair.integer ) {
+	if ( !cg_drawCrosshair.integer || cg.zoomedBinoc ) {
 		return;
 	}
 
@@ -2368,7 +2415,7 @@ static void CG_DrawCrosshairNames( void ) {
 	char		*name;
 	float		w;
 
-	if ( !cg_drawCrosshair.integer ) {
+	if ( !cg_drawCrosshair.integer || cg.zoomedBinoc ) {
 		return;
 	}
 	if ( !cg_drawCrosshairNames.integer ) {

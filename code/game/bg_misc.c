@@ -1754,6 +1754,17 @@ qboolean BG_IsRtcwWeapon( int weapon ) {
 	return ( weapon >= WP_RTCW_KNIFE && weapon < WP_NUM_WEAPONS ) ? qtrue : qfalse;
 }
 
+// The original SP tests inventory, scopes, MG42 and a cooked grenade before
+// raising binoculars. Keep these conditions shared by the client and server.
+qboolean BG_CanUseBinoculars( const playerState_t *ps ) {
+	return ( ( ps->stats[STAT_KEYS] & RTCW_KEY_BINOCULARS ) &&
+		ps->pm_type == PM_NORMAL && ps->stats[STAT_HEALTH] > 0 &&
+		!( ps->eFlags & ( EF_MG42_ACTIVE | EF_VIEWING_CAMERA | EF_MELEE_ACTIVE ) ) &&
+		ps->stats[STAT_GRENADETIME] <= 0 &&
+		ps->weapon != WP_SNIPERRIFLE && ps->weapon != WP_SNOOPERSCOPE &&
+		ps->weapon != WP_FG42SCOPE ) ? qtrue : qfalse;
+}
+
 qboolean BG_IsOneHandedRtcwWeapon( int weapon ) {
 	switch ( weapon ) {
 	case WP_RTCW_KNIFE:

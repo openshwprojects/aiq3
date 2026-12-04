@@ -576,7 +576,19 @@ static void CG_OffsetFirstPersonView( void ) {
 
 //======================================================================
 
-void CG_ZoomDown_f( void ) { 
+static qboolean CG_UsesBinocularZoom( void ) {
+	return ( cg.snap && ( cg.predictedPlayerState.stats[STAT_RTCW_MODE] ||
+		( cg.predictedPlayerState.stats[STAT_KEYS] & RTCW_KEY_BINOCULARS ) ) ) ? qtrue : qfalse;
+}
+
+void CG_ZoomDown_f( void ) {
+	if ( CG_UsesBinocularZoom() ) {
+		if ( !cg.binocularsHeld ) {
+			cg.binocularsHeld = qtrue;
+			trap_SendClientCommand( "rtcw_binoculars 1" );
+		}
+		return;
+	}
 	if ( cg.zoomed ) {
 		return;
 	}
@@ -584,7 +596,12 @@ void CG_ZoomDown_f( void ) {
 	cg.zoomTime = cg.time;
 }
 
-void CG_ZoomUp_f( void ) { 
+void CG_ZoomUp_f( void ) {
+	if ( cg.binocularsHeld ) {
+		cg.binocularsHeld = qfalse;
+		trap_SendClientCommand( "rtcw_binoculars 0" );
+		return;
+	}
 	if ( !cg.zoomed ) {
 		return;
 	}
@@ -623,8 +640,35 @@ static void CG_UpdateScopeZoom( void ) {
 	}
 }
 
+static void CG_UpdateBinocularZoom( void ) {
+	qboolean active = ( ( cg.predictedPlayerState.stats[STAT_BINOCULARS] & BINOCULARS_ACTIVE ) &&
+		BG_CanUseBinoculars( &cg.predictedPlayerState ) && !cg.cameraMode ) ? qtrue : qfalse;
+
+	if ( cg.predictedPlayerState.stats[STAT_HEALTH] <= 0 ||
+		cg.predictedPlayerState.pm_type != PM_NORMAL || cg.cameraMode ) {
+		cg.zoomedBinoc = qfalse;
+		cg.binocZoomTime = 0;
+		return;
+	}
+	if ( active != cg.zoomedBinoc ) {
+		cg.zoomedBinoc = active;
+		cg.binocZoomTime = cg.time;
+		cg.binocZoomFrom = cg.binocLastFov > 0.0f ? cg.binocLastFov : Com_Clamp( 1.0f, 160.0f, cg_fov.value );
+		if ( active ) {
+			cg.binocZoomFov = Com_Clamp( 8.0f, 36.0f, cg_zoomDefaultBinoc.value );
+			cg.zoomed = qfalse;
+			cg.zoomTime = 0;
+		}
+	}
+}
+
 void CG_ZoomIn_f( void ) {
 	int weap;
+	if ( cg.zoomedBinoc ) {
+		cg.binocZoomFov = Com_Clamp( 8.0f, 36.0f, cg.binocZoomFov -
+			Com_Clamp( 1.0f, 28.0f, cg_zoomStepBinoc.value ) );
+		return;
+	}
 	if ( !cg.snap ) {
 		return;
 	}
@@ -650,6 +694,11 @@ void CG_ZoomIn_f( void ) {
 
 void CG_ZoomOut_f( void ) {
 	int weap;
+	if ( cg.zoomedBinoc ) {
+		cg.binocZoomFov = Com_Clamp( 8.0f, 36.0f, cg.binocZoomFov +
+			Com_Clamp( 1.0f, 28.0f, cg_zoomStepBinoc.value ) );
+		return;
+	}
 	if ( !cg.snap ) {
 		return;
 	}
@@ -695,6 +744,7 @@ static int CG_CalcFov( void ) {
 	int		inwater;
 
 	CG_UpdateScopeZoom();
+	CG_UpdateBinocularZoom();
 
 	if ( cg.predictedPlayerState.pm_type == PM_INTERMISSION ) {
 		// if in intermission, use a fixed value
@@ -740,6 +790,18 @@ static int CG_CalcFov( void ) {
 		}
 	}
 
+	if ( cg.zoomedBinoc || cg.binocZoomTime > 0 ) {
+		float targetFov = cg.zoomedBinoc ? cg.binocZoomFov : fov_x;
+		f = Com_Clamp( 0.0f, 1.0f, ( cg.time - cg.binocZoomTime ) / (float)ZOOM_TIME );
+		fov_x = cg.binocZoomFrom + f * ( targetFov - cg.binocZoomFrom );
+		if ( !cg.zoomedBinoc && f >= 1.0f ) {
+			cg.binocZoomTime = 0;
+		}
+	}
+
+	// Preserve the actual transition FOV before refdef is cleared next frame,
+	// excluding underwater wobble so repeated toggles cannot accumulate it.
+	cg.binocLastFov = fov_x;
 	x = cg.refdef.width / tan( fov_x / 360 * M_PI );
 	fov_y = atan2( cg.refdef.height, x );
 	fov_y = fov_y * 360 / M_PI;
@@ -762,7 +824,7 @@ static int CG_CalcFov( void ) {
 	cg.refdef.fov_x = fov_x;
 	cg.refdef.fov_y = fov_y;
 
-	if ( !cg.zoomed && cg.zoomval <= 0.0f ) {
+	if ( !cg.zoomed && cg.zoomval <= 0.0f && !cg.zoomedBinoc && !cg.binocZoomTime ) {
 		cg.zoomSensitivity = 1;
 	} else {
 		cg.zoomSensitivity = cg.refdef.fov_y / 75.0;

@@ -2326,6 +2326,22 @@ static void PM_Weapon( void ) {
 		return;		// hands are on the mounted MG42; no weapon changes or fire
 	}
 
+	if ( pm->ps->stats[STAT_BINOCULARS] & BINOCULARS_ACTIVE ) {
+		PM_CoolWeapons();
+		if ( pm->ps->weaponTime > 0 ) {
+			pm->ps->weaponTime -= pml.msec;
+			if ( pm->ps->weaponTime < 0 ) {
+				pm->ps->weaponTime = 0;
+			}
+		}
+		// Cancel an uncommitted shot/spin-up instead of firing it after lowering.
+		pm->ps->weaponDelay = 0;
+		if ( pm->ps->weaponstate == WEAPON_FIRING ) {
+			pm->ps->weaponstate = WEAPON_READY;
+		}
+		return;
+	}
+
 	if ( BG_IsRtcwWeapon( pm->ps->weapon ) ) {
 		PM_WeaponRtcw();
 		return;
@@ -2858,6 +2874,17 @@ void PmoveSingle (pmove_t *pmove) {
 		pm->ps->eFlags |= EF_TALK;
 	} else {
 		pm->ps->eFlags &= ~EF_TALK;
+	}
+
+	// RTCW binocular hold state arrives through a reliable client command. The
+	// shared movement code validates it and suppresses attacks on both sides.
+	pm->ps->stats[STAT_BINOCULARS] &= ~BINOCULARS_ACTIVE;
+	if ( pm->ps->pm_type != PM_NORMAL || pm->ps->stats[STAT_HEALTH] <= 0 ) {
+		pm->ps->stats[STAT_BINOCULARS] = 0;
+	} else if ( ( pm->ps->stats[STAT_BINOCULARS] & BINOCULARS_HELD ) &&
+		BG_CanUseBinoculars( pm->ps ) ) {
+		pm->ps->stats[STAT_BINOCULARS] |= BINOCULARS_ACTIVE;
+		pm->cmd.buttons &= ~( BUTTON_ATTACK | BUTTON_RELOAD );
 	}
 
 	// RTCW mounted MG42: the gunner is held behind the gun by the server and the

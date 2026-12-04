@@ -2229,6 +2229,19 @@ void ClientCommand( int clientNum ) {
 		return;
 	}
 
+	if ( !Q_stricmp( cmd, "rtcw_binoculars" ) ) {
+		char held[16];
+		trap_Argv( 1, held, sizeof( held ) );
+		if ( atoi( held ) && ent->client->ps.pm_type == PM_NORMAL && ent->health > 0 &&
+			( ent->client->ps.stats[STAT_RTCW_MODE] ||
+			  ( ent->client->ps.stats[STAT_KEYS] & RTCW_KEY_BINOCULARS ) ) ) {
+			ent->client->ps.stats[STAT_BINOCULARS] |= BINOCULARS_HELD;
+		} else {
+			ent->client->ps.stats[STAT_BINOCULARS] = 0;
+		}
+		return;
+	}
+
 	// ignore all other commands when at intermission
 	if (level.intermissiontime) {
 		Cmd_Say_f (ent, qfalse, qtrue);

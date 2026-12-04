@@ -1187,6 +1187,30 @@ static qboolean G_ScriptAction_FoundSecret( gentity_t *ent, char *params ) {
 	return qtrue;
 }
 
+static qboolean G_ScriptAction_GiveInventory( gentity_t *ent, char *params ) {
+	gentity_t *recipient = ent == level.playerScriptEnt ? &g_entities[0] : ent;
+	int i;
+	char *text, *name;
+
+	if ( !recipient || !recipient->inuse || !recipient->client || !params ) {
+		return qtrue;
+	}
+	text = params;
+	name = COM_ParseExt( &text, qfalse );
+	for ( i = 1; i < bg_numItems; i++ ) {
+		gitem_t *item = &bg_itemlist[i];
+		if ( !Q_stricmp( name, item->classname ) || !Q_stricmp( params, item->pickup_name ) ) {
+			if ( item->giType == IT_KEY && item->giTag >= 0 && item->giTag < 16 ) {
+				recipient->client->ps.stats[STAT_KEYS] |= 1 << item->giTag;
+				G_EnsureItemRegistered( item );
+			}
+			return qtrue;
+		}
+	}
+	G_Printf( S_COLOR_YELLOW "WARNING: giveinventory: unknown item %s\n", params );
+	return qtrue;
+}
+
 #define RTCW_PERSIST_MAGIC 0x57535052 /* 'RPSW' */
 
 typedef struct {
@@ -1202,6 +1226,7 @@ typedef struct {
 	int		holdable;
 	int		sprintTime;
 	int		noFatigue;
+	int		keys;		// appended to accept existing part047-053 campaign files
 } rtcwPersistPlayer_t;
 
 qboolean G_RtcwSavePersistant( const char *nextMap ) {
@@ -1239,6 +1264,7 @@ qboolean G_RtcwSavePersistant( const char *nextMap ) {
 	data.holdable = cl->ps.stats[STAT_HOLDABLE_ITEM];
 	data.sprintTime = cl->ps.stats[STAT_SPRINTTIME];
 	data.noFatigue = cl->ps.powerups[PW_NOFATIGUE];
+	data.keys = cl->ps.stats[STAT_KEYS];
 
 	if ( trap_FS_FOpenFile( "save/current.psw", &f, FS_WRITE ) < 0 ) {
 		G_Printf( S_COLOR_YELLOW "WARNING: G_RtcwSavePersistant: could not open save/current.psw\n" );
@@ -1273,7 +1299,7 @@ qboolean G_RtcwLoadPersistant( gentity_t *ent ) {
 	trap_Cvar_Set( "persid", "0" );
 
 	len = trap_FS_FOpenFile( "save/current.psw", &f, FS_READ );
-	if ( len < (int)sizeof( data ) ) {
+	if ( len < (int)sizeof( data ) - (int)sizeof( data.keys ) ) {
 		if ( len >= 0 && f ) {
 			trap_FS_FCloseFile( f );
 		}
@@ -1281,7 +1307,7 @@ qboolean G_RtcwLoadPersistant( gentity_t *ent ) {
 	}
 
 	memset( &data, 0, sizeof( data ) );
-	trap_FS_Read( &data, sizeof( data ), f );
+	trap_FS_Read( &data, len < (int)sizeof( data ) ? len : (int)sizeof( data ), f );
 	trap_FS_FCloseFile( f );
 
 	if ( data.magic != RTCW_PERSIST_MAGIC || data.persId != expectedPersId ) {
@@ -1304,6 +1330,7 @@ qboolean G_RtcwLoadPersistant( gentity_t *ent ) {
 	cl->ps.stats[STAT_HOLDABLE_ITEM] = data.holdable;
 	cl->ps.stats[STAT_SPRINTTIME] = ( data.sprintTime > 0 ) ? data.sprintTime : RTCW_SPRINTTIME;
 	cl->ps.powerups[PW_NOFATIGUE] = data.noFatigue;
+	cl->ps.stats[STAT_KEYS] |= data.keys & 0xffff;
 
 	if ( data.weapon > WP_NONE && data.weapon < WP_NUM_WEAPONS && BG_PlayerHasWeapon( &cl->ps, data.weapon ) ) {
 		cl->ps.weapon = data.weapon;
@@ -1574,7 +1601,7 @@ static g_script_stack_action_t gScriptActions[] = {
 	{ "takeweapon",				G_RtcwAiScriptAction_TakeWeapon },
 	{ "selectweapon",			G_RtcwAiScriptAction_SelectWeapon },
 	{ "suggestweapon",			G_RtcwAiScriptAction_SuggestWeapon },
-	{ "giveinventory",			G_ScriptAction_Noop },
+	{ "giveinventory",			G_ScriptAction_GiveInventory },
 	{ "setammo",				G_RtcwAiScriptAction_SetAmmo },
 	{ "setclip",				G_RtcwAiScriptAction_SetClip },
 	{ "setarmor",				G_RtcwAiScriptAction_SetArmor },
