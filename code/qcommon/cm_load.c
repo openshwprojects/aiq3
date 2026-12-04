@@ -87,7 +87,7 @@ void	CM_FloodAreaConnections (void);
 CMod_LoadShaders
 =================
 */
-void CMod_LoadShaders( lump_t *l ) {
+void CMod_LoadShaders( lump_t *l, int bspVersion ) {
 	dshader_t	*in, *out;
 	int			i, count;
 
@@ -109,6 +109,9 @@ void CMod_LoadShaders( lump_t *l ) {
 	for ( i=0 ; i<count ; i++, in++, out++ ) {
 		out->contentFlags = LittleLong( out->contentFlags );
 		out->surfaceFlags = LittleLong( out->surfaceFlags );
+		if ( bspVersion != BSP_VERSION_RTCW ) {
+			out->surfaceFlags &= ~SURF_LADDER;
+		}
 	}
 }
 
@@ -634,7 +637,7 @@ void CM_LoadMap( const char *name, qboolean clientload, int *checksum ) {
 	cmod_base = (byte *)buf.i;
 
 	// load into heap
-	CMod_LoadShaders( &header.lumps[LUMP_SHADERS] );
+	CMod_LoadShaders( &header.lumps[LUMP_SHADERS], header.version );
 	CMod_LoadLeafs (&header.lumps[LUMP_LEAFS]);
 	CMod_LoadLeafBrushes (&header.lumps[LUMP_LEAFBRUSHES]);
 	CMod_LoadLeafSurfaces (&header.lumps[LUMP_LEAFSURFACES]);

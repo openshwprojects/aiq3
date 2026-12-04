@@ -188,6 +188,7 @@ void G_Script_ScriptLoad( void ) {
 	level.scriptEntity = NULL;
 	level.playerScriptText = NULL;
 	level.playerScriptEnt = NULL;
+	level.scriptCameraEnt = NULL;
 	level.playerStartFired = qfalse;
 	level.cameraInterruptFired = qfalse;
 
@@ -865,33 +866,308 @@ static qboolean G_ScriptAction_Remove( gentity_t *ent, char *params ) {
 	return qtrue;
 }
 
-static qboolean G_ScriptAction_StartCam( gentity_t *ent, char *params ) {
-	(void)ent;
-	(void)params;
-	// Camera splines are skipped right now; run the level's official ESC-skip
-	// handler (`trigger camerainterrupt`) once so cutscene doors/spawns finish cleanly.
-	if ( level.playerScriptEnt && !level.cameraInterruptFired ) {
-		level.cameraInterruptFired = qtrue;
-		G_Script_ScriptEvent( level.playerScriptEnt, "trigger", "camerainterrupt" );
+static gentity_t *G_EnsureScriptCameraEnt( void ) {
+	gentity_t *cam;
+
+	if ( level.scriptCameraEnt && level.scriptCameraEnt->inuse ) {
+		return level.scriptCameraEnt;
+	}
+
+	cam = G_Spawn();
+	cam->classname = "script_camera_portal";
+	cam->scriptName = "scriptcamera";
+	cam->s.eType = ET_INVISIBLE;
+	cam->s.apos.trType = TR_STATIONARY;
+	cam->r.svFlags = SVF_NOCLIENT;
+	cam->scriptStatus.scriptEventIndex = -1;
+	level.scriptCameraEnt = cam;
+
+	if ( level.scriptEntity ) {
+		G_Script_ScriptParse( cam );
+		if ( cam->numScriptEvents > 0 ) {
+			G_Script_ScriptEvent( cam, "spawn", "" );
+		}
+	}
+	return cam;
+}
+
+static qboolean G_ReadInitialCameraOrigin( const char *camPath, vec3_t outOrigin ) {
+	static char		camBuf[16384];
+	fileHandle_t	f;
+	int				len;
+	char			*p, *tok;
+
+	len = trap_FS_FOpenFile( camPath, &f, FS_READ );
+	if ( len <= 0 || !f ) {
+		if ( f ) {
+			trap_FS_FCloseFile( f );
+		}
 		return qfalse;
 	}
+	if ( len >= (int)sizeof( camBuf ) ) {
+		len = (int)sizeof( camBuf ) - 1;
+	}
+	trap_FS_Read( camBuf, len, f );
+	camBuf[len] = '\0';
+	trap_FS_FCloseFile( f );
+
+	p = camBuf;
+	while ( 1 ) {
+		tok = COM_ParseExt( &p, qtrue );
+		if ( !tok[0] ) {
+			break;
+		}
+		if ( !strcmp( tok, "(" ) ) {
+			outOrigin[0] = atof( COM_ParseExt( &p, qfalse ) );
+			outOrigin[1] = atof( COM_ParseExt( &p, qfalse ) );
+			outOrigin[2] = atof( COM_ParseExt( &p, qfalse ) );
+			return qtrue;
+		}
+	}
+	return qfalse;
+}
+
+void G_StartPlayerCamera( gentity_t *player, const char *camName, qboolean startBlack ) {
+	char		lname[MAX_QPATH];
+	char		camPath[MAX_QPATH];
+	gentity_t	*camEnt;
+	vec3_t		initOrg;
+
+	if ( !player || !player->inuse || !player->client || !camName || !camName[0] ) {
+		return;
+	}
+
+	COM_StripExtension( camName, lname, sizeof( lname ) );
+	Com_sprintf( camPath, sizeof( camPath ), "cameras/%s.camera", lname );
+
+	if ( !G_ReadInitialCameraOrigin( camPath, initOrg ) ) {
+		if ( level.playerScriptEnt && !level.cameraInterruptFired ) {
+			level.cameraInterruptFired = qtrue;
+			G_Script_ScriptEvent( level.playerScriptEnt, "trigger", "camerainterrupt" );
+		}
+		return;
+	}
+
+	level.cameraInterruptFired = qfalse;
+	camEnt = G_EnsureScriptCameraEnt();
+	camEnt->r.svFlags |= SVF_PORTAL;
+	camEnt->r.svFlags &= ~SVF_NOCLIENT;
+	G_SetOrigin( camEnt, player->client->ps.origin );
+	VectorCopy( initOrg, player->client->cameraOrigin );
+	VectorCopy( initOrg, camEnt->s.origin2 );
+	trap_LinkEntity( camEnt );
+
+	player->client->cameraPortal = camEnt;
+	player->client->ps.eFlags |= EF_VIEWING_CAMERA;
+	player->s.eFlags |= EF_VIEWING_CAMERA;
+	player->r.svFlags &= ~SVF_NOCLIENT;
+
+	trap_SendServerCommand( (int)( player - g_entities ),
+		va( "startCam \"%s\" %d", lname, startBlack ? 1 : 0 ) );
+}
+
+void G_StopPlayerCamera( gentity_t *player, qboolean sendClientCmd ) {
+	if ( !player || !player->client ) {
+		return;
+	}
+
+	if ( player->client->cameraPortal ) {
+		gentity_t *camEnt = player->client->cameraPortal;
+		player->client->cameraPortal = NULL;
+
+		G_Script_ScriptEvent( camEnt, "stopcam", "" );
+		G_PlayerScript_Event( "stopcam", "" );
+
+		camEnt->r.svFlags &= ~SVF_PORTAL;
+		camEnt->r.svFlags |= SVF_NOCLIENT;
+		trap_UnlinkEntity( camEnt );
+	}
+
+	player->client->ps.eFlags &= ~EF_VIEWING_CAMERA;
+	player->s.eFlags &= ~EF_VIEWING_CAMERA;
+	if ( !player->client->noclip && player->client->ps.stats[STAT_HEALTH] > 0 ) {
+		player->client->ps.pm_type = PM_NORMAL;
+	}
+
+	if ( sendClientCmd ) {
+		trap_SendServerCommand( (int)( player - g_entities ), "stopCam" );
+	}
+}
+
+static qboolean G_ScriptAction_StartCam( gentity_t *ent, char *params ) {
+	char *pString, *token;
+
+	(void)ent;
+	if ( !params || !params[0] ) {
+		return qtrue;
+	}
+	pString = params;
+	token = COM_ParseExt( &pString, qfalse );
+	if ( token[0] && g_entities[0].inuse && g_entities[0].client ) {
+		G_StartPlayerCamera( &g_entities[0], token, qfalse );
+	}
+	return qtrue;
+}
+
+static qboolean G_ScriptAction_StartCamBlack( gentity_t *ent, char *params ) {
+	char *pString, *token;
+
+	(void)ent;
+	if ( !params || !params[0] ) {
+		return qtrue;
+	}
+	pString = params;
+	token = COM_ParseExt( &pString, qfalse );
+	if ( token[0] && g_entities[0].inuse && g_entities[0].client ) {
+		G_StartPlayerCamera( &g_entities[0], token, qtrue );
+	}
+	return qtrue;
+}
+
+static qboolean G_ScriptAction_StopCam( gentity_t *ent, char *params ) {
+	(void)ent;
+	(void)params;
+	if ( g_entities[0].inuse && g_entities[0].client ) {
+		G_StopPlayerCamera( &g_entities[0], qtrue );
+	}
+	return qtrue;
+}
+
+static qboolean G_ScriptAction_TagConnect( gentity_t *ent, char *params ) {
+	char		*pString, *token;
+	char		parentName[MAX_QPATH];
+	gentity_t	*parent;
+	int			len;
+
+	if ( !ent || !params || !params[0] ) {
+		return qtrue;
+	}
+
+	pString = params;
+	token = COM_Parse( &pString );
+	if ( !token[0] ) {
+		return qtrue;
+	}
+	Q_strncpyz( parentName, token, sizeof( parentName ) );
+
+	parent = G_Find( NULL, FOFS( targetname ), parentName );
+	if ( !parent ) {
+		parent = G_Find( NULL, FOFS( scriptName ), parentName );
+		if ( !parent ) {
+			G_Printf( S_COLOR_YELLOW "WARNING: attachtotag unable to find parent \"%s\"\n", parentName );
+			return qtrue;
+		}
+	}
+
+	token = COM_Parse( &pString );
+	if ( !token[0] ) {
+		return qtrue;
+	}
+
+	ent->tagParent = parent;
+	len = (int)strlen( token ) + 1;
+	ent->tagName = G_Alloc( len );
+	Q_strncpyz( ent->tagName, token, len );
+
+	G_ProcessTagConnect( ent, qtrue );
+	return qtrue;
+}
+
+static qboolean G_RtcwMusicTrackExists( const char *track, char *outPath, int outSize ) {
+	if ( !track || !track[0] ) {
+		return qfalse;
+	}
+	if ( trap_FS_FOpenFile( track, NULL, FS_READ ) > 0 ) {
+		Q_strncpyz( outPath, track, outSize );
+		return qtrue;
+	}
+	Com_sprintf( outPath, outSize, "%s.wav", track );
+	return ( trap_FS_FOpenFile( outPath, NULL, FS_READ ) > 0 ) ? qtrue : qfalse;
+}
+
+static qboolean G_ScriptAction_MusicStart( gentity_t *ent, char *params ) {
+	char *pString, *token;
+	char resolved[MAX_QPATH];
+
+	(void)ent;
+	if ( !params || !params[0] ) {
+		return qtrue;
+	}
+	pString = params;
+	token = COM_ParseExt( &pString, qfalse );
+	if ( G_RtcwMusicTrackExists( token, resolved, sizeof( resolved ) ) ) {
+		trap_SendServerCommand( -1, va( "mu_start \"%s\"", resolved ) );
+	}
+	return qtrue;
+}
+
+static qboolean G_ScriptAction_MusicPlay( gentity_t *ent, char *params ) {
+	char *pString, *token;
+	char resolved[MAX_QPATH];
+
+	(void)ent;
+	if ( !params || !params[0] ) {
+		return qtrue;
+	}
+	pString = params;
+	token = COM_ParseExt( &pString, qfalse );
+	if ( G_RtcwMusicTrackExists( token, resolved, sizeof( resolved ) ) ) {
+		trap_SendServerCommand( -1, va( "mu_play \"%s\"", resolved ) );
+	}
+	return qtrue;
+}
+
+static qboolean G_ScriptAction_MusicStop( gentity_t *ent, char *params ) {
+	(void)ent;
+	(void)params;
+	trap_SendServerCommand( -1, "mu_stop" );
+	return qtrue;
+}
+
+static qboolean G_ScriptAction_Cvar( gentity_t *ent, char *params ) {
+	char *pString, *tok;
+	char cvarName[MAX_QPATH];
+	char cvarValue[MAX_QPATH];
+
+	(void)ent;
+	if ( !params || !params[0] ) {
+		return qtrue;
+	}
+	pString = params;
+	tok = COM_ParseExt( &pString, qfalse );
+	if ( !tok[0] ) {
+		return qtrue;
+	}
+	Q_strncpyz( cvarName, tok, sizeof( cvarName ) );
+	tok = COM_ParseExt( &pString, qfalse );
+	Q_strncpyz( cvarValue, tok, sizeof( cvarValue ) );
+	trap_Cvar_Set( cvarName, cvarValue );
 	return qtrue;
 }
 
 static qboolean G_ScriptAction_ObjectiveMet( gentity_t *ent, char *params ) {
 	char *pString, *tok;
 	int num;
+	qboolean noDisplay = qfalse;
 
 	(void)ent;
 	if ( params && params[0] ) {
 		pString = params;
 		tok = COM_ParseExt( &pString, qfalse );
 		num = atoi( tok );
+		tok = COM_ParseExt( &pString, qfalse );
+		if ( tok[0] && !Q_stricmp( tok, "nodisplay" ) ) {
+			noDisplay = qtrue;
+		}
 		if ( num >= 1 && num <= 16 && level.playerScriptEnt ) {
 			int bit = ( 1 << ( num - 1 ) );
 			if ( !( level.playerScriptEnt->count & bit ) ) {
 				level.playerScriptEnt->count |= bit;
-				trap_SendServerCommand( -1, va( "print \"^2Objective #%d Accomplished!\n\"", num ) );
+				trap_Cvar_Set( va( "g_objective%d", num ), "1" );
+				if ( !noDisplay ) {
+					trap_Cvar_Set( "cg_youGotMail", "2" );
+					trap_SendServerCommand( -1, va( "print \"^2Objective #%d Accomplished!\n\"", num ) );
+				}
 			}
 		}
 	}
@@ -901,6 +1177,7 @@ static qboolean G_ScriptAction_ObjectiveMet( gentity_t *ent, char *params ) {
 static qboolean G_ScriptAction_FoundSecret( gentity_t *ent, char *params ) {
 	(void)ent;
 	(void)params;
+	level.numSecretsFound++;
 	trap_SendServerCommand( -1, "cp \"You found a Secret Area!\n\"" );
 	trap_SendServerCommand( -1, "print \"^3You found a Secret Area!\n\"" );
 	return qtrue;
@@ -919,6 +1196,8 @@ typedef struct {
 	int		ammo[MAX_WEAPONS];
 	int		ammoclip[MAX_WEAPONS];
 	int		holdable;
+	int		sprintTime;
+	int		noFatigue;
 } rtcwPersistPlayer_t;
 
 qboolean G_RtcwSavePersistant( const char *nextMap ) {
@@ -954,6 +1233,8 @@ qboolean G_RtcwSavePersistant( const char *nextMap ) {
 	memcpy( data.ammo, cl->ps.ammo, sizeof( data.ammo ) );
 	memcpy( data.ammoclip, cl->ps.ammoclip, sizeof( data.ammoclip ) );
 	data.holdable = cl->ps.stats[STAT_HOLDABLE_ITEM];
+	data.sprintTime = cl->ps.stats[STAT_SPRINTTIME];
+	data.noFatigue = cl->ps.powerups[PW_NOFATIGUE];
 
 	if ( trap_FS_FOpenFile( "save/current.psw", &f, FS_WRITE ) < 0 ) {
 		G_Printf( S_COLOR_YELLOW "WARNING: G_RtcwSavePersistant: could not open save/current.psw\n" );
@@ -1016,6 +1297,8 @@ qboolean G_RtcwLoadPersistant( gentity_t *ent ) {
 	memcpy( cl->ps.ammo, data.ammo, sizeof( cl->ps.ammo ) );
 	memcpy( cl->ps.ammoclip, data.ammoclip, sizeof( cl->ps.ammoclip ) );
 	cl->ps.stats[STAT_HOLDABLE_ITEM] = data.holdable;
+	cl->ps.stats[STAT_SPRINTTIME] = ( data.sprintTime > 0 ) ? data.sprintTime : RTCW_SPRINTTIME;
+	cl->ps.powerups[PW_NOFATIGUE] = data.noFatigue;
 
 	if ( data.weapon > WP_NONE && data.weapon < WP_NUM_WEAPONS && BG_PlayerHasWeapon( &cl->ps, data.weapon ) ) {
 		cl->ps.weapon = data.weapon;
@@ -1224,16 +1507,17 @@ static g_script_stack_action_t gScriptActions[] = {
 	{ "sethealth",				G_ScriptAction_SetHealth },
 	{ "remove",					G_ScriptAction_Remove },
 	{ "startcam",				G_ScriptAction_StartCam },
-	{ "startcamblack",			G_ScriptAction_StartCam },
-	{ "stopcam",				G_ScriptAction_Noop },
-	{ "attachtotag",			G_ScriptAction_Noop },
+	{ "startcamblack",			G_ScriptAction_StartCamBlack },
+	{ "stopcam",				G_ScriptAction_StopCam },
+	{ "stopcamblack",			G_ScriptAction_StopCam },
+	{ "attachtotag",			G_ScriptAction_TagConnect },
 	{ "missionfailed",			G_ScriptAction_Noop },
 	{ "missionsuccess",			G_ScriptAction_ObjectiveMet },
 	{ "objectivemet",			G_ScriptAction_ObjectiveMet },
 	{ "objectivesneeded",		G_ScriptAction_ObjectivesNeeded },
 	{ "foundsecret",			G_ScriptAction_FoundSecret },
 	{ "abort_if_loadgame",		G_ScriptAction_Noop },
-	{ "cvar",					G_ScriptAction_Noop },
+	{ "cvar",					G_ScriptAction_Cvar },
 	{ "giveweapon",				G_RtcwAiScriptAction_GiveWeapon },
 	{ "takeweapon",				G_RtcwAiScriptAction_TakeWeapon },
 	{ "selectweapon",			G_RtcwAiScriptAction_SelectWeapon },
@@ -1262,11 +1546,11 @@ static g_script_stack_action_t gScriptActions[] = {
 	{ "wm_endround",			G_ScriptAction_EndRound },
 	{ "changelevel",			G_ScriptAction_ChangeLevel },
 	{ "teleport",				G_RtcwAiScriptAction_Teleport },
-	{ "mu_start",				G_ScriptAction_Noop },
-	{ "mu_play",				G_ScriptAction_Noop },
-	{ "mu_stop",				G_ScriptAction_Noop },
+	{ "mu_start",				G_ScriptAction_MusicStart },
+	{ "mu_play",				G_ScriptAction_MusicPlay },
+	{ "mu_stop",				G_ScriptAction_MusicStop },
 	{ "mu_fade",				G_ScriptAction_Noop },
-	{ "mu_queue",				G_ScriptAction_Noop },
+	{ "mu_queue",				G_ScriptAction_MusicStart },
 	{ NULL,						NULL }
 };
 
@@ -1691,6 +1975,10 @@ static void script_mover_die( gentity_t *self, gentity_t *inflictor, gentity_t *
 		case MOD_GRENADE_SPLASH:
 		case MOD_ROCKET:
 		case MOD_ROCKET_SPLASH:
+		case MOD_PANZERFAUST:
+		case MOD_PANZERFAUST_SPLASH:
+		case MOD_DYNAMITE:
+		case MOD_DYNAMITE_SPLASH:
 			break;
 		default:
 			self->health += damage;

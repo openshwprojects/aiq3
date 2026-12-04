@@ -53,6 +53,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define FL_FORCE_GESTURE		0x00008000	// force gesture on client
 #define FL_TOGGLE				0x00010000	// mover waits in both start and end states for trigger
 #define FL_DOORNOISE			0x00020000	// rotating door always plays full open/close sound
+#define FL_KICKACTIVATE			0x00040000	// RTCW door/trigger breached with +kick
 
 // movers are things like doors, plats, buttons, etc
 typedef enum {
@@ -280,6 +281,8 @@ struct gentity_s {
 	int					end_size;
 	char				*spawnitem;
 	char				*targetdeath;
+	gentity_t			*tagParent;
+	char				*tagName;
 };
 
 
@@ -369,6 +372,9 @@ struct gclient_s {
 
 	qboolean	noclip;
 
+	gentity_t	*cameraPortal;		// RTCW active cutscene camera portal entity
+	vec3_t		cameraOrigin;		// RTCW active cutscene camera PVS origin
+
 	int			lastCmdTime;		// level.time of last usercmd_t, for EF_CONNECTION
 									// we can't just use pers.lastCommand.time, because
 									// of the g_sycronousclients case
@@ -410,6 +416,7 @@ struct gclient_s {
 	gentity_t	*hook;				// grapple hook if out
 
 	int			switchTeamTime;		// time the player switched teams
+	int			wolfKickTimer;		// RTCW level.time when next +kick is allowed
 
 	// timeResidual is used to handle events that happen every second
 	// like health / armor countdowns and regeneration
@@ -423,6 +430,7 @@ struct gclient_s {
 #endif
 
 	char		*areabits;
+	int			fireEventParm;		// latched fuse ticks from EV_FIRE_WEAPON
 };
 
 
@@ -518,10 +526,15 @@ typedef struct {
 	char		*scriptEntity;
 	char		*playerScriptText;
 	gentity_t	*playerScriptEnt;
+	gentity_t	*scriptCameraEnt;
 	qboolean	playerStartFired;
 	qboolean	cameraInterruptFired;
 	int			dlightStartTime;
 	int			numObjectives;
+	int			numSecrets;
+	int			numSecretsFound;
+	int			numTreasure;
+	int			numTreasureFound;
 	int			nextObjectiveWarnTime;
 	qboolean	playerUsedTeleportCheat;
 	qboolean	persistantChecked;
@@ -642,6 +655,7 @@ void G_RunMissile( gentity_t *ent );
 
 gentity_t *fire_plasma (gentity_t *self, vec3_t start, vec3_t aimdir);
 gentity_t *fire_grenade (gentity_t *self, vec3_t start, vec3_t aimdir);
+gentity_t *fire_rtcw_grenade( gentity_t *self, vec3_t start, vec3_t dir, int grenadeWPID, int fuseMs );
 gentity_t *fire_rocket (gentity_t *self, vec3_t start, vec3_t dir);
 gentity_t *fire_bfg (gentity_t *self, vec3_t start, vec3_t dir);
 gentity_t *fire_grapple (gentity_t *self, vec3_t start, vec3_t dir);
@@ -749,6 +763,7 @@ void G_StartKamikaze( gentity_t *ent );
 //
 void DeathmatchScoreboardMessage( gentity_t *ent );
 qboolean CheatsOk( gentity_t *ent );
+int Cmd_WolfKick_f( gentity_t *ent );
 
 //
 // g_spawn.c / g_rtcw_ai.c
@@ -757,6 +772,7 @@ qboolean G_CallSpawn( gentity_t *ent );
 void Cmd_Spawn_f( gentity_t *ent );
 void Cmd_SpawnFriend_f( gentity_t *ent );
 void Cmd_SpawnClear_f( gentity_t *ent );
+void Cmd_RtcwMoveSpeeds_f( gentity_t *ent );
 
 //
 // g_main.c
@@ -1119,12 +1135,19 @@ void	trap_SnapVector( float *v );
 
 // g_props.c interactive prop helpers
 qboolean G_ThrowChair( gentity_t *ent, vec3_t dir, qboolean force );
+void G_ProcessTagConnect( gentity_t *ent, qboolean clearAngles );
 
 // g_rtcw_ai.c RTCW AI characters, .ai mission scripting & smart /spawn
 void G_InitRtcwAiSystem( void );
+void G_RtcwClearAiState( gentity_t *ent );
+void G_StartPlayerCamera( gentity_t *player, const char *camName, qboolean startBlack );
+void G_StopPlayerCamera( gentity_t *player, qboolean sendClientCmd );
 void G_RunRtcwAiCharacter( gentity_t *ent );
 void G_RtcwAiApplyKnockback( gentity_t *targ, const vec3_t dir, int knockback );
 void G_RtcwAiRecordHitInfo( gentity_t *targ, const vec3_t point, int mod );
+void G_RtcwAiUpdateArmorDamage( gentity_t *targ );
+qboolean G_RtcwAiIsFlameVulnerable( const gentity_t *targ );
+void G_RtcwLaunchAiCharacter( gentity_t *aiEnt, const vec3_t velocity );
 qboolean G_IsRtcwFriendlyAi( const gentity_t *ent );
 void G_RtcwNotifyPlayerGunshot( gentity_t *player );
 void G_RtcwAiScriptEventByName( const char *name, const char *eventStr, const char *params );
@@ -1160,5 +1183,6 @@ const char *G_Script_GetAiScriptBuffer( void );
 void Cmd_Spawn_f( gentity_t *ent );
 void Cmd_SpawnFriend_f( gentity_t *ent );
 void Cmd_SpawnClear_f( gentity_t *ent );
+void Cmd_RtcwMoveSpeeds_f( gentity_t *ent );
 
 

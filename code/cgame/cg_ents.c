@@ -58,6 +58,7 @@ void CG_PositionEntityOnTag( refEntity_t *entity, const refEntity_t *parent,
 	// had to cast away the const to avoid compiler problems...
 	MatrixMultiply( lerped.axis, ((refEntity_t *)parent)->axis, entity->axis );
 	entity->backlerp = parent->backlerp;
+	entity->nonNormalizedAxes = parent->nonNormalizedAxes;
 }
 
 
@@ -95,6 +96,7 @@ void CG_PositionRotatedEntityOnTag( refEntity_t *entity, const refEntity_t *pare
 	// had to cast away the const to avoid compiler problems...
 	MatrixMultiply( entity->axis, lerped.axis, tempAxis );
 	MatrixMultiply( tempAxis, ((refEntity_t *)parent)->axis, entity->axis );
+	entity->nonNormalizedAxes = parent->nonNormalizedAxes;
 }
 
 
@@ -227,6 +229,7 @@ static void CG_General( centity_t *cent ) {
 
 	// add to refresh list
 	trap_R_AddRefEntityToScene (&ent);
+	cent->refEnt = ent;
 }
 
 /*
@@ -730,6 +733,7 @@ static void CG_Mover( centity_t *cent ) {
 	// add to refresh list
 	if ( !( cgs.isRtcw && s1->solid == SOLID_BMODEL && s1->modelindex2 ) ) {
 		trap_R_AddRefEntityToScene(&ent);
+		cent->refEnt = ent;
 	}
 
 	// add the secondary model
@@ -738,13 +742,15 @@ static void CG_Mover( centity_t *cent ) {
 		ent.frame = s1->frame;
 		ent.oldframe = s1->frame;
 		ent.backlerp = 0;
-		if ( cgs.isRtcw && cent->interpolate && cent->nextState.frame > s1->frame ) {
+		if ( ( cgs.isRtcw || ( s1->eFlags & EF_TAGCONNECT ) ) && cent->interpolate
+			&& ( cent->nextState.frame > s1->frame || ( cent->nextState.frame == 0 && s1->frame > 0 ) ) ) {
 			ent.frame = cent->nextState.frame;
 			ent.oldframe = s1->frame;
 			ent.backlerp = 1.0f - cg.frameInterpolation;
 		}
 		ent.hModel = cgs.gameModels[s1->modelindex2];
 		trap_R_AddRefEntityToScene(&ent);
+		cent->refEnt = ent;
 	}
 
 }
@@ -1403,22 +1409,12 @@ static void CG_Prop( centity_t *cent ) {
 
 /*
 ===============
-CG_AddCEntity
+CG_ProcessEntity
 
+Dispatches entity rendering after position/angle setup.
 ===============
 */
-static void CG_AddCEntity( centity_t *cent ) {
-	// event-only entities will have been dealt with already
-	if ( cent->currentState.eType >= ET_EVENTS ) {
-		return;
-	}
-
-	// calculate the current origin
-	CG_CalcEntityLerpPositions( cent );
-
-	// add automatic effects
-	CG_EntityEffects( cent );
-
+static void CG_ProcessEntity( centity_t *cent ) {
 	switch ( cent->currentState.eType ) {
 	default:
 		CG_Error( "Bad entity type: %i", cent->currentState.eType );
@@ -1474,6 +1470,115 @@ static void CG_AddCEntity( centity_t *cent ) {
 
 /*
 ===============
+CG_AddCEntity
+
+===============
+*/
+static void CG_AddCEntity( centity_t *cent ) {
+	// event-only entities will have been dealt with already
+	if ( cent->currentState.eType >= ET_EVENTS ) {
+		return;
+	}
+
+	cent->processedFrame = cg.clientFrame;
+
+	// calculate the current origin
+	CG_CalcEntityLerpPositions( cent );
+
+	// add automatic effects
+	CG_EntityEffects( cent );
+
+	CG_ProcessEntity( cent );
+}
+
+/*
+==================
+CG_AddEntityToTag
+
+Positions a tag-connected child entity (EF_TAGCONNECT) onto its parent's tag,
+supporting recursive multi-part chains and local child steering/door angles.
+==================
+*/
+static void CG_AddEntityToTag( centity_t *cent ) {
+	entityState_t	*s1;
+	centity_t		*centParent;
+	entityState_t	*sParent;
+	refEntity_t		ent;
+	char			*cs, *token;
+	char			tagName[MAX_QPATH];
+	int				i, pi;
+	vec3_t			ang;
+
+	if ( cent->currentState.eType >= ET_EVENTS ) {
+		return;
+	}
+	if ( cent->processedFrame == cg.clientFrame ) {
+		return;
+	}
+
+	CG_CalcEntityLerpPositions( cent );
+	s1 = &cent->currentState;
+
+	sParent = NULL;
+	centParent = NULL;
+	tagName[0] = '\0';
+
+	for ( i = CS_TAGCONNECTS + 1; i < CS_TAGCONNECTS + MAX_TAGCONNECTS; i++ ) {
+		cs = (char *)CG_ConfigString( i );
+		token = COM_Parse( &cs );
+		if ( !token[0] ) {
+			break;
+		}
+		if ( atoi( token ) == s1->number ) {
+			token = COM_Parse( &cs );
+			if ( !token[0] ) {
+				return;
+			}
+			pi = atoi( token );
+			if ( pi < 0 || pi >= MAX_GENTITIES ) {
+				return;
+			}
+			centParent = &cg_entities[pi];
+			sParent = &centParent->currentState;
+			token = COM_Parse( &cs );
+			if ( !token[0] ) {
+				return;
+			}
+			Q_strncpyz( tagName, token, sizeof( tagName ) );
+			break;
+		}
+	}
+
+	if ( !sParent || !centParent || !centParent->currentValid ) {
+		return;
+	}
+
+	if ( centParent->processedFrame != cg.clientFrame ) {
+		if ( sParent->eFlags & EF_TAGCONNECT ) {
+			CG_AddEntityToTag( centParent );
+		}
+	}
+
+	if ( centParent->processedFrame != cg.clientFrame ) {
+		return;
+	}
+
+	cent->processedFrame = cg.clientFrame;
+
+	memset( &ent, 0, sizeof( ent ) );
+	AnglesToAxis( vec3_origin, ent.axis );
+	CG_PositionEntityOnTag( &ent, &centParent->refEnt, centParent->refEnt.hModel, tagName );
+
+	VectorCopy( ent.origin, cent->lerpOrigin );
+	AxisToAngles( ent.axis, ang );
+	VectorAdd( cent->lerpAngles, ang, cent->lerpAngles );
+
+	CG_EntityEffects( cent );
+	CG_ProcessEntity( cent );
+}
+
+/*
+===============
 CG_AddPacketEntities
 
 ===============
@@ -1518,10 +1623,20 @@ void CG_AddPacketEntities( void ) {
 	// lerp the non-predicted value for lightning gun origins
 	CG_CalcEntityLerpPositions( &cg_entities[ cg.snap->ps.clientNum ] );
 
-	// add each entity sent over by the server
+	// pass 1: non tag-connected entities
 	for ( num = 0 ; num < cg.snap->numEntities ; num++ ) {
 		cent = &cg_entities[ cg.snap->entities[ num ].number ];
-		CG_AddCEntity( cent );
+		if ( !( cent->currentState.eFlags & EF_TAGCONNECT ) ) {
+			CG_AddCEntity( cent );
+		}
+	}
+
+	// pass 2: tag-connected child entities
+	for ( num = 0 ; num < cg.snap->numEntities ; num++ ) {
+		cent = &cg_entities[ cg.snap->entities[ num ].number ];
+		if ( cent->currentState.eFlags & EF_TAGCONNECT ) {
+			CG_AddEntityToTag( cent );
+		}
 	}
 }
 

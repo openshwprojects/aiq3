@@ -3106,7 +3106,7 @@ static void ScanAndLoadShaderFiles( void )
 	}
 
 	// build single large buffer (with headroom for auto-closed braces in legacy .shader files)
-	s_shaderText = ri.Hunk_Alloc( sum + numShaderFiles * 64 + 16, h_low );
+	s_shaderText = ri.Hunk_Alloc( sum + numShaderFiles * 64 + 512, h_low );
 	s_shaderText[ 0 ] = '\0';
 	textEnd = s_shaderText;
  
@@ -3124,12 +3124,16 @@ static void ScanAndLoadShaderFiles( void )
 			filename,
 			buffers[i],
 			textEnd,
-			(int)( ( s_shaderText + sum + numShaderFiles * 64 + 16 ) - textEnd ) );
+			(int)( ( s_shaderText + sum + numShaderFiles * 64 + 512 ) - textEnd ) );
 		textEnd += sanitizedLen;
 		*textEnd++ = '\n';
 		*textEnd = '\0';
 		ri.FS_FreeFile( buffers[i] );
 	}
+
+	textEnd += R_AppendCrossGameShaderAliases(
+		textEnd,
+		(int)( ( s_shaderText + sum + numShaderFiles * 64 + 512 ) - textEnd ) );
 
 	COM_Compress( s_shaderText );
 

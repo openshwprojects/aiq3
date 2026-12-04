@@ -696,3 +696,50 @@ int DebugLine(vec3_t start, vec3_t end, int color) {
 
 	return trap_DebugPolygonCreate(color, 4, points);
 }
+
+/*
+==================
+G_ProcessTagConnect
+
+Registers or updates an entity's tag attachment in CS_TAGCONNECTS and marks EF_TAGCONNECT.
+==================
+*/
+void G_ProcessTagConnect( gentity_t *ent, qboolean clearAngles ) {
+	int		i;
+	char	s[MAX_STRING_CHARS];
+	char	entry[MAX_QPATH + 32];
+
+	if ( !ent || !ent->tagName || !ent->tagName[0] || !ent->tagParent ) {
+		return;
+	}
+
+	Com_sprintf( entry, sizeof( entry ), "%i %i %s", ent->s.number, ent->tagParent->s.number, ent->tagName );
+
+	for ( i = 1; i < MAX_TAGCONNECTS; i++ ) {
+		trap_GetConfigstring( CS_TAGCONNECTS + i, s, sizeof( s ) );
+		if ( !s[0] ) {
+			trap_SetConfigstring( CS_TAGCONNECTS + i, entry );
+			break;
+		}
+		if ( atoi( s ) == ent->s.number ) {
+			trap_SetConfigstring( CS_TAGCONNECTS + i, entry );
+			break;
+		}
+	}
+	if ( i >= MAX_TAGCONNECTS ) {
+		G_Printf( S_COLOR_YELLOW "WARNING: G_ProcessTagConnect: MAX_TAGCONNECTS (%d) exceeded\n", MAX_TAGCONNECTS );
+		return;
+	}
+
+	ent->s.eFlags |= EF_TAGCONNECT;
+
+	if ( clearAngles ) {
+		VectorClear( ent->s.angles );
+		VectorCopy( ent->s.angles, ent->s.apos.trBase );
+		ent->s.apos.trTime = level.time;
+		ent->s.apos.trDuration = 0;
+		ent->s.apos.trType = TR_STATIONARY;
+		VectorClear( ent->s.apos.trDelta );
+		VectorClear( ent->r.currentAngles );
+	}
+}

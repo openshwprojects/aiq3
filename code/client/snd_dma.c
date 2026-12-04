@@ -814,8 +814,8 @@ void S_Base_AddLoopingSound( int entityNum, const vec3_t origin, const vec3_t ve
 		S_memoryLoad(sfx);
 	}
 
-	if ( !sfx->soundLength ) {
-		Com_Error( ERR_DROP, "%s has length 0", sfx->soundName );
+	if ( sfx->defaultSound || !sfx->soundLength ) {
+		return;
 	}
 
 	VectorCopy( origin, loopSounds[entityNum].origin );
@@ -877,8 +877,8 @@ void S_Base_AddRealLoopingSound( int entityNum, const vec3_t origin, const vec3_
 		S_memoryLoad(sfx);
 	}
 
-	if ( !sfx->soundLength ) {
-		Com_Error( ERR_DROP, "%s has length 0", sfx->soundName );
+	if ( sfx->defaultSound || !sfx->soundLength ) {
+		return;
 	}
 	VectorCopy( origin, loopSounds[entityNum].origin );
 	VectorCopy( velocity, loopSounds[entityNum].velocity );

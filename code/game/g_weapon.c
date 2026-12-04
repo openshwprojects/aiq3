@@ -1092,8 +1092,57 @@ void FireWeapon( gentity_t *ent ) {
 		case WP_RTCW_GRENADE:
 		case WP_RTCW_PINEAPPLE:
 		case WP_RTCW_DYNAMITE:
-			CalcMuzzlePointOrigin( ent, ent->client->oldOrigin, forward, right, up, muzzle );
-			weapon_grenadelauncher_fire( ent );
+			{
+				vec3_t tossDir, tossPos, viewPos;
+				trace_t tr;
+				float upAngle;
+				qboolean underhand = ( ent->client->ps.viewangles[PITCH] > 0.0f ) ? qtrue : qfalse;
+
+				CalcMuzzlePointOrigin( ent, ent->client->oldOrigin, forward, right, up, muzzle );
+				VectorCopy( forward, tossDir );
+				if ( underhand ) {
+					tossDir[2] = 0.0f;
+				} else {
+					tossDir[2] += 0.2f;
+				}
+				VectorNormalize( tossDir );
+
+				upAngle = -ent->client->ps.viewangles[PITCH];
+				if ( upAngle > 50.0f ) {
+					upAngle = 50.0f;
+				} else if ( upAngle < -50.0f ) {
+					upAngle = -50.0f;
+				}
+				upAngle = ( upAngle / 100.0f ) + 0.5f;
+				if ( upAngle < 0.1f ) {
+					upAngle = 0.1f;
+				}
+
+				if ( ent->s.weapon == WP_RTCW_GRENADE ) {
+					upAngle *= 800.0f;
+				} else if ( ent->s.weapon == WP_RTCW_PINEAPPLE ) {
+					upAngle *= 600.0f;
+				} else {
+					upAngle *= 400.0f;
+				}
+
+				VectorCopy( muzzle, tossPos );
+				if ( underhand ) {
+					VectorMA( muzzle, 15.0f, tossDir, tossPos );
+					tossPos[2] -= 24.0f;
+					upAngle *= 1.3f;
+				}
+				VectorScale( tossDir, upAngle, tossDir );
+
+				VectorCopy( ent->client->ps.origin, viewPos );
+				viewPos[2] += ent->client->ps.viewheight;
+				trap_Trace( &tr, viewPos, NULL, NULL, tossPos, ent->s.number, MASK_SHOT );
+				if ( tr.fraction < 1.0f ) {
+					VectorCopy( tr.endpos, tossPos );
+				}
+
+				fire_rtcw_grenade( ent, tossPos, tossDir, ent->s.weapon, ent->client->fireEventParm * 50 );
+			}
 			return;
 		case WP_FLAMETHROWER:
 			{

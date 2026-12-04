@@ -285,6 +285,17 @@ static void IN_ReloadOnce( void ) {
 	in_buttons[12].wasPressed = qtrue;
 }
 
+static void IN_WolfKickOnce( void ) {
+	in_buttons[15].wasPressed = qtrue;
+}
+
+static void IN_Notebook( void ) {
+	if ( clc.state == CA_ACTIVE && !clc.demoplaying ) {
+		Cvar_Set( "cg_youGotMail", "0" );
+		Cbuf_InsertText( "ui_notebook\n" );
+	}
+}
+
 
 //==========================================================================
 
@@ -544,7 +555,7 @@ void CL_CmdButtons( usercmd_t *cmd ) {
 	// send a button bit even if the key was pressed and released in
 	// less than a frame
 	//	
-	for (i = 0 ; i < 15 ; i++) {
+	for (i = 0 ; i < 16 ; i++) {
 		if ( in_buttons[i].active || in_buttons[i].wasPressed ) {
 			cmd->buttons |= 1 << i;
 		}
@@ -1007,6 +1018,8 @@ void CL_InitInput( void ) {
 	Cmd_AddCommand ("-button13", IN_Button13Up);
 	Cmd_AddCommand ("+button14", IN_Button14Down);
 	Cmd_AddCommand ("-button14", IN_Button14Up);
+	Cmd_AddCommand ("+button15", IN_Button15Down);
+	Cmd_AddCommand ("-button15", IN_Button15Up);
 	Cmd_AddCommand ("+mlook", IN_MLookDown);
 	Cmd_AddCommand ("-mlook", IN_MLookUp);
 	Cmd_AddCommand ("+activate", IN_ActivateDown);
@@ -1014,6 +1027,12 @@ void CL_InitInput( void ) {
 	Cmd_AddCommand ("+reload", IN_Button12Down);
 	Cmd_AddCommand ("-reload", IN_Button12Up);
 	Cmd_AddCommand ("reload", IN_ReloadOnce);
+	Cmd_AddCommand ("+sprint", IN_Button14Down);
+	Cmd_AddCommand ("-sprint", IN_Button14Up);
+	Cmd_AddCommand ("+kick", IN_Button15Down);
+	Cmd_AddCommand ("-kick", IN_Button15Up);
+	Cmd_AddCommand ("wolfkick", IN_WolfKickOnce);
+	Cmd_AddCommand ("notebook", IN_Notebook);
 
 #ifdef USE_VOIP
 	Cmd_AddCommand ("+voiprecord", IN_VoipRecordDown);
@@ -1091,6 +1110,8 @@ void CL_ShutdownInput(void)
 	Cmd_RemoveCommand("-button13");
 	Cmd_RemoveCommand("+button14");
 	Cmd_RemoveCommand("-button14");
+	Cmd_RemoveCommand("+button15");
+	Cmd_RemoveCommand("-button15");
 	Cmd_RemoveCommand("+mlook");
 	Cmd_RemoveCommand("-mlook");
 	Cmd_RemoveCommand("+activate");
@@ -1098,6 +1119,12 @@ void CL_ShutdownInput(void)
 	Cmd_RemoveCommand("+reload");
 	Cmd_RemoveCommand("-reload");
 	Cmd_RemoveCommand("reload");
+	Cmd_RemoveCommand("+sprint");
+	Cmd_RemoveCommand("-sprint");
+	Cmd_RemoveCommand("+kick");
+	Cmd_RemoveCommand("-kick");
+	Cmd_RemoveCommand("wolfkick");
+	Cmd_RemoveCommand("notebook");
 
 #ifdef USE_VOIP
 	Cmd_RemoveCommand("+voiprecord");

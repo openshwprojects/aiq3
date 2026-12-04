@@ -1188,9 +1188,10 @@ void ClientSpawn(gentity_t *ent) {
 		client->ps.ammo[WP_GRAPPLING_HOOK] = -1;
 	}
 
-	// health will count down towards max_health in Q3; RTCW starts at max_health (100)
+	// health will count down towards max_health in Q3; RTCW starts at max_health (100) and full stamina
 	if ( G_IsRtcwArchive() ) {
 		ent->health = client->ps.stats[STAT_HEALTH] = client->ps.stats[STAT_MAX_HEALTH];
+		client->ps.stats[STAT_SPRINTTIME] = RTCW_SPRINTTIME;
 		if ( index == 0 && !level.persistantChecked ) {
 			level.persistantChecked = qtrue;
 			if ( G_RtcwLoadPersistant( ent ) ) {

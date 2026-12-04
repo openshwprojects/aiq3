@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // cg_view.c -- setup all the parameters (position, angle, etc)
 // for a 3D rendering
 #include "cg_local.h"
+#include "cg_camera.h"
 
 
 /*
@@ -185,28 +186,31 @@ Sets the coordinates of the rendered window
 =================
 */
 static void CG_CalcVrect (void) {
-	int		size;
+	int		xsize, ysize;
 
 	// the intermission should allways be full screen
 	if ( cg.snap->ps.pm_type == PM_INTERMISSION ) {
-		size = 100;
+		xsize = ysize = 100;
 	} else {
 		// bound normal viewsize
 		if (cg_viewsize.integer < 30) {
 			trap_Cvar_Set ("cg_viewsize","30");
-			size = 30;
+			xsize = ysize = 30;
 		} else if (cg_viewsize.integer > 100) {
 			trap_Cvar_Set ("cg_viewsize","100");
-			size = 100;
+			xsize = ysize = 100;
 		} else {
-			size = cg_viewsize.integer;
+			xsize = ysize = cg_viewsize.integer;
 		}
 
 	}
-	cg.refdef.width = cgs.glconfig.vidWidth*size/100;
+	if ( cg.letterbox || cg_letterbox.integer ) {
+		ysize = ( ysize * 85 ) / 100;
+	}
+	cg.refdef.width = cgs.glconfig.vidWidth*xsize/100;
 	cg.refdef.width &= ~1;
 
-	cg.refdef.height = cgs.glconfig.vidHeight*size/100;
+	cg.refdef.height = cgs.glconfig.vidHeight*ysize/100;
 	cg.refdef.height &= ~1;
 
 	cg.refdef.x = (cgs.glconfig.vidWidth - cg.refdef.width)/2;
@@ -842,20 +846,48 @@ static int CG_CalcViewValues( void ) {
 	CG_CalcVrect();
 
 	ps = &cg.predictedPlayerState;
-/*
-	if (cg.cameraMode) {
+
+	if ( cg.cameraMode ) {
 		vec3_t origin, angles;
-		if (trap_getCameraInfo(cg.time, &origin, &angles)) {
-			VectorCopy(origin, cg.refdef.vieworg);
-			angles[ROLL] = 0;
-			VectorCopy(angles, cg.refdefViewAngles);
+		float fov = 90.0f;
+		float x;
+
+		VectorCopy( cg.refdef.vieworg, origin );
+		if ( CG_GetCameraInfo( cg.time, origin, angles, &fov ) ) {
+			VectorCopy( origin, cg.refdef.vieworg );
+			angles[ROLL] = 0.0f;
+			VectorCopy( angles, cg.refdefViewAngles );
 			AnglesToAxis( cg.refdefViewAngles, cg.refdef.viewaxis );
-			return CG_CalcFov();
+
+			if ( fov < 1.0f ) {
+				fov = 1.0f;
+			} else if ( fov > 160.0f ) {
+				fov = 160.0f;
+			}
+			/* Hor+ widescreen scaling matching iortcw cg_fixedAspect so 4:3-authored
+			   cutscene close-ups (e.g. xlabs07 40-deg Deathshead shot) preserve full headroom */
+			if ( cg.refdef.height > 0 ) {
+				const float baseAspect = 0.75f;
+				const float aspect = (float)cg.refdef.width / (float)cg.refdef.height;
+				if ( baseAspect * aspect > 1.0f ) {
+					fov = atan2( tan( fov * M_PI / 360.0 ) * ( baseAspect * aspect ), 1.0 ) * 360.0 / M_PI;
+				}
+			}
+			x = cg.refdef.width / tan( fov / 360.0 * M_PI );
+			cg.refdef.fov_y = atan2( cg.refdef.height, x ) * 360.0 / M_PI;
+			cg.refdef.fov_x = fov;
+
+			if ( cg.time - cg.lastCamOriginSentTime >= 50 &&
+				 ( cg.lastCamOriginSentTime == 0 || DistanceSquared( origin, cg.lastSentCamOrigin ) > 16.0f ) ) {
+				VectorCopy( origin, cg.lastSentCamOrigin );
+				cg.lastCamOriginSentTime = cg.time;
+				trap_SendClientCommand( va( "setCameraOrigin %f %f %f", origin[0], origin[1], origin[2] ) );
+			}
+			return 0;
 		} else {
-			cg.cameraMode = qfalse;
+			CG_StopCamera();
 		}
 	}
-*/
 	// intermission view
 	if ( ps->pm_type == PM_INTERMISSION ) {
 		VectorCopy( ps->origin, cg.refdef.vieworg );
@@ -988,6 +1020,9 @@ static void CG_PowerupTimerSounds( void ) {
 
 	// powerup timers going away
 	for ( i = 0 ; i < MAX_POWERUPS ; i++ ) {
+		if ( i == PW_NOFATIGUE ) {
+			continue;
+		}
 		t = cg.snap->ps.powerups[i];
 		if ( t <= cg.time ) {
 			continue;
@@ -1083,6 +1118,9 @@ void CG_DrawActiveFrame( int serverTime, stereoFrame_t stereoView, qboolean demo
 	// update cg.predictedPlayerState
 	CG_PredictPlayerState();
 
+	// RTCW scopes are lowered back to the base rifle when the player starts running
+	CG_CheckScopeMovementExit();
+
 	// decide on third person view
 	cg.renderingThirdPerson = cg.snap->ps.persistant[PERS_TEAM] != TEAM_SPECTATOR
 							&& (cg_thirdPerson.integer || (cg.snap->ps.stats[STAT_HEALTH] <= 0));
@@ -1091,7 +1129,7 @@ void CG_DrawActiveFrame( int serverTime, stereoFrame_t stereoView, qboolean demo
 	inwater = CG_CalcViewValues();
 
 	// first person blend blobs, done after AnglesToAxis
-	if ( !cg.renderingThirdPerson ) {
+	if ( !cg.renderingThirdPerson && !cg.cameraMode ) {
 		CG_DamageBlendBlob();
 	}
 
@@ -1102,7 +1140,9 @@ void CG_DrawActiveFrame( int serverTime, stereoFrame_t stereoView, qboolean demo
 		CG_AddParticles ();
 		CG_AddLocalEntities();
 	}
-	CG_AddViewWeapon( &cg.predictedPlayerState );
+	if ( !cg.cameraMode ) {
+		CG_AddViewWeapon( &cg.predictedPlayerState );
+	}
 
 	if ( !cg.hyperspace ) {
 		CG_AddFlameChunks();
@@ -1129,7 +1169,7 @@ void CG_DrawActiveFrame( int serverTime, stereoFrame_t stereoView, qboolean demo
 	CG_PowerupTimerSounds();
 
 	// update audio positions
-	trap_S_Respatialize( cg.snap->ps.clientNum, cg.refdef.vieworg, cg.refdef.viewaxis, inwater );
+	trap_S_Respatialize( cg.cameraMode ? ENTITYNUM_NONE : cg.snap->ps.clientNum, cg.refdef.vieworg, cg.refdef.viewaxis, inwater );
 
 	// make sure the lagometerSample and frame timing isn't done twice when in stereo
 	if ( stereoView != STEREO_RIGHT ) {

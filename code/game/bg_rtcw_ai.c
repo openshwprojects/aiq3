@@ -87,17 +87,17 @@ static const rtcwAiCharDef_t s_rtcwAiCharDefs[RTCW_AICHAR_COUNT] = {
 		450, WP_VENOM, RTCW_AITEAM_NAZI, 170.0f, 90.0f, 160.0f, qtrue, qfalse, NULL
 	},
 	{
-		RTCW_AICHAR_STIMSOLDIER_DUAL, "ai_stimsoldier_dual", "stimsoldier", "Stim Soldier", "stim", "default",
+		RTCW_AICHAR_STIMSOLDIER_DUAL, "ai_stimsoldier_dual", "stimsoldier", "Stim Soldier", "protosoldier", "default",
 		{ -32.0f, -32.0f, -24.0f }, { 32.0f, 32.0f, 64.0f },
 		300, WP_MP40, RTCW_AITEAM_NAZI, 180.0f, 85.0f, 180.0f, qtrue, qfalse, NULL
 	},
 	{
-		RTCW_AICHAR_STIMSOLDIER_ROCKET, "ai_stimsoldier_rocket", "stimsoldier_rocket", "Stim Soldier (Rocket)", "stim", "default",
+		RTCW_AICHAR_STIMSOLDIER_ROCKET, "ai_stimsoldier_rocket", "stimsoldier_rocket", "Stim Soldier (Rocket)", "protosoldier", "default",
 		{ -32.0f, -32.0f, -24.0f }, { 32.0f, 32.0f, 64.0f },
 		300, WP_PANZERFAUST, RTCW_AITEAM_NAZI, 180.0f, 85.0f, 180.0f, qtrue, qfalse, NULL
 	},
 	{
-		RTCW_AICHAR_STIMSOLDIER_TESLA, "ai_stimsoldier_tesla", "stimsoldier_tesla", "Stim Soldier (Tesla)", "stim", "default",
+		RTCW_AICHAR_STIMSOLDIER_TESLA, "ai_stimsoldier_tesla", "stimsoldier_tesla", "Stim Soldier (Tesla)", "protosoldier", "default",
 		{ -32.0f, -32.0f, -24.0f }, { 32.0f, 32.0f, 64.0f },
 		300, WP_TESLA, RTCW_AITEAM_NAZI, 180.0f, 85.0f, 180.0f, qtrue, qfalse, NULL
 	},
@@ -115,6 +115,81 @@ static const rtcwAiCharDef_t s_rtcwAiCharDefs[RTCW_AICHAR_COUNT] = {
 		RTCW_AICHAR_HEINRICH, "ai_boss_heinrich", "heinrich", "Heinrich I", "heinrich", "default",
 		{ -32.0f, -32.0f, -24.0f }, { 32.0f, 32.0f, 96.0f },
 		2000, WP_NONE, RTCW_AITEAM_MONSTER, 175.0f, 85.0f, 160.0f, qtrue, qfalse, NULL
+	},
+	{
+		RTCW_AICHAR_DEATHSHEAD, "ai_deathshead", "deathshead", "Deathshead", "deathshead1", "default",
+		{ -16.0f, -16.0f, -24.0f }, { 16.0f, 16.0f, 48.0f },
+		150, WP_LUGER, RTCW_AITEAM_NAZI, 205.0f, 85.0f, 190.0f, qtrue, qfalse, NULL
+	},
+	{
+		RTCW_AICHAR_HIMMLER, "ai_himmler", "himmler", "Himmler", "himmler", "default",
+		{ -16.0f, -16.0f, -24.0f }, { 16.0f, 16.0f, 48.0f },
+		100, WP_NONE, RTCW_AITEAM_NAZI, 200.0f, 85.0f, 185.0f, qtrue, qfalse, NULL
+	},
+	{
+		RTCW_AICHAR_ZEMPH, "ai_zemph", "zemph", "Professor Zemph", "zemph", "default",
+		{ -16.0f, -16.0f, -24.0f }, { 16.0f, 16.0f, 48.0f },
+		80, WP_NONE, RTCW_AITEAM_NAZI, 200.0f, 85.0f, 185.0f, qtrue, qfalse, NULL
+	},
+	{
+		RTCW_AICHAR_DIRECTOR, "ai_director", "director", "OSA Director", "director", "default",
+		{ -16.0f, -16.0f, -24.0f }, { 16.0f, 16.0f, 48.0f },
+		100, WP_NONE, RTCW_AITEAM_ALLIES, 200.0f, 85.0f, 185.0f, qtrue, qfalse, NULL
+	},
+	{
+		RTCW_AICHAR_HELGA_HUMAN, "ai_helga_human", "helga_human", "Helga von Bulow", "helga", "default",
+		{ -16.0f, -16.0f, -24.0f }, { 16.0f, 16.0f, 48.0f },
+		140, WP_LUGER, RTCW_AITEAM_NAZI, 215.0f, 90.0f, 200.0f, qtrue, qfalse, NULL
+	},
+	{
+		RTCW_AICHAR_INGE, "ai_inge", "inge", "Frau Wagner", "inge", "default",
+		{ -16.0f, -16.0f, -24.0f }, { 16.0f, 16.0f, 48.0f },
+		80, WP_NONE, RTCW_AITEAM_ALLIES, 200.0f, 85.0f, 185.0f, qtrue, qfalse, NULL
+	},
+	{
+		RTCW_AICHAR_EVA, "ai_eva", "eva", "Eva", "eva", "default",
+		{ -16.0f, -16.0f, -24.0f }, { 16.0f, 16.0f, 48.0f },
+		100, WP_NONE, RTCW_AITEAM_ALLIES, 210.0f, 90.0f, 200.0f, qtrue, qfalse, NULL
+	},
+	{
+		RTCW_AICHAR_PRIESTESS, "ai_priestess", "priestess", "Marianna", "priestess", "default",
+		{ -16.0f, -16.0f, -24.0f }, { 16.0f, 16.0f, 48.0f },
+		160, WP_NONE, RTCW_AITEAM_NAZI, 220.0f, 90.0f, 210.0f, qtrue, qfalse, NULL
+	},
+	{
+		RTCW_AICHAR_HANS, "ai_hans", "hans", "Hans", "hans", "default",
+		{ -16.0f, -16.0f, -24.0f }, { 16.0f, 16.0f, 48.0f },
+		100, WP_MP40, RTCW_AITEAM_NAZI, 215.0f, 90.0f, 200.0f, qtrue, qfalse, NULL
+	},
+	{
+		RTCW_AICHAR_HIGGS, "ai_higgs", "higgs", "Higgs", "higgs", "default",
+		{ -16.0f, -16.0f, -24.0f }, { 16.0f, 16.0f, 48.0f },
+		100, WP_NONE, RTCW_AITEAM_ALLIES, 200.0f, 85.0f, 185.0f, qtrue, qfalse, NULL
+	},
+	{
+		RTCW_AICHAR_JACK, "ai_jack", "jack", "Jack", "jack", "default",
+		{ -16.0f, -16.0f, -24.0f }, { 16.0f, 16.0f, 48.0f },
+		100, WP_NONE, RTCW_AITEAM_ALLIES, 200.0f, 85.0f, 185.0f, qtrue, qfalse, NULL
+	},
+	{
+		RTCW_AICHAR_MURPHY, "ai_murphy", "murphy", "Sgt. Murphy", "murphy", "default",
+		{ -16.0f, -16.0f, -24.0f }, { 16.0f, 16.0f, 48.0f },
+		100, WP_NONE, RTCW_AITEAM_ALLIES, 200.0f, 85.0f, 185.0f, qtrue, qfalse, NULL
+	},
+	{
+		RTCW_AICHAR_TRENCH, "ai_trench", "trench", "Gestapo Officer", "trench", "default",
+		{ -16.0f, -16.0f, -24.0f }, { 16.0f, 16.0f, 48.0f },
+		120, WP_LUGER, RTCW_AITEAM_NAZI, 215.0f, 90.0f, 200.0f, qtrue, qfalse, NULL
+	},
+	{
+		RTCW_AICHAR_DARKKNIGHT, "ai_darkknight", "darkknight", "Dark Knight", "dark", "default",
+		{ -24.0f, -24.0f, -24.0f }, { 24.0f, 24.0f, 64.0f },
+		600, WP_NONE, RTCW_AITEAM_MONSTER, 195.0f, 90.0f, 190.0f, qtrue, qfalse, NULL
+	},
+	{
+		RTCW_AICHAR_FEMZOMBIE, "ai_femzombie", "femzombie", "Female Zombie", "femzombie", "default",
+		{ -16.0f, -16.0f, -24.0f }, { 16.0f, 16.0f, 48.0f },
+		180, WP_NONE, RTCW_AITEAM_MONSTER, 190.0f, 85.0f, 190.0f, qtrue, qfalse, NULL
 	},
 	{
 		RTCW_AICHAR_Q3_SARGE, "sarge", "ai_sarge", "Sarge", "sarge", "default",
@@ -158,15 +233,13 @@ rtcwAiChar_t BG_RtcwFindAiCharByName( const char *name ) {
 	}
 	for ( i = 1; i < RTCW_AICHAR_COUNT; i++ ) {
 		if ( !Q_stricmp( name, s_rtcwAiCharDefs[i].classname )
-			|| !Q_stricmp( name, s_rtcwAiCharDefs[i].shortAlias ) ) {
+			|| !Q_stricmp( name, s_rtcwAiCharDefs[i].shortAlias )
+			|| !Q_stricmp( name, s_rtcwAiCharDefs[i].modelDir ) ) {
 			return (rtcwAiChar_t)i;
 		}
 	}
-	if ( !Q_stricmp( name, "infantryss" ) || !Q_stricmp( name, "nazi" ) ) {
+	if ( !Q_stricmp( name, "nazi" ) ) {
 		return RTCW_AICHAR_SOLDIER;
-	}
-	if ( !Q_stricmp( name, "officerss" ) ) {
-		return RTCW_AICHAR_OFFICER;
 	}
 	return RTCW_AICHAR_NONE;
 }

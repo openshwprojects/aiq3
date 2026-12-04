@@ -33,6 +33,7 @@ set(CGAME_SOURCES
     ${SOURCE_DIR}/cgame/cg_view.c
     ${SOURCE_DIR}/cgame/cg_weapons.c
     ${SOURCE_DIR}/cgame/cg_rtcw_ai.c
+    ${SOURCE_DIR}/cgame/cg_camera.c
 )
 
 set(CGAME_BINARY_SOURCES ${SOURCE_DIR}/cgame/cg_syscalls.c)

@@ -52,10 +52,13 @@ int Pickup_Powerup( gentity_t *ent, gentity_t *other ) {
 	gclient_t	*client;
 
 	if ( !other->client->ps.powerups[ent->item->giTag] ) {
-		// round timing to seconds to make multiple powerup timers
-		// count in sync
-		other->client->ps.powerups[ent->item->giTag] = 
-			level.time - ( level.time % 1000 );
+		// PW_NOFATIGUE tracks exertion remaining rather than a level.time expiry timestamp
+		if ( ent->item->giTag != PW_NOFATIGUE ) {
+			// round timing to seconds to make multiple powerup timers
+			// count in sync
+			other->client->ps.powerups[ent->item->giTag] =
+				level.time - ( level.time % 1000 );
+		}
 	}
 
 	if ( ent->count ) {
@@ -65,6 +68,20 @@ int Pickup_Powerup( gentity_t *ent, gentity_t *other ) {
 	}
 
 	other->client->ps.powerups[ent->item->giTag] += quantity * 1000;
+
+	if ( ent->item->giTag == PW_NOFATIGUE ) {
+		if ( ent->item->classname && !Q_stricmp( ent->item->classname, "item_stamina_brandy" ) ) {
+			other->health += 10;
+			if ( other->health > other->client->ps.stats[STAT_MAX_HEALTH] ) {
+				other->health = other->client->ps.stats[STAT_MAX_HEALTH];
+			}
+			other->client->ps.stats[STAT_HEALTH] = other->health;
+		}
+		if ( other->client->ps.powerups[PW_NOFATIGUE] > RTCW_BONUSTIME ) {
+			other->client->ps.powerups[PW_NOFATIGUE] = RTCW_BONUSTIME;
+		}
+		return RESPAWN_POWERUP;
+	}
 
 	// give any nearby players a "denied" anti-reward
 	for ( i = 0 ; i < level.maxclients ; i++ ) {
@@ -302,23 +319,7 @@ int Pickup_Weapon (gentity_t *ent, gentity_t *other) {
 		}
 
 		alreadyHave = BG_PlayerHasWeapon( &other->client->ps, weapon );
-		BG_GivePlayerWeapon( &other->client->ps, weapon );
-
-		if ( weapon == WP_AKIMBO ) {
-			BG_GivePlayerWeapon( &other->client->ps, WP_COLT );
-		} else if ( weapon == WP_SILENCER ) {
-			BG_GivePlayerWeapon( &other->client->ps, WP_LUGER );
-		} else if ( weapon == WP_SNOOPERSCOPE ) {
-			BG_GivePlayerWeapon( &other->client->ps, WP_GARAND );
-		} else if ( weapon == WP_GARAND ) {
-			BG_GivePlayerWeapon( &other->client->ps, WP_SNOOPERSCOPE );
-		} else if ( weapon == WP_FG42 ) {
-			BG_GivePlayerWeapon( &other->client->ps, WP_FG42SCOPE );
-		} else if ( weapon == WP_FG42SCOPE ) {
-			BG_GivePlayerWeapon( &other->client->ps, WP_FG42 );
-		} else if ( weapon == WP_SNIPERRIFLE ) {
-			BG_GivePlayerWeapon( &other->client->ps, WP_MAUSER );
-		}
+		BG_GiveRtcwWeaponWithModes( &other->client->ps, weapon );
 
 		Add_Ammo( other, weapon, quantity );
 		if ( !alreadyHave ) {
@@ -456,6 +457,19 @@ void G_ActivateClipboard( gentity_t *clipEnt, gentity_t *activator ) {
 		return;
 	}
 
+	// If this clipboard also unlocks an additional notebook page ("notebookpage" -> count2)
+	if ( clipEnt->count2 >= 1 && clipEnt->count2 <= 8 ) {
+		int pages = trap_Cvar_VariableIntegerValue( "cg_notebookpages" );
+		if ( pages <= 0 ) {
+			pages = 3;
+		}
+		if ( !( pages & ( 1 << ( clipEnt->count2 - 1 ) ) ) ) {
+			pages |= ( 1 << ( clipEnt->count2 - 1 ) );
+			trap_Cvar_Set( "cg_notebookpages", va( "%d", pages ) );
+			trap_Cvar_Set( "cg_youGotMail", "1" );
+		}
+	}
+
 	popupName = ( clipEnt->message && clipEnt->message[0] ) ? clipEnt->message : "clip_test";
 	trap_SendServerCommand( activator - g_entities, va( "rtcw_clipboard %s", popupName ) );
 	G_UseTargets( clipEnt, activator );
@@ -475,7 +489,11 @@ void G_ActivateClipboard( gentity_t *clipEnt, gentity_t *activator ) {
 
 static int Pickup_Treasure( gentity_t *ent, gentity_t *other ) {
 	int pts = ent->count ? ent->count : ent->item->quantity;
+	int total;
+	level.numTreasureFound++;
+	total = ( level.numTreasure >= level.numTreasureFound ) ? level.numTreasure : level.numTreasureFound;
 	other->client->ps.persistant[PERS_SCORE] += pts;
+	trap_SendServerCommand( other - g_entities, va( "print \"^3Treasure Found! (%d/%d)\n\"", level.numTreasureFound, total ) );
 	return -1;
 }
 
@@ -524,7 +542,7 @@ void RespawnItem( gentity_t *ent ) {
 	ent->r.svFlags &= ~SVF_NOCLIENT;
 	trap_LinkEntity (ent);
 
-	if ( ent->item->giType == IT_POWERUP ) {
+	if ( ent->item->giType == IT_POWERUP && ent->item->giTag != PW_NOFATIGUE ) {
 		// play powerup spawn sound to all clients
 		gentity_t	*te;
 
@@ -1141,9 +1159,11 @@ void G_SpawnItem (gentity_t *ent, gitem_t *item) {
 
 	ent->physicsBounce = 0.50;		// items are bouncy
 
-	if ( item->giType == IT_POWERUP ) {
+	if ( item->giType == IT_POWERUP && item->giTag != PW_NOFATIGUE ) {
 		G_SoundIndex( "sound/items/poweruprespawn.wav" );
 		G_SpawnFloat( "noglobalsound", "0", &ent->speed);
+	} else if ( item->giType == IT_TREASURE ) {
+		level.numTreasure++;
 	}
 
 #ifdef MISSIONPACK

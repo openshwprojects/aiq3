@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // executed by a key binding
 
 #include "cg_local.h"
+#include "cg_camera.h"
 #ifdef MISSIONPACK
 #include "../ui/ui_shared.h"
 extern menuDef_t *menuScoreboard;
@@ -508,7 +509,8 @@ static consoleCommand_t	commands[] = {
 	{ "scoresUp", CG_scrollScoresUp_f },
 #endif
 	{ "startOrbit", CG_StartOrbit_f },
-	//{ "camera", CG_Camera_f },
+	{ "cam", CG_Camera_f },
+	{ "fade", CG_Fade_f },
 	{ "loaddeferred", CG_LoadDeferredPlayers }	
 };
 

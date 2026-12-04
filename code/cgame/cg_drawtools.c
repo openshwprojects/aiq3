@@ -305,6 +305,24 @@ void CG_TileClear( void ) {
 	left = cg.refdef.x;
 	right = left + cg.refdef.width-1;
 
+	if ( cg.letterbox || cg_letterbox.integer || cg.cameraMode ) {
+		trap_R_SetColor( colorBlack );
+		if ( top > 0 ) {
+			trap_R_DrawStretchPic( 0, 0, w, top, 0, 0, 1, 1, cgs.media.whiteShader );
+		}
+		if ( h - bottom > 0 ) {
+			trap_R_DrawStretchPic( 0, bottom, w, h - bottom, 0, 0, 1, 1, cgs.media.whiteShader );
+		}
+		if ( left > 0 ) {
+			trap_R_DrawStretchPic( 0, top, left, bottom - top + 1, 0, 0, 1, 1, cgs.media.whiteShader );
+		}
+		if ( w - right > 0 ) {
+			trap_R_DrawStretchPic( right, top, w - right, bottom - top + 1, 0, 0, 1, 1, cgs.media.whiteShader );
+		}
+		trap_R_SetColor( NULL );
+		return;
+	}
+
 	// clear above view screen
 	CG_TileClearBox( 0, 0, w, top, cgs.media.backTileShader );
 

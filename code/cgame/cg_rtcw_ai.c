@@ -12,6 +12,8 @@ interpolation, footsteps, eye blinks, and Loper dynamic lightning effects.
 
 #define RTCW_LOPER_SPINNER_SPEED	0.3f
 #define RTCW_MAX_CHAR_ACCS			6
+#define RTCW_MAX_ARMOR_SLOTS		22
+#define RTCW_SUPER_HELMET_LOST_BIT	( 1u << 15 )
 #define RTCW_LOPER_MAX_BOLTS		12
 
 typedef struct {
@@ -19,6 +21,13 @@ typedef struct {
 	qhandle_t		skin;
 	char			tagName[32];
 } cgRtcwAccAttachment_t;
+
+typedef struct {
+	const char		*tagName;
+	qhandle_t		hIntact;
+	qhandle_t		hDam1;
+	qhandle_t		hDam2;
+} cgRtcwArmorSlot_t;
 
 typedef struct {
 	qboolean				attempted;
@@ -30,8 +39,13 @@ typedef struct {
 	qhandle_t				headModel;
 	qhandle_t				headSkin;
 	qhandle_t				spinnerModel;
+	float					modelScale;
 	int						numAccs;
 	cgRtcwAccAttachment_t	accs[RTCW_MAX_CHAR_ACCS];
+	int						numArmorSlots;
+	int						numDynamicArmorSlots;
+	cgRtcwArmorSlot_t		armorSlots[RTCW_MAX_ARMOR_SLOTS];
+	sfxHandle_t				sfxArmorBreak[4];
 	rtcwWolfAnimTable_t		animTable;
 	int						idxLegsWalk;
 	int						idxLegsRun;
@@ -62,6 +76,8 @@ typedef struct {
 	int					lastRenderTime;
 	int					nextBlinkTime;
 	int					blinkEndTime;
+	qboolean			prevArmorInit;
+	unsigned int		prevArmorMask;
 	vec3_t				boltPoints[RTCW_LOPER_MAX_BOLTS];
 	int					boltTimes[RTCW_LOPER_MAX_BOLTS];
 	int					nextBoltSoundTime;
@@ -77,6 +93,7 @@ typedef struct {
 	qhandle_t				bodySkin;
 	qhandle_t				headModel;
 	qhandle_t				headSkin;
+	float					modelScale;
 	int						numAccs;
 	cgRtcwAccAttachment_t	accs[RTCW_MAX_CHAR_ACCS];
 } cgRtcwSkinVariant_t;
@@ -195,7 +212,7 @@ static qhandle_t CG_RtcwRegisterModelFlex( const char *baseDir, const char *relN
 }
 
 static void CG_RtcwParseSkinAccessoriesInto( const char *modelDir, const char *skinPath,
-	cgRtcwAccAttachment_t *accs, int *numAccs, qhandle_t *outHeadModel )
+	cgRtcwAccAttachment_t *accs, int *numAccs, qhandle_t *outHeadModel, float *outModelScale )
 {
 	static char s_skinBuf[4096];
 	char *text_p;
@@ -237,7 +254,12 @@ static void CG_RtcwParseSkinAccessoriesInto( const char *modelDir, const char *s
 			}
 		}
 
-		if ( outHeadModel && !Q_stricmp( key, "md3_part" ) && val[0] ) {
+		if ( outModelScale && !Q_stricmp( key, "playerscale" ) && val[0] ) {
+			float sc = (float)atof( val );
+			if ( sc > 0.1f && sc < 5.0f ) {
+				*outModelScale = sc;
+			}
+		} else if ( outHeadModel && !Q_stricmp( key, "md3_part" ) && val[0] ) {
 			qhandle_t hm = CG_RtcwRegisterModelFlex( basePlayerDir, val );
 			if ( hm ) {
 				*outHeadModel = hm;
@@ -363,7 +385,7 @@ static const cgRtcwSkinVariant_t *CG_RtcwEnsureSkinVariant( int skinIndex ) {
 	}
 	if ( trap_FS_FOpenFile( path, NULL, FS_READ ) > 0 ) {
 		var->bodySkin = trap_R_RegisterSkin( path );
-		CG_RtcwParseSkinAccessoriesInto( modelDir, path, var->accs, &var->numAccs, NULL );
+		CG_RtcwParseSkinAccessoriesInto( modelDir, path, var->accs, &var->numAccs, NULL, &var->modelScale );
 	}
 
 	Com_sprintf( path, sizeof( path ), "models/players/%s/head.mdc", modelDir );
@@ -382,11 +404,201 @@ static const cgRtcwSkinVariant_t *CG_RtcwEnsureSkinVariant( int skinIndex ) {
 	}
 	if ( trap_FS_FOpenFile( path, NULL, FS_READ ) > 0 ) {
 		var->headSkin = trap_R_RegisterSkin( path );
-		CG_RtcwParseSkinAccessoriesInto( modelDir, path, var->accs, &var->numAccs, &var->headModel );
+		CG_RtcwParseSkinAccessoriesInto( modelDir, path, var->accs, &var->numAccs, &var->headModel, &var->modelScale );
 	}
 
 	var->valid = ( var->bodySkin != 0 || var->headModel != 0 ) ? qtrue : qfalse;
 	return var->valid ? var : NULL;
+}
+
+typedef struct {
+	const char	*tagName;
+	const char	*partStem;
+	qboolean	hasDamaged;
+} cgRtcwArmorSpec_t;
+
+static const cgRtcwArmorSpec_t s_heinrichArmorSpecs[RTCW_MAX_ARMOR_SLOTS] = {
+	{ "tag_chest",     "chest",       qtrue  }, /*  0 */
+	{ "tag_calfleft",  "lftcalf",     qtrue  }, /*  1 */
+	{ "tag_armleft",   "lftforarm",   qtrue  }, /*  2 */
+	{ "tag_back",      "lftshoulder", qtrue  }, /*  3 */
+	{ "tag_legleft",   "lftthigh",    qtrue  }, /*  4 */
+	{ "tag_calfright", "rtcalf",      qtrue  }, /*  5 */
+	{ "tag_armright",  "rtforarm",    qtrue  }, /*  6 */
+	{ "tag_back",      "rtshoulder",  qtrue  }, /*  7 */
+	{ "tag_legright",  "rtthigh",     qtrue  }, /*  8 */
+	{ "tag_footleft",  "lftfoot",     qtrue  }, /*  9 (SuperSoldier + Heinrich) */
+	{ "tag_footright", "rtfoot",      qtrue  }, /* 10 */
+	{ "tag_sholeft",   "lftuparm",    qtrue  }, /* 11 */
+	{ "tag_shoright",  "rtuparm",     qtrue  }, /* 12 */
+	{ "tag_torso",     "waist",       qtrue  }, /* 13 */
+	{ "tag_calfleft",  "lftknee",     qtrue  }, /* 14 (SuperSoldier uses tag_calfleft permanent; Heinrich uses tag_legleft breakable) */
+	{ "tag_calfright", "rtknee",      qtrue  }, /* 15 */
+	{ "tag_sholeft",   "lftelbow",    qfalse }, /* 16 (Heinrich permanent) */
+	{ "tag_shoright",  "rtelbow",     qfalse }, /* 17 */
+	{ "tag_legleft",   "lfthip",      qfalse }, /* 18 */
+	{ "tag_legright",  "rthip",       qfalse }, /* 19 */
+	{ "tag_calfleft",  "lftshin",     qfalse }, /* 20 */
+	{ "tag_calfright", "rtshin",      qfalse }  /* 21 */
+};
+
+static void CG_RtcwRegisterCharArmor( int charId, const char *modelDir, cgRtcwCharMedia_t *media ) {
+	char baseArmorDir[MAX_QPATH];
+	char path[MAX_QPATH];
+	int totalSlots = 0, dynamicSlots = 0;
+	int i;
+
+	if ( charId == RTCW_AICHAR_PROTOSOLDIER ) {
+		totalSlots = 9;
+		dynamicSlots = 9;
+	} else if ( charId == RTCW_AICHAR_SUPERSOLDIER ) {
+		totalSlots = 16;
+		dynamicSlots = 14;
+	} else if ( charId == RTCW_AICHAR_HEINRICH ) {
+		totalSlots = 22;
+		dynamicSlots = 16;
+	} else {
+		return;
+	}
+
+	media->numArmorSlots = totalSlots;
+	media->numDynamicArmorSlots = dynamicSlots;
+	Com_sprintf( baseArmorDir, sizeof( baseArmorDir ), "models/players/%s/armor", modelDir );
+
+	for ( i = 0; i < 4; i++ ) {
+		Com_sprintf( path, sizeof( path ), "sound/player/heinrich/armor/armour_crash%d.wav", i + 1 );
+		media->sfxArmorBreak[i] = CG_RtcwRegisterSoundIfExists( path );
+	}
+
+	for ( i = 0; i < totalSlots; i++ ) {
+		cgRtcwArmorSlot_t *dst = &media->armorSlots[i];
+		const char *stem = s_heinrichArmorSpecs[i].partStem;
+		const char *tag = s_heinrichArmorSpecs[i].tagName;
+
+		if ( charId == RTCW_AICHAR_HEINRICH && ( i == 14 || i == 15 ) ) {
+			tag = ( i == 14 ) ? "tag_legleft" : "tag_legright";
+		}
+		dst->tagName = tag;
+
+		Com_sprintf( path, sizeof( path ), "nodam_%s", stem );
+		dst->hIntact = CG_RtcwRegisterModelFlex( baseArmorDir, path );
+
+		if ( i < dynamicSlots && s_heinrichArmorSpecs[i].hasDamaged ) {
+			Com_sprintf( path, sizeof( path ), "dam_%s1", stem );
+			dst->hDam1 = CG_RtcwRegisterModelFlex( baseArmorDir, path );
+			Com_sprintf( path, sizeof( path ), "dam_%s2", stem );
+			dst->hDam2 = CG_RtcwRegisterModelFlex( baseArmorDir, path );
+		}
+	}
+}
+
+/*
+==================
+CG_RtcwCalcMoveSpeeds
+
+Port of RTCW CG_CalcMoveSpeeds (cg_players.c): computes exact foot-contact ground speeds
+from body.mds tag_footleft / tag_footright for wolfanim.cfg entries with moveSpeed < 0,
+and syncs resolved moveSpeeds to the local server game.
+==================
+*/
+static void CG_RtcwCalcMoveSpeeds( int charId, cgRtcwCharMedia_t *media ) {
+	static const char *const footTags[2] = { "tag_footleft", "tag_footright" };
+	refEntity_t refent;
+	orientation_t o[2];
+	vec3_t oldPos[2];
+	char cmdBuf[900];
+	int cmdLen = 0;
+	int i, j, k;
+
+	if ( !media || !media->bodyModel || !media->animTable.valid ) {
+		return;
+	}
+
+	Com_Memset( &refent, 0, sizeof( refent ) );
+	refent.hModel = media->bodyModel;
+	AxisClear( refent.axis );
+	AxisClear( refent.torsoAxis );
+
+	if ( trap_R_LerpTagEntity( &o[0], &refent, footTags[0], 0 ) < 0
+		|| trap_R_LerpTagEntity( &o[1], &refent, footTags[1], 0 ) < 0 ) {
+		return;
+	}
+
+	cmdBuf[0] = '\0';
+	for ( i = 0; i < media->animTable.numAnims; i++ ) {
+		rtcwAnimSpan_t *anim = &media->animTable.anims[i];
+		float totalSpeed = 0.0f;
+		qboolean isStrafe;
+		qboolean isLadder;
+
+		if ( anim->moveSpeed >= 0 || anim->numFrames <= 0 || anim->frameLerp <= 0 ) {
+			continue;
+		}
+
+		isStrafe = ( strstr( anim->name, "strafe" ) != NULL ) ? qtrue : qfalse;
+		isLadder = ( !Q_strncmp( anim->name, "climb", 5 ) ) ? qtrue : qfalse;
+
+		refent.frame = anim->firstFrame + anim->numFrames - 1;
+		refent.oldframe = refent.frame;
+		refent.torsoFrame = refent.frame;
+		refent.oldTorsoFrame = refent.frame;
+		for ( k = 0; k < 2; k++ ) {
+			trap_R_LerpTagEntity( &o[k], &refent, footTags[k], 0 );
+			VectorCopy( o[k].origin, oldPos[k] );
+		}
+
+		for ( j = 0; j < anim->numFrames; j++ ) {
+			int low;
+			refent.frame = anim->firstFrame + j;
+			refent.oldframe = refent.frame;
+			refent.torsoFrame = refent.frame;
+			refent.oldTorsoFrame = refent.frame;
+			for ( k = 0; k < 2; k++ ) {
+				trap_R_LerpTagEntity( &o[k], &refent, footTags[k], 0 );
+			}
+			if ( isLadder ) {
+				low = ( o[0].origin[0] > o[1].origin[0] ) ? 0 : 1;
+				totalSpeed += (float)fabs( oldPos[low][2] - o[low].origin[2] );
+			} else {
+				low = ( o[0].origin[2] < o[1].origin[2] ) ? 0 : 1;
+				if ( !isStrafe ) {
+					totalSpeed += (float)fabs( oldPos[low][0] - o[low].origin[0] );
+				} else {
+					totalSpeed += (float)fabs( oldPos[low][1] - o[low].origin[1] );
+				}
+			}
+			for ( k = 0; k < 2; k++ ) {
+				VectorCopy( o[k].origin, oldPos[k] );
+			}
+		}
+
+		anim->moveSpeed = (int)( ( totalSpeed / (float)anim->numFrames ) * 1000.0f / (float)anim->frameLerp );
+		if ( anim->moveSpeed < 1 ) {
+			anim->moveSpeed = 1;
+		}
+
+		if ( cgs.localServer ) {
+			char pair[32];
+			int pairLen;
+			Com_sprintf( pair, sizeof( pair ), " %d:%d", i, anim->moveSpeed );
+			pairLen = (int)strlen( pair );
+			if ( cmdLen == 0 ) {
+				Com_sprintf( cmdBuf, sizeof( cmdBuf ), "rtcw_movespeeds %d", charId );
+				cmdLen = (int)strlen( cmdBuf );
+			}
+			if ( cmdLen + pairLen >= (int)sizeof( cmdBuf ) - 4 ) {
+				trap_SendClientCommand( cmdBuf );
+				Com_sprintf( cmdBuf, sizeof( cmdBuf ), "rtcw_movespeeds %d", charId );
+				cmdLen = (int)strlen( cmdBuf );
+			}
+			Q_strcat( cmdBuf, sizeof( cmdBuf ), pair );
+			cmdLen += pairLen;
+		}
+	}
+
+	if ( cgs.localServer && cmdLen > 0 ) {
+		trap_SendClientCommand( cmdBuf );
+	}
 }
 
 static const cgRtcwCharMedia_t *CG_RtcwEnsureCharMedia( int charId ) {
@@ -406,6 +618,7 @@ static const cgRtcwCharMedia_t *CG_RtcwEnsureCharMedia( int charId ) {
 		return media->valid ? media : NULL;
 	}
 	media->attempted = qtrue;
+	media->modelScale = 1.0f;
 	media->idxLegsWalk = -1;
 	media->idxLegsRun = -1;
 	media->idxLegsBack = -1;
@@ -417,7 +630,7 @@ static const cgRtcwCharMedia_t *CG_RtcwEnsureCharMedia( int charId ) {
 		Com_sprintf( path, sizeof( path ), "models/players/%s/body_%s.skin", def->modelDir, def->defaultSkin );
 		if ( trap_FS_FOpenFile( path, NULL, FS_READ ) >= 0 ) {
 			media->bodySkin = trap_R_RegisterSkin( path );
-			CG_RtcwParseSkinAccessoriesInto( def->modelDir, path, media->accs, &media->numAccs, NULL );
+			CG_RtcwParseSkinAccessoriesInto( def->modelDir, path, media->accs, &media->numAccs, NULL, &media->modelScale );
 		}
 
 		Com_sprintf( path, sizeof( path ), "models/players/%s/head.mdc", def->modelDir );
@@ -433,7 +646,7 @@ static const cgRtcwCharMedia_t *CG_RtcwEnsureCharMedia( int charId ) {
 		Com_sprintf( path, sizeof( path ), "models/players/%s/head_%s.skin", def->modelDir, def->defaultSkin );
 		if ( trap_FS_FOpenFile( path, NULL, FS_READ ) >= 0 ) {
 			media->headSkin = trap_R_RegisterSkin( path );
-			CG_RtcwParseSkinAccessoriesInto( def->modelDir, path, media->accs, &media->numAccs, &media->headModel );
+			CG_RtcwParseSkinAccessoriesInto( def->modelDir, path, media->accs, &media->numAccs, &media->headModel, &media->modelScale );
 		}
 
 		if ( def->hasSpinner ) {
@@ -447,6 +660,7 @@ static const cgRtcwCharMedia_t *CG_RtcwEnsureCharMedia( int charId ) {
 				media->idxLegsWalk = BG_RtcwFindWolfAnimIndex( &media->animTable, "legs_walk" );
 				media->idxLegsRun = BG_RtcwFindWolfAnimIndex( &media->animTable, "legs_run" );
 				media->idxLegsBack = BG_RtcwFindWolfAnimIndex( &media->animTable, "legs_back" );
+				CG_RtcwCalcMoveSpeeds( charId, media );
 			}
 		}
 
@@ -467,15 +681,25 @@ static const cgRtcwCharMedia_t *CG_RtcwEnsureCharMedia( int charId ) {
 				Com_sprintf( path, sizeof( path ), "sound/player/footsteps/eliteguard/step%d.wav", i + 1 );
 				media->sfxLoperStep[i] = CG_RtcwRegisterSoundIfExists( path );
 			}
+		} else if ( charId == RTCW_AICHAR_HELGA ) {
+			for ( i = 0; i < 4; i++ ) {
+				Com_sprintf( path, sizeof( path ), "sound/beast/step%d.wav", i + 1 );
+				media->sfxLoperStep[i] = CG_RtcwRegisterSoundIfExists( path );
+			}
 		} else if ( charId == RTCW_AICHAR_SUPERSOLDIER || charId == RTCW_AICHAR_PROTOSOLDIER
 			|| charId == RTCW_AICHAR_STIMSOLDIER_DUAL || charId == RTCW_AICHAR_STIMSOLDIER_ROCKET
-			|| charId == RTCW_AICHAR_STIMSOLDIER_TESLA ) {
+			|| charId == RTCW_AICHAR_STIMSOLDIER_TESLA || charId == RTCW_AICHAR_HEINRICH ) {
 			for ( i = 0; i < 4; i++ ) {
 				Com_sprintf( path, sizeof( path ), "sound/player/footsteps/supersoldier/clank%d.wav", i + 1 );
 				media->sfxLoperClank[i] = CG_RtcwRegisterSoundIfExists( path );
-				Com_sprintf( path, sizeof( path ), "sound/player/footsteps/supersoldier/step%d.wav", i + 1 );
+				if ( charId == RTCW_AICHAR_HEINRICH ) {
+					Com_sprintf( path, sizeof( path ), "sound/player/footsteps/heinrich/step%d.wav", i + 1 );
+				} else {
+					Com_sprintf( path, sizeof( path ), "sound/player/footsteps/supersoldier/step%d.wav", i + 1 );
+				}
 				media->sfxLoperStep[i] = CG_RtcwRegisterSoundIfExists( path );
 			}
+			CG_RtcwRegisterCharArmor( charId, def->modelDir, media );
 		}
 
 		media->valid = ( media->bodyModel != 0 ) ? qtrue : qfalse;
@@ -698,6 +922,9 @@ static void CG_RtcwCheckFootsteps( centity_t *cent, cgRtcwAiEntState_t *st, cons
 			trap_S_StartSound( NULL, cent->currentState.number, CHAN_BODY,
 				cgs.media.footsteps[FOOTSTEP_NORMAL][rand() & 3] );
 		}
+		if ( cent->currentState.modelindex == RTCW_AICHAR_HELGA || cent->currentState.modelindex == RTCW_AICHAR_HEINRICH ) {
+			CG_StartShakeCamera( 0.16f, 220, cent->lerpOrigin, 850 );
+		}
 	}
 }
 
@@ -742,6 +969,15 @@ static void CG_RtcwAddLoperEffects( centity_t *cent, cgRtcwAiEntState_t *st,
 		return;
 	}
 
+	if ( !cgs.media.lightningBoltShader
+		&& ( trap_FS_FOpenFile( "sprites/lightning.jpg", NULL, FS_READ ) > 0
+			|| trap_FS_FOpenFile( "sprites/lightning.tga", NULL, FS_READ ) > 0 ) ) {
+		cgs.media.lightningBoltShader = trap_R_RegisterShader( "lightningBoltRtcw" );
+	}
+	if ( !cgs.media.lightningHitWallShader
+		&& trap_FS_FOpenFile( "sprites/lightningGlow.tga", NULL, FS_READ ) > 0 ) {
+		cgs.media.lightningHitWallShader = trap_R_RegisterShader( "lightningHitWall" );
+	}
 	boltShader = cgs.media.lightningBoltShader ? cgs.media.lightningBoltShader : cgs.media.lightningShader;
 	if ( !boltShader ) {
 		return;
@@ -858,9 +1094,12 @@ static void CG_RtcwAddLoperEffects( centity_t *cent, cgRtcwAiEntState_t *st,
 			st->groundValidTime = 0;
 		} else {
 			float alpha = (float)remain / 400.0f;
+			qhandle_t groundChargeShader = cgs.media.loperGroundChargeShader
+				? cgs.media.loperGroundChargeShader
+				: cgs.media.lightningHitWallShader;
 			trap_R_AddLightToScene( cent->lerpOrigin, 420.0f * alpha, 0.35f * alpha, 0.65f * alpha, 1.0f * alpha );
 
-			if ( groundZap && cgs.media.loperGroundChargeShader
+			if ( groundZap && groundChargeShader
 				&& st->lastGroundChargeTime < cg.time - 45 ) {
 				static vec3_t upDir = { 0.0f, 0.0f, 1.0f };
 				vec3_t markOrg;
@@ -874,12 +1113,146 @@ static void CG_RtcwAddLoperEffects( centity_t *cent, cgRtcwAiEntState_t *st,
 					gCol = 0.65f;
 					bCol = 1.0f;
 				}
-				CG_ImpactMark( cgs.media.loperGroundChargeShader, markOrg, upDir,
+				CG_ImpactMark( groundChargeShader, markOrg, upDir,
 					random() * 360.0f, rCol, gCol, bCol, alpha, qtrue,
 					( 0.55f + 0.45f * random() ) * 145.0f, qtrue );
 				st->lastGroundChargeTime = cg.time;
 			}
 		}
+	}
+}
+
+static void CG_RtcwFlingArmorFragment( centity_t *cent, const cgRtcwCharMedia_t *media,
+	const vec3_t origin, qhandle_t hPieceModel )
+{
+	localEntity_t *le;
+	refEntity_t *re;
+	vec3_t dir, velocity;
+	sfxHandle_t sfx;
+
+	if ( !hPieceModel ) {
+		return;
+	}
+
+	VectorSubtract( origin, cent->lerpOrigin, dir );
+	dir[2] = 0.0f;
+	if ( VectorNormalize( dir ) < 0.05f ) {
+		VectorSet( dir, crandom(), crandom(), 0.0f );
+		VectorNormalize( dir );
+	}
+
+	sfx = media->sfxArmorBreak[rand() & 3];
+	if ( !sfx ) {
+		sfx = media->sfxLoperClank[rand() & 3];
+	}
+	if ( sfx ) {
+		vec3_t sndOrigin;
+		VectorCopy( origin, sndOrigin );
+		trap_S_StartSound( sndOrigin, cent->currentState.number, CHAN_AUTO, sfx );
+	}
+
+	velocity[0] = dir[0] * ( 150.0f + 90.0f * random() );
+	velocity[1] = dir[1] * ( 150.0f + 90.0f * random() );
+	velocity[2] = 220.0f + 110.0f * random();
+
+	le = CG_AllocLocalEntity();
+	re = &le->refEntity;
+	le->leType = LE_FRAGMENT;
+	le->startTime = cg.time;
+	le->endTime = le->startTime + 14000 + (int)( crandom() * 3000.0f );
+
+	VectorCopy( origin, re->origin );
+	AxisCopy( axisDefault, re->axis );
+	re->hModel = hPieceModel;
+
+	le->pos.trType = TR_GRAVITY;
+	VectorCopy( origin, le->pos.trBase );
+	VectorCopy( velocity, le->pos.trDelta );
+	le->pos.trTime = cg.time;
+
+	le->angles.trType = TR_LINEAR;
+	VectorClear( le->angles.trBase );
+	VectorSet( le->angles.trDelta, crandom() * 220.0f, ( 120.0f + ( rand() & 380 ) ) - 250.0f, 360.0f );
+	le->angles.trTime = cg.time;
+
+	le->bounceFactor = 0.4f;
+	le->leBounceSoundType = LEBS_BRASS;
+	le->leMarkType = LEMT_NONE;
+}
+
+static void CG_RtcwRenderAndShedArmor( centity_t *cent, cgRtcwAiEntState_t *st,
+	const cgRtcwCharMedia_t *media, const refEntity_t *body, const refEntity_t *head,
+	const vec3_t lightOrigin )
+{
+	const entityState_t *es = &cent->currentState;
+	unsigned int newMask = (unsigned int)es->constantLight;
+	refEntity_t acc;
+	int i;
+
+	if ( media->numArmorSlots <= 0 ) {
+		return;
+	}
+
+	if ( st->prevArmorInit && !cg_paused.integer ) {
+		unsigned int newlyBroken = ( newMask & 0xFFFFu ) & ~( st->prevArmorMask & 0xFFFFu );
+		for ( i = 0; i < media->numDynamicArmorSlots; i++ ) {
+			if ( newlyBroken & ( 1u << i ) ) {
+				const cgRtcwArmorSlot_t *slot = &media->armorSlots[i];
+				qhandle_t hFling = ( newMask & ( 1u << ( 16 + i ) ) ) ? slot->hDam2 : slot->hDam1;
+				vec3_t pieceOrg;
+				if ( !hFling ) {
+					hFling = slot->hDam1 ? slot->hDam1 : slot->hIntact;
+				}
+				if ( !CG_RtcwGetRefTagWorldPos( body, slot->tagName, pieceOrg ) ) {
+					VectorCopy( cent->lerpOrigin, pieceOrg );
+					pieceOrg[2] += 28.0f;
+				}
+				CG_RtcwFlingArmorFragment( cent, media, pieceOrg, hFling );
+			}
+		}
+
+		if ( ( newlyBroken & RTCW_SUPER_HELMET_LOST_BIT ) && es->modelindex == RTCW_AICHAR_SUPERSOLDIER ) {
+			for ( i = 0; i < media->numAccs; i++ ) {
+				if ( !Q_stricmp( media->accs[i].tagName, "tag_mouth" ) && media->accs[i].model ) {
+					vec3_t hatOrg;
+					if ( !CG_RtcwGetRefTagWorldPos( head, "tag_mouth", hatOrg )
+						&& !CG_RtcwGetRefTagWorldPos( body, "tag_mouth", hatOrg ) ) {
+						VectorCopy( head->origin, hatOrg );
+					}
+					CG_RtcwFlingArmorFragment( cent, media, hatOrg, media->accs[i].model );
+					break;
+				}
+			}
+		}
+	}
+	st->prevArmorInit = qtrue;
+	st->prevArmorMask = newMask;
+
+	for ( i = 0; i < media->numArmorSlots; i++ ) {
+		const cgRtcwArmorSlot_t *slot = &media->armorSlots[i];
+		qhandle_t hDraw;
+		orientation_t checkTag;
+
+		if ( i >= media->numDynamicArmorSlots || !( newMask & ( 1u << i ) ) ) {
+			hDraw = slot->hIntact;
+		} else {
+			hDraw = ( newMask & ( 1u << ( 16 + i ) ) ) ? slot->hDam1 : slot->hDam2;
+		}
+		if ( !hDraw ) {
+			continue;
+		}
+		if ( trap_R_LerpTagEntity( &checkTag, body, slot->tagName, 0 ) < 0 ) {
+			continue;
+		}
+
+		Com_Memset( &acc, 0, sizeof( acc ) );
+		acc.reType = RT_MODEL;
+		acc.hModel = hDraw;
+		acc.renderfx = RF_LIGHTING_ORIGIN;
+		VectorCopy( lightOrigin, acc.lightingOrigin );
+		AxisClear( acc.axis );
+		CG_PositionEntityOnTag( &acc, body, body->hModel, (char *)slot->tagName );
+		trap_R_AddRefEntityToScene( &acc );
 	}
 }
 
@@ -955,6 +1328,15 @@ void CG_RtcwAiCharacter( centity_t *cent ) {
 	VectorCopy( cent->lerpOrigin, body.origin );
 	VectorCopy( cent->lerpOrigin, body.oldorigin );
 	AnglesToAxis( cent->lerpAngles, body.axis );
+	{
+		float activeScale = ( skinVar && skinVar->modelScale > 0.0f ) ? skinVar->modelScale : media->modelScale;
+		if ( activeScale > 0.0f && (float)fabs( activeScale - 1.0f ) > 0.01f ) {
+			VectorScale( body.axis[0], activeScale, body.axis[0] );
+			VectorScale( body.axis[1], activeScale, body.axis[1] );
+			VectorScale( body.axis[2], activeScale, body.axis[2] );
+			body.nonNormalizedAxes = qtrue;
+		}
+	}
 
 	if ( !media->torsoModel && !( es->eFlags & EF_DEAD )
 		&& ( es->angles2[PITCH] != 0.0f || es->angles2[YAW] != 0.0f ) ) {
@@ -1063,6 +1445,12 @@ void CG_RtcwAiCharacter( centity_t *cent ) {
 			qboolean isSkinWeap = !Q_stricmp( activeAccs[i].tagName, "tag_weapon" ) ? qtrue : qfalse;
 			orientation_t checkTag;
 
+			if ( es->modelindex == RTCW_AICHAR_SUPERSOLDIER
+				&& !Q_stricmp( activeAccs[i].tagName, "tag_mouth" )
+				&& ( (unsigned int)es->constantLight & RTCW_SUPER_HELMET_LOST_BIT ) ) {
+				continue;
+			}
+
 			if ( isSkinWeap ) {
 				hasSkinWeapon = qtrue;
 				if ( es->eFlags & EF_DEAD ) {
@@ -1071,7 +1459,11 @@ void CG_RtcwAiCharacter( centity_t *cent ) {
 			}
 
 			if ( trap_R_LerpTagEntity( &checkTag, parentRef, activeAccs[i].tagName, 0 ) < 0 ) {
-				continue;
+				if ( parentRef != upperRef && trap_R_LerpTagEntity( &checkTag, upperRef, activeAccs[i].tagName, 0 ) >= 0 ) {
+					parentRef = upperRef;
+				} else {
+					continue;
+				}
 			}
 
 			Com_Memset( &acc, 0, sizeof( acc ) );
@@ -1120,6 +1512,8 @@ void CG_RtcwAiCharacter( centity_t *cent ) {
 			CG_AddPlayerWeapon( upperRef, NULL, cent, TEAM_FREE );
 		}
 	}
+
+	CG_RtcwRenderAndShedArmor( cent, st, media, &body, &head, lightOrigin );
 
 	if ( es->modelindex == RTCW_AICHAR_LOPER ) {
 		CG_RtcwAddLoperEffects( cent, st, media, &body );

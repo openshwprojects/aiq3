@@ -457,6 +457,7 @@ void Display_CacheAll( void );
 void *UI_Alloc( int size );
 void UI_InitMemory( void );
 qboolean UI_OutOfMemory( void );
+void Item_RunScript( itemDef_t *item, const char *s );
 
 void Controls_GetConfig( void );
 void Controls_SetConfig(qboolean restart);

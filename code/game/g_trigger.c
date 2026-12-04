@@ -145,13 +145,52 @@ trigger_push
 ==============================================================================
 */
 
-void trigger_push_touch (gentity_t *self, gentity_t *other, trace_t *trace ) {
+#define TRIGGER_PUSH_TOGGLE				1
+#define TRIGGER_PUSH_REMOVEAFTERTOUCH	2
+#define TRIGGER_PUSH_PLAYERONLY			4
+
+static void G_RemoveTriggerPushAfterTouch( gentity_t *self ) {
+	if ( self->spawnflags & TRIGGER_PUSH_REMOVEAFTERTOUCH ) {
+		self->touch = NULL;
+		trap_UnlinkEntity( self );
+		self->think = G_FreeEntity;
+		self->nextthink = level.time + FRAMETIME;
+	}
+}
+
+void trigger_push_touch( gentity_t *self, gentity_t *other, trace_t *trace ) {
+	(void)trace;
+
+	if ( other->s.eType == ET_AI_CHARACTER ) {
+		if ( self->spawnflags & TRIGGER_PUSH_PLAYERONLY ) {
+			return;
+		}
+		G_RtcwLaunchAiCharacter( other, self->s.origin2 );
+		G_RemoveTriggerPushAfterTouch( self );
+		return;
+	}
 
 	if ( !other->client ) {
 		return;
 	}
 
-	BG_TouchJumpPad( &other->client->ps, &self->s );
+	if ( ( self->spawnflags & TRIGGER_PUSH_PLAYERONLY ) && ( other->r.svFlags & SVF_BOT ) ) {
+		return;
+	}
+
+	if ( self->s.eType == ET_PUSH_TRIGGER ) {
+		BG_TouchJumpPad( &other->client->ps, &self->s );
+	} else {
+		if ( other->client->ps.pm_type != PM_NORMAL ) {
+			return;
+		}
+		if ( other->client->ps.powerups[PW_FLIGHT] ) {
+			return;
+		}
+		VectorCopy( self->s.origin2, other->client->ps.velocity );
+	}
+
+	G_RemoveTriggerPushAfterTouch( self );
 }
 
 
@@ -168,8 +207,13 @@ void AimAtTarget( gentity_t *self ) {
 	float		height, gravity, time, forward;
 	float		dist;
 
-	VectorAdd( self->r.absmin, self->r.absmax, origin );
-	VectorScale ( origin, 0.5, origin );
+	if ( !VectorCompare( self->r.absmin, vec3_origin ) || !VectorCompare( self->r.absmax, vec3_origin ) ) {
+		VectorAdd( self->r.absmin, self->r.absmax, origin );
+	} else {
+		VectorAdd( self->r.mins, self->r.maxs, origin );
+		VectorAdd( origin, self->s.origin, origin );
+	}
+	VectorScale ( origin, 0.5f, origin );
 
 	ent = G_PickTarget( self->target );
 	if ( !ent ) {
@@ -179,7 +223,7 @@ void AimAtTarget( gentity_t *self ) {
 
 	height = ent->s.origin[2] - origin[2];
 	gravity = g_gravity.value;
-	time = sqrt( height / ( .5 * gravity ) );
+	time = sqrt( fabs( height / ( 0.5f * gravity ) ) );
 	if ( !time ) {
 		G_FreeEntity( self );
 		return;
@@ -196,25 +240,45 @@ void AimAtTarget( gentity_t *self ) {
 	self->s.origin2[2] = time * gravity;
 }
 
+void trigger_push_use( gentity_t *self, gentity_t *other, gentity_t *activator ) {
+	(void)other;
+	(void)activator;
+	self->touch = trigger_push_touch;
+	trap_LinkEntity( self );
+}
 
-/*QUAKED trigger_push (.5 .5 .5) ?
+/*QUAKED trigger_push (.5 .5 .5) ? TOGGLE REMOVEAFTERTOUCH PUSHPLAYERONLY
 Must point at a target_position, which will be the apex of the leap.
-This will be client side predicted, unlike target_push
+This will be client side predicted for standard Quake 3 jump pads (spawnflags == 0).
+RTCW scripted jump triggers use TOGGLE (1), REMOVEAFTERTOUCH (2), and PUSHPLAYERONLY (4).
 */
 void SP_trigger_push( gentity_t *self ) {
 	InitTrigger (self);
 
-	// unlike other triggers, we need to send this one to the client
-	self->r.svFlags &= ~SVF_NOCLIENT;
-
-	// make sure the client precaches this sound
-	G_SoundIndex("sound/world/jumppad.wav");
-
-	self->s.eType = ET_PUSH_TRIGGER;
-	self->touch = trigger_push_touch;
 	self->think = AimAtTarget;
 	self->nextthink = level.time + FRAMETIME;
-	trap_LinkEntity (self);
+
+	if ( self->spawnflags & ( TRIGGER_PUSH_TOGGLE | TRIGGER_PUSH_REMOVEAFTERTOUCH | TRIGGER_PUSH_PLAYERONLY ) ) {
+		/* RTCW scripted / conditional jump trigger: keep server-authoritative (SVF_NOCLIENT)
+		   so client prediction never launches the player on dormant TOGGLE jump pads. */
+		self->s.eType = ET_GENERAL;
+		if ( self->spawnflags & TRIGGER_PUSH_TOGGLE ) {
+			self->use = trigger_push_use;
+			self->touch = NULL;
+			trap_UnlinkEntity( self );
+		} else {
+			self->touch = trigger_push_touch;
+			trap_LinkEntity( self );
+		}
+		return;
+	}
+
+	// Standard Quake 3 bouncepad: send to client for prediction and jumppad sound
+	self->r.svFlags &= ~SVF_NOCLIENT;
+	G_SoundIndex( "sound/world/jumppad.wav" );
+	self->s.eType = ET_PUSH_TRIGGER;
+	self->touch = trigger_push_touch;
+	trap_LinkEntity( self );
 }
 
 

@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 //
 // cg_main.c -- initialization and primary entry point for cgame
 #include "cg_local.h"
+#include "cg_camera.h"
 
 #ifdef MISSIONPACK
 #include "../ui/ui_shared.h"
@@ -101,6 +102,8 @@ vmCvar_t	cg_shadows;
 vmCvar_t	cg_gibs;
 vmCvar_t	cg_drawTimer;
 vmCvar_t	cg_drawFPS;
+vmCvar_t	cg_drawSpeed;
+vmCvar_t	cg_useWeapsForZoom;
 vmCvar_t	cg_drawSnapshot;
 vmCvar_t	cg_draw3dIcons;
 vmCvar_t	cg_drawIcons;
@@ -185,6 +188,9 @@ vmCvar_t	cg_oldRail;
 vmCvar_t	cg_oldRocket;
 vmCvar_t	cg_oldPlasma;
 vmCvar_t	cg_trueLightning;
+vmCvar_t	cg_letterbox;
+vmCvar_t	cg_youGotMail;
+vmCvar_t	cg_notebookpages;
 
 #ifdef MISSIONPACK
 vmCvar_t 	cg_redTeamName;
@@ -214,12 +220,15 @@ static cvarTable_t cvarTable[] = {
 	{ &cg_zoomFov, "cg_zoomfov", "22.5", CVAR_ARCHIVE },
 	{ &cg_fov, "cg_fov", "90", CVAR_ARCHIVE },
 	{ &cg_viewsize, "cg_viewsize", "100", CVAR_ARCHIVE },
+	{ &cg_letterbox, "cg_letterbox", "0", CVAR_TEMP },
 	{ &cg_shadows, "cg_shadows", "1", CVAR_ARCHIVE  },
 	{ &cg_gibs, "cg_gibs", "1", CVAR_ARCHIVE  },
 	{ &cg_draw2D, "cg_draw2D", "1", CVAR_ARCHIVE  },
 	{ &cg_drawStatus, "cg_drawStatus", "1", CVAR_ARCHIVE  },
 	{ &cg_drawTimer, "cg_drawTimer", "0", CVAR_ARCHIVE  },
 	{ &cg_drawFPS, "cg_drawFPS", "0", CVAR_ARCHIVE  },
+	{ &cg_drawSpeed, "cg_drawSpeed", "0", CVAR_ARCHIVE  },
+	{ &cg_useWeapsForZoom, "cg_useWeapsForZoom", "1", CVAR_ARCHIVE  },
 	{ &cg_drawSnapshot, "cg_drawSnapshot", "0", CVAR_ARCHIVE  },
 	{ &cg_draw3dIcons, "cg_draw3dIcons", "1", CVAR_ARCHIVE  },
 	{ &cg_drawIcons, "cg_drawIcons", "1", CVAR_ARCHIVE  },
@@ -308,6 +317,8 @@ static cvarTable_t cvarTable[] = {
 	{ &cg_scorePlum, "cg_scorePlums", "1", CVAR_USERINFO | CVAR_ARCHIVE},
 	{ &cg_smoothClients, "cg_smoothClients", "0", CVAR_USERINFO | CVAR_ARCHIVE},
 	{ &cg_cameraMode, "com_cameraMode", "0", CVAR_CHEAT},
+	{ &cg_youGotMail, "cg_youGotMail", "0", 0 },
+	{ &cg_notebookpages, "cg_notebookpages", "3", 0 },
 
 	{ &pmove_fixed, "pmove_fixed", "0", CVAR_SYSTEMINFO},
 	{ &pmove_msec, "pmove_msec", "8", CVAR_SYSTEMINFO},
@@ -773,6 +784,20 @@ static void CG_RegisterSounds( void ) {
 		cgs.media.debBounce2Sound = trap_S_RegisterSound( "sound/world/stonefall.wav", qfalse );
 		cgs.media.sfx_dynamiteexp = trap_S_RegisterSound( "sound/weapons/dynamite/dynamite_exp.wav", qfalse );
 		cgs.media.sfx_dynamiteexpDist = trap_S_RegisterSound( "sound/weapons/dynamite/dynamite_exp_dist.wav", qfalse );
+		cgs.media.dynamiteBounceSound = trap_S_RegisterSound( "sound/weapons/dynamite/dynamite_bounce.wav", qfalse );
+		cgs.media.useStaminaSound = trap_S_RegisterSound( "sound/pickup/holdable/use_stamina.wav", qfalse );
+		cgs.media.grenadePulseSound[0] = trap_S_RegisterSound( "sound/weapons/grenade/grenpulse1.wav", qfalse );
+		cgs.media.grenadePulseSound[1] = trap_S_RegisterSound( "sound/weapons/grenade/grenpulse2.wav", qfalse );
+		cgs.media.grenadePulseSound[2] = trap_S_RegisterSound( "sound/weapons/grenade/grenpulse3.wav", qfalse );
+		cgs.media.grenadePulseSound[3] = trap_S_RegisterSound( "sound/weapons/grenade/grenpulse4.wav", qfalse );
+		cgs.media.grenadeBounceMetal[0] = trap_S_RegisterSound( "sound/weapons/grenade/hg_metal1a.wav", qfalse );
+		cgs.media.grenadeBounceMetal[1] = trap_S_RegisterSound( "sound/weapons/grenade/hg_metal2a.wav", qfalse );
+		cgs.media.grenadeBounceWood[0] = trap_S_RegisterSound( "sound/weapons/grenade/hg_wood1a.wav", qfalse );
+		cgs.media.grenadeBounceWood[1] = trap_S_RegisterSound( "sound/weapons/grenade/hg_wood2a.wav", qfalse );
+		cgs.media.wolfkickModel = trap_R_RegisterModel( "models/weapons2/foot/v_wolfoot_10f.mdc" );
+		cgs.media.fkickwall = trap_S_RegisterSound( "sound/weapons/melee/fstatck.wav", qfalse );
+		cgs.media.fkickflesh = cgs.media.fkickwall;
+		cgs.media.fkickmiss = trap_S_RegisterSound( "sound/weapons/melee/fstmiss.wav", qfalse );
 		cgs.media.flameSound = trap_S_RegisterSound( "sound/weapons/flamethrower/fl_fire.wav", qfalse );
 		cgs.media.flameBlowSound = trap_S_RegisterSound( "sound/weapons/flamethrower/fl_blow.wav", qfalse );
 		cgs.media.flameStartSound = trap_S_RegisterSound( "sound/weapons/flamethrower/fl_start.wav", qfalse );
@@ -1133,6 +1158,8 @@ static void CG_RegisterGraphics( void ) {
 		cgs.media.smallgunBrassModel = trap_R_RegisterModel( "models/weapons2/shells/sm_shell.md3" );
 		cgs.media.panzerfaustBrassModel = trap_R_RegisterModel( "models/weapons2/shells/pf_shell.md3" );
 		cgs.media.rtcwClipboardHintShader = trap_R_RegisterShaderNoMip( "gfx/2d/clipboardHint" );
+		cgs.media.youGotMailShader = trap_R_RegisterShaderNoMip( "gfx/2d/yougotmail" );
+		cgs.media.youGotObjectiveShader = trap_R_RegisterShaderNoMip( "gfx/2d/yougotobjective" );
 	}
 	cgs.media.shotgunBrassModel = trap_R_RegisterModel( "models/weapons2/shells/s_shell.md3" );
 
@@ -1160,8 +1187,13 @@ static void CG_RegisterGraphics( void ) {
 	if ( trap_FS_FOpenFile( "sprites/loperGroundCharge.tga", NULL, FS_READ ) > 0 ) {
 		cgs.media.loperGroundChargeShader = trap_R_RegisterShader( "loperGroundCharge" );
 	}
-	if ( !cgs.media.lightningBoltShader && trap_FS_FOpenFile( "sprites/bolt1.tga", NULL, FS_READ ) > 0 ) {
-		cgs.media.lightningBoltShader = trap_R_RegisterShader( "lightningBolt" );
+	if ( trap_FS_FOpenFile( "sprites/lightningGlow.tga", NULL, FS_READ ) > 0 ) {
+		cgs.media.lightningHitWallShader = trap_R_RegisterShader( "lightningHitWall" );
+	}
+	if ( !cgs.media.lightningBoltShader
+		&& ( trap_FS_FOpenFile( "sprites/lightning.jpg", NULL, FS_READ ) > 0
+			|| trap_FS_FOpenFile( "sprites/lightning.tga", NULL, FS_READ ) > 0 ) ) {
+		cgs.media.lightningBoltShader = trap_R_RegisterShader( "lightningBoltRtcw" );
 	}
 
 	if ( !cgs.isRtcw || trap_FS_FOpenFile( "models/weaphits/boom01.md3", NULL, FS_READ ) > 0 ) {
@@ -1173,7 +1205,9 @@ static void CG_RegisterGraphics( void ) {
 		cgs.media.smokeParticleShader = trap_R_RegisterShader( "smokeParticle" );
 		cgs.media.sparkParticleShader = trap_R_RegisterShader( "sparkParticle" );
 		cgs.media.sparkFlareShader = trap_R_RegisterShader( "sparkFlareParticle" );
-		cgs.media.lightningBoltShader = trap_R_RegisterShader( "lightningBolt" );
+		if ( !cgs.media.lightningBoltShader ) {
+			cgs.media.lightningBoltShader = trap_R_RegisterShader( "lightningBoltRtcw" );
+		}
 		cgs.media.reticleShaderSimpleQ = trap_R_RegisterShader( "gfx/misc/reticlesimple_quarter" );
 		cgs.media.snooperShaderSimple = trap_R_RegisterShader( "gfx/misc/snoopersimple" );
 		cgs.media.smokePuffShaderdirty = trap_R_RegisterShader( "smokePuffdirty" );
@@ -2104,6 +2138,7 @@ void CG_Init( int serverMessageNum, int serverCommandSequence, int clientNum ) {
 	memset( cg_entities, 0, sizeof(cg_entities) );
 	memset( cg_weapons, 0, sizeof(cg_weapons) );
 	memset( cg_items, 0, sizeof(cg_items) );
+	CG_ClearCameraState();
 
 	cg.clientNum = clientNum;
 

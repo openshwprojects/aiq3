@@ -412,6 +412,9 @@ void target_kill_use( gentity_t *self, gentity_t *other, gentity_t *activator ) 
 		gentity_t *ent = NULL;
 		while ( ( ent = G_Find( ent, FOFS( targetname ), self->target ) ) != NULL ) {
 			if ( !ent->client ) {
+				if ( ent->s.eType == ET_AI_CHARACTER ) {
+					G_RtcwClearAiState( ent );
+				}
 				trap_UnlinkEntity( ent );
 				G_FreeEntity( ent );
 			}

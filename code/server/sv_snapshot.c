@@ -293,6 +293,7 @@ static void SV_AddEntitiesVisibleFromPoint( vec3_t origin, clientSnapshot_t *fra
 									snapshotEntityNumbers_t *eNums, qboolean portal ) {
 	int		e, i;
 	sharedEntity_t *ent;
+	sharedEntity_t *playerEnt;
 	svEntity_t	*svEnt;
 	int		l;
 	int		clientarea, clientcluster;
@@ -315,6 +316,8 @@ static void SV_AddEntitiesVisibleFromPoint( vec3_t origin, clientSnapshot_t *fra
 	frame->areabytes = CM_WriteAreaBits( frame->areabits, clientarea );
 
 	clientpvs = CM_ClusterPVS (clientcluster);
+
+	playerEnt = SV_GentityNum( frame->ps.clientNum );
 
 	for ( e = 0 ; e < sv.num_entities ; e++ ) {
 		ent = SV_GentityNum(e);
@@ -358,6 +361,16 @@ static void SV_AddEntitiesVisibleFromPoint( vec3_t origin, clientSnapshot_t *fra
 
 		// don't double add an entity through portals
 		if ( svEnt->snapshotCounter == sv.snapshotCounter ) {
+			continue;
+		}
+
+		// if this client is viewing from an RTCW cutscene camera, build PVS from the camera portal
+		if ( ( playerEnt->s.eFlags & EF_VIEWING_CAMERA ) && !portal ) {
+			if ( ent->r.svFlags & SVF_PORTAL ) {
+				Com_Memset( frame->areabits, 0, sizeof( frame->areabits ) );
+				SV_AddEntToSnapshot( svEnt, ent, eNums );
+				SV_AddEntitiesVisibleFromPoint( ent->s.origin2, frame, eNums, qtrue );
+			}
 			continue;
 		}
 

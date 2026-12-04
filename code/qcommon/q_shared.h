@@ -679,6 +679,7 @@ float	Q_crandom( int *seed );
 
 void vectoangles( const vec3_t value1, vec3_t angles);
 void AnglesToAxis( const vec3_t angles, vec3_t axis[3] );
+void AxisToAngles( vec3_t axis[3], vec3_t angles );
 
 void AxisClear( vec3_t axis[3] );
 void AxisCopy( vec3_t in[3], vec3_t out[3] );
@@ -1246,6 +1247,8 @@ typedef struct playerState_s {
 #define	BUTTON_ANY			2048			// any key whatsoever
 #define	BUTTON_RELOAD		4096			// manual magazine reload (+reload / button12)
 #define	BUTTON_WEAPALT		8192			// alternate weapon fire (+button13)
+#define	BUTTON_SPRINT		16384			// RTCW sprint (+sprint / button14)
+#define	BUTTON_WOLFKICK		32768			// RTCW boot kick (+kick / button15 / wolfkick)
 
 #define	MOVE_RUN			120			// if forwardmove or rightmove are >= MOVE_RUN,
 										// then BUTTON_WALKING should be set

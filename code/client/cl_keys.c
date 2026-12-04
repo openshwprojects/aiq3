@@ -1265,6 +1265,20 @@ void CL_KeyDownEvent( int key, unsigned time )
 		return;
 	}
 
+	// RTCW cutscenes: ESC, SPACE, or ENTER interrupts the active camera instead of opening pause UI
+	if ( clc.state == CA_ACTIVE && !clc.demoplaying && cl.snap.valid
+		&& ( cl.snap.ps.eFlags & EF_VIEWING_CAMERA ) ) {
+		if ( !( Key_GetCatcher() & ( KEYCATCH_UI | KEYCATCH_CONSOLE ) ) ) {
+			if ( keys[key].repeats == 1 && ( key == K_ESCAPE || key == K_SPACE || key == K_ENTER ) ) {
+				CL_AddReliableCommand( "cameraInterrupt", qfalse );
+			}
+			return;
+		}
+		if ( ( Key_GetCatcher() & KEYCATCH_CONSOLE ) && key == K_ESCAPE ) {
+			return;
+		}
+	}
+
 
 	// keys can still be used for bound actions
 	if ( ( key < 128 || key == K_MOUSE1 ) &&
@@ -1304,6 +1318,15 @@ void CL_KeyDownEvent( int key, unsigned time )
 		}
 
 		VM_Call( uivm, UI_KEY_EVENT, key, qtrue );
+		return;
+	}
+
+	// Allow the key bound to "notebook" to toggle-close an active RTCW notebook overlay
+	if ( ( Key_GetCatcher() & KEYCATCH_UI ) && !( Key_GetCatcher() & KEYCATCH_CONSOLE )
+		&& keys[key].binding && !Q_stricmp( keys[key].binding, "notebook" ) ) {
+		if ( uivm ) {
+			VM_Call( uivm, UI_KEY_EVENT, K_ESCAPE, qtrue );
+		}
 		return;
 	}
 

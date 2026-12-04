@@ -229,6 +229,9 @@ typedef struct centity_s {
 	int				dl_oldframe;
 	float			dl_backlerp;
 	int				dl_time;
+
+	int				processedFrame;
+	refEntity_t		refEnt;
 } centity_t;
 
 
@@ -599,6 +602,7 @@ typedef struct {
 
 	// input state sent to server
 	int			weaponSelect;
+	int			grenLastTime;
 
 	// auto rotating items
 	vec3_t		autoAngles;
@@ -706,6 +710,8 @@ typedef struct {
 	int			weaponSelectTime;
 	int			weaponAnimation;
 	int			weaponAnimationTime;
+	int			wolfKickStartTime;
+	qboolean	wolfKickActive;
 
 	// blend blobs
 	float		damageTime;
@@ -731,7 +737,10 @@ typedef struct {
 	float		xyspeed;
 	int     nextOrbitTime;
 
-	//qboolean cameraMode;		// if rendering from a loaded camera
+	qboolean	cameraMode;			// if rendering from an RTCW cutscene .camera
+	qboolean	letterbox;
+	vec3_t		lastSentCamOrigin;
+	int			lastCamOriginSentTime;
 
 	int			screenFadeStartTime;
 	int			screenFadeDuration;
@@ -758,6 +767,8 @@ typedef struct {
 	qhandle_t	charsetPropB;
 	qhandle_t	whiteShader;
 	qhandle_t	rtcwClipboardHintShader;
+	qhandle_t	youGotMailShader;
+	qhandle_t	youGotObjectiveShader;
 
 #ifdef MISSIONPACK
 	qhandle_t	redCubeModel;
@@ -1019,6 +1030,7 @@ typedef struct {
 
 	sfxHandle_t flightSound;
 	sfxHandle_t medkitSound;
+	sfxHandle_t useStaminaSound;
 
 #ifdef MISSIONPACK
 	sfxHandle_t weaponHoverSound;
@@ -1131,6 +1143,14 @@ typedef struct {
 	sfxHandle_t	debBounce2Sound;
 	sfxHandle_t	sfx_dynamiteexp;
 	sfxHandle_t	sfx_dynamiteexpDist;
+	sfxHandle_t	dynamiteBounceSound;
+	sfxHandle_t	grenadePulseSound[4];
+	sfxHandle_t	grenadeBounceMetal[2];
+	sfxHandle_t	grenadeBounceWood[2];
+	qhandle_t	wolfkickModel;
+	sfxHandle_t	fkickwall;
+	sfxHandle_t	fkickflesh;
+	sfxHandle_t	fkickmiss;
 
 	// RTCW Flamethrower & Tesla media
 	qhandle_t	flamethrowerFireStream;
@@ -1258,6 +1278,8 @@ extern	vmCvar_t		cg_shadows;
 extern	vmCvar_t		cg_gibs;
 extern	vmCvar_t		cg_drawTimer;
 extern	vmCvar_t		cg_drawFPS;
+extern	vmCvar_t		cg_drawSpeed;
+extern	vmCvar_t		cg_useWeapsForZoom;
 extern	vmCvar_t		cg_drawSnapshot;
 extern	vmCvar_t		cg_draw3dIcons;
 extern	vmCvar_t		cg_drawIcons;
@@ -1341,6 +1363,9 @@ extern	vmCvar_t		cg_oldRail;
 extern	vmCvar_t		cg_oldRocket;
 extern	vmCvar_t		cg_oldPlasma;
 extern	vmCvar_t		cg_trueLightning;
+extern	vmCvar_t		cg_letterbox;
+extern	vmCvar_t		cg_youGotMail;
+extern	vmCvar_t		cg_notebookpages;
 #ifdef MISSIONPACK
 extern	vmCvar_t		cg_redTeamName;
 extern	vmCvar_t		cg_blueTeamName;
@@ -1524,6 +1549,7 @@ void CG_PrevWeapon_f( void );
 void CG_Weapon_f( void );
 void CG_WeaponBank_f( void );
 void CG_AltWeapon_f( void );
+void CG_CheckScopeMovementExit( void );
 
 void CG_RegisterWeapon( int weaponNum );
 void CG_RegisterItemVisuals( int itemNum );

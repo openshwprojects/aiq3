@@ -545,3 +545,37 @@ char *R_SelectBestShaderDefinition( char **bucket, const char *shaderName )
 
 	return matches[0];
 }
+
+int R_AppendCrossGameShaderAliases( char *dst, int dstSize )
+{
+	static const char rtcwBoltAlias[] =
+		"\nlightningBoltRtcw\n"
+		"{\n"
+		"\tnopicmip\n"
+		"\tcull disable\n"
+		"\tnofog\n"
+		"\tentityMergable\n"
+		"\t{\n"
+		"\t\tmap sprites/lightning.tga\n"
+		"\t\tblendFunc GL_SRC_ALPHA GL_ONE\n"
+		"\t\trgbGen vertex\n"
+		"\t\talphaGen vertex\n"
+		"\t}\n"
+		"}\n";
+	int len;
+
+	if ( !dst || dstSize <= 1 ) {
+		return 0;
+	}
+	if ( !R_ShaderImageExistsInVfs( "sprites/lightning.tga" ) ) {
+		return 0;
+	}
+
+	len = (int)strlen( rtcwBoltAlias );
+	if ( len + 1 > dstSize ) {
+		return 0;
+	}
+
+	Com_Memcpy( dst, rtcwBoltAlias, len + 1 );
+	return len;
+}

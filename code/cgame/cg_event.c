@@ -181,6 +181,7 @@ static void CG_Obituary( entityState_t *ent ) {
 			break;
 		case MOD_ROCKET_SPLASH:
 		case MOD_PANZERFAUST_SPLASH:
+		case MOD_DYNAMITE_SPLASH:
 			if ( gender == GENDER_FEMALE )
 				message = "blew herself up";
 			else if ( gender == GENDER_NEUTER )
@@ -377,6 +378,14 @@ static void CG_Obituary( entityState_t *ent ) {
 			message = "was blown apart by";
 			message2 = "'s Panzerfaust";
 			break;
+		case MOD_DYNAMITE:
+		case MOD_DYNAMITE_SPLASH:
+			message = "was blasted by";
+			message2 = "'s dynamite";
+			break;
+		case MOD_KICKED:
+			message = "was booted by";
+			break;
 		case MOD_BFG:
 		case MOD_BFG_SPLASH:
 			message = "was blasted by";
@@ -470,6 +479,15 @@ static void CG_UseItem( centity_t *cent ) {
 		trap_S_StartSound (NULL, es->number, CHAN_BODY, cgs.media.medkitSound );
 		break;
 
+	case HI_STAMINA:
+		if ( !cgs.media.useStaminaSound ) {
+			cgs.media.useStaminaSound = trap_S_RegisterSound( "sound/pickup/holdable/use_stamina.wav", qfalse );
+		}
+		if ( cgs.media.useStaminaSound ) {
+			trap_S_StartSound( NULL, es->number, CHAN_BODY, cgs.media.useStaminaSound );
+		}
+		break;
+
 #ifdef MISSIONPACK
 	case HI_KAMIKAZE:
 		break;
@@ -537,11 +555,14 @@ static void CG_ItemPickup( int itemNum ) {
 		if ( weap == WP_COLT && BG_PlayerHasWeapon( &cg.predictedPlayerState, WP_AKIMBO ) ) {
 			weap = WP_AKIMBO;
 		}
+		// scope pickups (Sniper Scope / Snooper Rifle / FG42 Scope) select their base rifle; weapalt raises the scope
+		if ( weap == WP_SNIPERRIFLE || weap == WP_SNOOPERSCOPE || weap == WP_FG42SCOPE ) {
+			weap = weapAlts[weap];
+		}
 		if ( cg_autoswitch.integer ) {
 			qboolean rtcwMode = ( cgs.isRtcw || ( cg.snap && cg.snap->ps.stats[STAT_RTCW_MODE] ) ) ? qtrue : qfalse;
 			if ( rtcwMode ) {
-				if ( weap != WP_RTCW_KNIFE && weap != WP_RTCW_GRENADE && weap != WP_RTCW_PINEAPPLE && weap != WP_RTCW_DYNAMITE
-					&& weap != WP_SNIPERRIFLE && weap != WP_SNOOPERSCOPE && weap != WP_FG42SCOPE ) {
+				if ( weap != WP_RTCW_KNIFE && weap != WP_RTCW_GRENADE && weap != WP_RTCW_PINEAPPLE && weap != WP_RTCW_DYNAMITE ) {
 					int newRank = CG_RtcwWeaponRank( weap );
 					int curRank = CG_RtcwWeaponRank( cg.weaponSelect );
 					qboolean isNew = ( !cg.snap || !BG_PlayerHasWeapon( &cg.snap->ps, weap ) ) ? qtrue : qfalse;
@@ -1395,6 +1416,41 @@ void CG_EntityEvent( centity_t *cent, vec3_t position ) {
 		cent->akimboFire = qfalse;
 		CG_FireWeapon( cent );
 		break;
+	case EV_GRENADE_SUICIDE:
+		DEBUGNAME("EV_GRENADE_SUICIDE");
+		VectorSet( dir, 0.0f, 0.0f, 1.0f );
+		CG_MissileHitWall( WP_RTCW_GRENADE, 0, position, dir, IMPACTSOUND_DEFAULT );
+		break;
+	case EV_WOLFKICK_HIT_WALL:
+		DEBUGNAME("EV_WOLFKICK_HIT_WALL");
+		if ( !cgs.media.fkickwall ) {
+			cgs.media.fkickwall = trap_S_RegisterSound( "sound/weapons/melee/fstatck.wav", qfalse );
+		}
+		if ( cgs.media.fkickwall ) {
+			trap_S_StartSound( NULL, es->number, CHAN_AUTO, cgs.media.fkickwall );
+		}
+		ByteToDir( es->eventParm, dir );
+		CG_SmokePuff( position, dir, 10.0f, 0.8f, 0.78f, 0.72f, 0.35f, 450, cg.time, 0, 0, cgs.media.smokePuffShader );
+		break;
+	case EV_WOLFKICK_HIT_FLESH:
+		DEBUGNAME("EV_WOLFKICK_HIT_FLESH");
+		if ( !cgs.media.fkickflesh ) {
+			cgs.media.fkickflesh = trap_S_RegisterSound( "sound/weapons/melee/fstatck.wav", qfalse );
+		}
+		if ( cgs.media.fkickflesh ) {
+			trap_S_StartSound( NULL, es->number, CHAN_AUTO, cgs.media.fkickflesh );
+		}
+		CG_Bleed( position, es->eventParm );
+		break;
+	case EV_WOLFKICK_MISS:
+		DEBUGNAME("EV_WOLFKICK_MISS");
+		if ( !cgs.media.fkickmiss ) {
+			cgs.media.fkickmiss = trap_S_RegisterSound( "sound/weapons/melee/fstmiss.wav", qfalse );
+		}
+		if ( cgs.media.fkickmiss ) {
+			trap_S_StartSound( NULL, es->number, CHAN_AUTO, cgs.media.fkickmiss );
+		}
+		break;
 	case EV_NOFIRE_UNDERWATER:
 		DEBUGNAME("EV_NOFIRE_UNDERWATER");
 		if ( es->number == cg.snap->ps.clientNum ) {
@@ -1496,7 +1552,15 @@ void CG_EntityEvent( centity_t *cent, vec3_t position ) {
 
 	case EV_GRENADE_BOUNCE:
 		DEBUGNAME("EV_GRENADE_BOUNCE");
-		if ( rand() & 1 ) {
+		if ( es->weapon == WP_RTCW_DYNAMITE && cgs.media.dynamiteBounceSound ) {
+			trap_S_StartSound( NULL, es->number, CHAN_AUTO, cgs.media.dynamiteBounceSound );
+		} else if ( ( es->weapon == WP_RTCW_GRENADE || es->weapon == WP_RTCW_PINEAPPLE ) &&
+					es->eventParm == 1 && cgs.media.grenadeBounceMetal[0] ) {
+			trap_S_StartSound( NULL, es->number, CHAN_AUTO, cgs.media.grenadeBounceMetal[rand() & 1] );
+		} else if ( ( es->weapon == WP_RTCW_GRENADE || es->weapon == WP_RTCW_PINEAPPLE ) &&
+					es->eventParm == 2 && cgs.media.grenadeBounceWood[0] ) {
+			trap_S_StartSound( NULL, es->number, CHAN_AUTO, cgs.media.grenadeBounceWood[rand() & 1] );
+		} else if ( rand() & 1 ) {
 			trap_S_StartSound (NULL, es->number, CHAN_AUTO, cgs.media.hgrenb1aSound );
 		} else {
 			trap_S_StartSound (NULL, es->number, CHAN_AUTO, cgs.media.hgrenb2aSound );

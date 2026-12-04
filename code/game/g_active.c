@@ -573,7 +573,15 @@ void ClientEvents( gentity_t *ent, int oldEventSequence ) {
 		case EV_FIRE_WEAPON:
 		case EV_FIRE_WEAPONB:
 		case EV_FIRE_WEAPON_LASTSHOT:
+			client->fireEventParm = client->ps.eventParms[ i & (MAX_PS_EVENTS-1) ];
+			client->ps.stats[STAT_GRENADETIME] = 0;
 			FireWeapon( ent );
+			break;
+
+		case EV_GRENADE_SUICIDE:
+			client->ps.stats[STAT_GRENADETIME] = 0;
+			G_Damage( ent, ent, ent, NULL, ent->r.currentOrigin, 200, DAMAGE_RADIUS, MOD_GRENADE_SPLASH );
+			G_RadiusDamage( ent->r.currentOrigin, ent, 200, 200, ent, MOD_GRENADE_SPLASH );
 			break;
 
 		case EV_USE_ITEM1:		// teleporter
@@ -631,7 +639,14 @@ void ClientEvents( gentity_t *ent, int oldEventSequence ) {
 
 		case EV_USE_ITEM2:		// medkit
 			ent->health = ent->client->ps.stats[STAT_MAX_HEALTH] + 25;
+			ent->client->ps.stats[STAT_HEALTH] = ent->health;
+			break;
 
+		case EV_USE_ITEM0 + HI_STAMINA:
+			ent->client->ps.powerups[PW_NOFATIGUE] += RTCW_SPRINTTIME;
+			if ( ent->client->ps.powerups[PW_NOFATIGUE] > RTCW_BONUSTIME ) {
+				ent->client->ps.powerups[PW_NOFATIGUE] = RTCW_BONUSTIME;
+			}
 			break;
 
 #ifdef MISSIONPACK
@@ -766,6 +781,13 @@ void ClientThink_real( gentity_t *ent ) {
 	if (client->pers.connected != CON_CONNECTED) {
 		return;
 	}
+
+	if ( client->cameraPortal ) {
+		G_SetOrigin( client->cameraPortal, client->ps.origin );
+		VectorCopy( client->cameraOrigin, client->cameraPortal->s.origin2 );
+		trap_LinkEntity( client->cameraPortal );
+	}
+
 	// mark the time, so the connection sprite can be removed
 	ucmd = &ent->client->pers.cmd;
 
@@ -831,7 +853,14 @@ void ClientThink_real( gentity_t *ent ) {
 		client->ps.eFlags &= ~(EF_AWARD_IMPRESSIVE | EF_AWARD_EXCELLENT | EF_AWARD_GAUNTLET | EF_AWARD_ASSIST | EF_AWARD_DEFEND | EF_AWARD_CAP );
 	}
 
-	if ( client->noclip ) {
+	if ( client->cameraPortal ) {
+		ucmd->buttons = 0;
+		ucmd->forwardmove = 0;
+		ucmd->rightmove = 0;
+		ucmd->upmove = 0;
+		VectorClear( client->ps.velocity );
+		client->ps.pm_type = PM_FREEZE;
+	} else if ( client->noclip ) {
 		client->ps.pm_type = PM_NOCLIP;
 	} else if ( client->ps.stats[STAT_HEALTH] <= 0 ) {
 		client->ps.pm_type = PM_DEAD;
@@ -998,6 +1027,39 @@ void ClientThink_real( gentity_t *ent ) {
 	// touch other objects
 	ClientImpacts( ent, &pm );
 
+	// RTCW player boot kick (+kick / wolfkick)
+	{
+		static int s_wolfKickChecked = 0;
+		static qboolean s_wolfKickAvailable = qfalse;
+		if ( !s_wolfKickChecked ) {
+			s_wolfKickChecked = 1;
+			s_wolfKickAvailable = ( trap_FS_FOpenFile( "models/weapons2/foot/v_wolfoot_10f.mdc", NULL, FS_READ ) > 0 ) ? qtrue : qfalse;
+		}
+		if ( client->ps.stats[STAT_RTCW_MODE] || s_wolfKickAvailable ) {
+			if ( ( ucmd->buttons & BUTTON_WOLFKICK ) && !( client->oldbuttons & BUTTON_WOLFKICK ) &&
+				 ent->health > 0 && client->ps.pm_type == PM_NORMAL &&
+				 !( client->ps.eFlags & EF_VIEWING_CAMERA ) ) {
+				if ( Cmd_WolfKick_f( ent ) ) {
+					client->wolfKickTimer = level.time + 700;
+				}
+			}
+
+			if ( client->wolfKickTimer > level.time && ent->health > 0 && !ent->melee ) {
+				int elapsed = 700 - ( client->wolfKickTimer - level.time );
+				if ( elapsed < 450 ) {
+					int f = 1 + ( elapsed * 8 ) / 450;
+					if ( f < 1 ) f = 1;
+					if ( f > 9 ) f = 9;
+					client->ps.persistant[PERS_WOLFKICK] = f;
+				} else {
+					client->ps.persistant[PERS_WOLFKICK] = 0;
+				}
+			} else {
+				client->ps.persistant[PERS_WOLFKICK] = 0;
+			}
+		}
+	}
+
 	// save results of triggers and client events
 	if (ent->client->ps.eventSequence != oldEventSequence) {
 		ent->eventTime = level.time;
@@ -1131,6 +1193,9 @@ void ClientEndFrame( gentity_t *ent ) {
 
 	// turn off any expired powerups
 	for ( i = 0 ; i < MAX_POWERUPS ; i++ ) {
+		if ( i == PW_NOFATIGUE ) {
+			continue;
+		}
 		if ( ent->client->ps.powerups[ i ] < level.time ) {
 			ent->client->ps.powerups[ i ] = 0;
 		}

@@ -584,12 +584,40 @@ static void CG_DrawStatusBar( void ) {
 			int reserve = cg.predictedPlayerState.ammo[ammoIdx];
 			qhandle_t wIcon;
 
+			// Lower-left RTCW vertical Stamina HUD bar (sp_pak1.pk3:ui/hud.menu "Stamina" rect 10 400 10 70)
+			if ( cg.predictedPlayerState.stats[STAT_HEALTH] > 0 ) {
+				vec4_t stamBg = { 0.06f, 0.07f, 0.05f, 0.58f };
+				vec4_t stamBorder = { 0.34f, 0.35f, 0.24f, 0.90f };
+				vec4_t stamFill;
+				float stamFrac = Com_Clamp( 0.0f, 1.0f, (float)cg.predictedPlayerState.stats[STAT_SPRINTTIME] / (float)RTCW_SPRINTTIME );
+				float barH = 68.0f * stamFrac;
+
+				CG_FillRect( 10.0f, 400.0f, 10.0f, 70.0f, stamBg );
+				if ( barH > 0.2f ) {
+					if ( stamFrac <= 0.25f ) {
+						stamFill[0] = 1.0f; stamFill[1] = 0.12f; stamFill[2] = 0.10f; stamFill[3] = 0.80f;
+					} else {
+						stamFill[0] = 0.12f; stamFill[1] = 1.0f; stamFill[2] = 0.12f; stamFill[3] = 0.76f;
+					}
+					CG_FillRect( 11.0f, 401.0f + ( 68.0f - barH ), 8.0f, barH, stamFill );
+				}
+				if ( cg.predictedPlayerState.powerups[PW_NOFATIGUE] > 0 ) {
+					vec4_t bonusFill = { 1.0f, 0.95f, 0.12f, 0.88f };
+					float bonusFrac = Com_Clamp( 0.0f, 1.0f, (float)cg.predictedPlayerState.powerups[PW_NOFATIGUE] / (float)RTCW_BONUSTIME );
+					float bonusH = 68.0f * bonusFrac;
+					if ( bonusH > 0.5f ) {
+						CG_FillRect( 11.0f, 401.0f + ( 68.0f - bonusH ), 4.0f, bonusH, bonusFill );
+					}
+				}
+				CG_DrawRect( 10.0f, 400.0f, 10.0f, 70.0f, 1.0f, stamBorder );
+			}
+
 			CG_RegisterWeapon( weap );
 
 			if ( weap != WP_RTCW_KNIFE ) {
 				int fieldVal = ( weap == WP_AKIMBO )
 					? ( cg.predictedPlayerState.ammoclip[WP_AKIMBO] + cg.predictedPlayerState.ammoclip[WP_COLT] )
-					: ( BG_IsClipOnlyWeapon( weap ) ? reserve : inClip );
+					: inClip;
 
 				if ( cg.predictedPlayerState.weaponstate == WEAPON_RELOADING ) {
 					color = 2; // dark grey while reloading
@@ -599,17 +627,65 @@ static void CG_DrawStatusBar( void ) {
 					color = 1; // red when clip empty
 				}
 				trap_R_SetColor( colors[color] );
-				CG_DrawField( 0, 432, 3, fieldVal );
+				CG_DrawField( 26, 432, 3, fieldVal );
 				trap_R_SetColor( NULL );
 			}
 
-			// Lower-right RTCW weapon card: selected weapon icon, clip | reserve counter, and barrel heat bar
+			// Lower-right RTCW weapon card: selected weapon icon (with fuse-cooking pulse), clip | reserve counter, and barrel heat bar
 			wIcon = cg_weapons[weap].weaponIconSelect ? cg_weapons[weap].weaponIconSelect : cg_weapons[weap].weaponIcon;
-			if ( wIcon ) {
-				vec4_t iconTint = { 1.0f, 1.0f, 1.0f, 0.92f };
-				trap_R_SetColor( iconTint );
-				CG_DrawPic( 546, 422, 64, 32, wIcon );
-				trap_R_SetColor( NULL );
+			{
+				int grenTime = cg.predictedPlayerState.stats[STAT_GRENADETIME];
+				float pulseScale = 0.0f;
+
+				if ( grenTime > 0 &&
+					 ( weap == WP_RTCW_GRENADE || weap == WP_RTCW_PINEAPPLE || weap == WP_RTCW_DYNAMITE ) ) {
+					if ( weap == WP_RTCW_DYNAMITE ) {
+						if ( ( cg.grenLastTime % 1000 ) > ( grenTime % 1000 ) && cgs.media.grenadePulseSound[3] ) {
+							trap_S_StartLocalSound( cgs.media.grenadePulseSound[3], CHAN_LOCAL_SOUND );
+						}
+					} else if ( cg.grenLastTime > 0 && ( cg.grenLastTime % 1000 ) < ( grenTime % 1000 ) ) {
+						int secBucket = grenTime / 1000;
+						if ( secBucket >= 0 && secBucket <= 3 && cgs.media.grenadePulseSound[secBucket] ) {
+							trap_S_StartLocalSound( cgs.media.grenadePulseSound[secBucket], CHAN_LOCAL_SOUND );
+						}
+					}
+					pulseScale = (float)( grenTime % 1000 ) / 100.0f;
+					cg.grenLastTime = grenTime;
+				} else {
+					cg.grenLastTime = 0;
+				}
+
+				if ( wIcon ) {
+					vec4_t iconTint = { 1.0f, 1.0f, 1.0f, 0.92f };
+					float halfPulse = pulseScale * 0.5f;
+					if ( pulseScale > 0.0f && weap != WP_RTCW_DYNAMITE && grenTime < 1500 ) {
+						iconTint[1] = 0.45f;
+						iconTint[2] = 0.35f;
+					}
+					trap_R_SetColor( iconTint );
+					CG_DrawPic( 546.0f - halfPulse, 422.0f - halfPulse, 64.0f + pulseScale, 32.0f + pulseScale, wIcon );
+					trap_R_SetColor( NULL );
+				}
+
+				if ( grenTime > 0 &&
+					 ( weap == WP_RTCW_GRENADE || weap == WP_RTCW_PINEAPPLE || weap == WP_RTCW_DYNAMITE ) ) {
+					char fuseBuf[32];
+					vec4_t fuseCol = { 1.0f, 0.72f, 0.2f, 0.96f };
+					int fuseW;
+
+					if ( weap == WP_RTCW_DYNAMITE ) {
+						int setSec = ( ( grenTime * 5 - ( ( grenTime * 5 ) % 5000 ) + 5000 ) / 1000 );
+						Com_sprintf( fuseBuf, sizeof( fuseBuf ), "FUSE %ds", setSec );
+					} else {
+						Com_sprintf( fuseBuf, sizeof( fuseBuf ), "FUSE %d.%ds", grenTime / 1000, ( grenTime % 1000 ) / 100 );
+						if ( grenTime < 1500 ) {
+							fuseCol[1] = 0.25f;
+							fuseCol[2] = 0.2f;
+						}
+					}
+					fuseW = CG_DrawStrlen( fuseBuf ) * SMALLCHAR_WIDTH;
+					CG_DrawStringExt( 610 - fuseW, 404, fuseBuf, fuseCol, qtrue, qtrue, SMALLCHAR_WIDTH, SMALLCHAR_HEIGHT, 0 );
+				}
 			}
 
 			if ( weap != WP_RTCW_KNIFE ) {
@@ -626,7 +702,10 @@ static void CG_DrawStatusBar( void ) {
 						cg.predictedPlayerState.ammoclip[WP_COLT],
 						reserve );
 				} else if ( BG_IsClipOnlyWeapon( weap ) ) {
-					Com_sprintf( ammoBuf, sizeof( ammoBuf ), "%d", reserve );
+					Com_sprintf( ammoBuf, sizeof( ammoBuf ), "%d", inClip );
+					if ( inClip == 0 ) {
+						txtColor[0] = 1.0f; txtColor[1] = 0.25f; txtColor[2] = 0.25f;
+					}
 				} else {
 					Com_sprintf( ammoBuf, sizeof( ammoBuf ), "%d/%d", inClip, reserve );
 					if ( inClip == 0 ) {
@@ -1034,7 +1113,7 @@ static float CG_DrawTeamOverlay( float y, qboolean right, qboolean upper ) {
 			} else {
 				xx = x + w - TINYCHAR_WIDTH;
 			}
-			for (j = 0; j <= PW_NUM_POWERUPS; j++) {
+			for (j = 0; j < PW_NUM_POWERUPS; j++) {
 				if (ci->powerups & (1 << j)) {
 
 					item = BG_FindItemForPowerup( j );
@@ -1060,6 +1139,20 @@ static float CG_DrawTeamOverlay( float y, qboolean right, qboolean upper ) {
 }
 
 
+static float CG_DrawSpeed( float y ) {
+	char	*s;
+	int		w;
+	int		speed;
+
+	speed = (int)( sqrt( cg.predictedPlayerState.velocity[0] * cg.predictedPlayerState.velocity[0] +
+						 cg.predictedPlayerState.velocity[1] * cg.predictedPlayerState.velocity[1] ) + 0.5 );
+	s = va( "%i ups", speed );
+	w = CG_DrawStrlen( s ) * BIGCHAR_WIDTH;
+	CG_DrawBigString( 635 - w, y + 2, s, 1.0f );
+
+	return y + BIGCHAR_HEIGHT + 4;
+}
+
 /*
 =====================
 CG_DrawUpperRight
@@ -1080,6 +1173,9 @@ static void CG_DrawUpperRight(stereoFrame_t stereoFrame)
 	}
 	if (cg_drawFPS.integer && (stereoFrame == STEREO_CENTER || stereoFrame == STEREO_RIGHT)) {
 		y = CG_DrawFPS( y );
+	}
+	if ( cg_drawSpeed.integer ) {
+		y = CG_DrawSpeed( y );
 	}
 	if ( cg_drawTimer.integer ) {
 		y = CG_DrawTimer( y );
@@ -1285,7 +1381,7 @@ static float CG_DrawPowerups( float y ) {
 	// sort the list by time remaining
 	active = 0;
 	for ( i = 0 ; i < MAX_POWERUPS ; i++ ) {
-		if ( !ps->powerups[ i ] ) {
+		if ( i == PW_NOFATIGUE || !ps->powerups[ i ] ) {
 			continue;
 		}
 
@@ -2822,6 +2918,43 @@ static void CG_DrawRtcwClipboardHint( void ) {
 
 /*
 =================
+CG_DrawRtcwMessageIcon
+
+Draws the RTCW HUD notebook / objective notification icon when cg_youGotMail is non-zero
+(1 = new notebook page unlocked, 2 = mission objective accomplished) until the notebook is opened.
+=================
+*/
+static void CG_DrawRtcwMessageIcon( void ) {
+	qhandle_t	icon;
+	float		pulse;
+	vec4_t		color;
+
+	if ( !cg.snap || !cg.snap->ps.stats[STAT_RTCW_MODE] || !cg_youGotMail.integer ) {
+		return;
+	}
+
+	if ( cg_youGotMail.integer == 2 ) {
+		icon = cgs.media.youGotObjectiveShader;
+	} else {
+		icon = cgs.media.youGotMailShader;
+	}
+	if ( !icon ) {
+		return;
+	}
+
+	pulse = 0.5f + 0.5f * sin( (float)cg.time / 180.0f );
+	color[0] = 1.0f;
+	color[1] = 1.0f;
+	color[2] = 1.0f;
+	color[3] = 0.72f + 0.28f * pulse;
+
+	trap_R_SetColor( color );
+	CG_DrawPic( 484.0f, 444.0f, 38.0f, 25.0f, icon );
+	trap_R_SetColor( NULL );
+}
+
+/*
+=================
 CG_DrawScreenFade
 =================
 */
@@ -2882,11 +3015,10 @@ static void CG_Draw2D(stereoFrame_t stereoFrame)
 		return;
 	}
 
-/*
-	if (cg.cameraMode) {
+	if ( cg.cameraMode ) {
+		CG_DrawScreenFade();
 		return;
 	}
-*/
 	if ( cg.snap->ps.persistant[PERS_TEAM] == TEAM_SPECTATOR ) {
 		CG_DrawSpectator();
 
@@ -2916,6 +3048,7 @@ static void CG_Draw2D(stereoFrame_t stereoFrame)
 			if(stereoFrame == STEREO_CENTER)
 				CG_DrawCrosshair();
 			CG_DrawRtcwClipboardHint();
+			CG_DrawRtcwMessageIcon();
 			CG_DrawCrosshairNames();
 			CG_DrawWeaponSelect();
 
@@ -2995,6 +3128,11 @@ void CG_DrawActive( stereoFrame_t stereoView ) {
 
 	// draw 3D view
 	trap_R_RenderScene( &cg.refdef );
+
+	// ensure cinema letterbox bars stay crisp black after 3D sky/fog clears
+	if ( cg.letterbox || cg_letterbox.integer || cg.cameraMode ) {
+		CG_TileClear();
+	}
 
 	// draw status bar and other floating elements
  	CG_Draw2D(stereoView);

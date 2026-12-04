@@ -65,7 +65,7 @@ const ammotable_t ammoTable[MAX_WEAPONS] = {
 	{  300,  1, 300, 1000, 100,  150,    0,   0, MOD_TESLA },        // 33 WP_TESLA
 	{   15,  1,  15, 1000, 250, 1600,    0,   0, MOD_GRENADE },    // 34 WP_RTCW_GRENADE
 	{   15,  1,  15, 1000, 250, 1600,    0,   0, MOD_GRENADE },    // 35 WP_RTCW_PINEAPPLE
-	{   10,  1,  10, 1000, 250, 1600,    0,   0, MOD_GRENADE }     // 36 WP_RTCW_DYNAMITE
+	{   10,  1,  10, 1000, 250, 1600,    0,   0, MOD_DYNAMITE }    // 36 WP_RTCW_DYNAMITE
 };
 
 const int weapAlts[MAX_WEAPONS] = {
@@ -1613,9 +1613,9 @@ Only in One Flag CTF games
 		{ "models/powerups/instant/stamina_stein.md3", NULL, NULL, NULL },
 		"icons/stamina",
 		"Stamina",
-		25,
+		20,
 		IT_POWERUP,
-		PW_HASTE,
+		PW_NOFATIGUE,
 		"",
 		""
 	},
@@ -1628,9 +1628,9 @@ Only in One Flag CTF games
 		  NULL },
 		"icons/stamina",
 		"Stamina",
-		25,
+		20,
 		IT_POWERUP,
-		PW_HASTE,
+		PW_NOFATIGUE,
 		"",
 		""
 	},
@@ -1678,7 +1678,7 @@ Only in One Flag CTF games
 		"Added Stamina",
 		1,
 		IT_HOLDABLE,
-		HI_MEDKIT,
+		HI_STAMINA,
 		"",
 		"sound/pickup/holdable/use_stamina.wav"
 	},
@@ -1798,6 +1798,45 @@ void BG_GivePlayerWeapon( playerState_t *ps, int weapon ) {
 	COM_BitSet( ps->weapons, weapon );
 	if ( weapon < 16 ) {
 		ps->stats[STAT_WEAPONS] |= ( 1 << weapon );
+	}
+}
+
+/*
+==============
+BG_GiveRtcwWeaponWithModes
+
+Grants an RTCW weapon together with the base weapon / alternate mode it is
+bound to (Silencer -> Luger, Akimbo -> Colt, Sniper Scope -> Mauser,
+Snooper Rifle <-> Garand base, FG42 <-> FG42 Scope), shared by item pickups
+and .ai/.script giveweapon.
+==============
+*/
+void BG_GiveRtcwWeaponWithModes( playerState_t *ps, int weapon ) {
+	BG_GivePlayerWeapon( ps, weapon );
+	switch ( weapon ) {
+	case WP_AKIMBO:
+		BG_GivePlayerWeapon( ps, WP_COLT );
+		break;
+	case WP_SILENCER:
+		BG_GivePlayerWeapon( ps, WP_LUGER );
+		break;
+	case WP_SNIPERRIFLE:
+		BG_GivePlayerWeapon( ps, WP_MAUSER );
+		break;
+	case WP_SNOOPERSCOPE:
+		BG_GivePlayerWeapon( ps, WP_GARAND );
+		break;
+	case WP_GARAND:
+		BG_GivePlayerWeapon( ps, WP_SNOOPERSCOPE );
+		break;
+	case WP_FG42:
+		BG_GivePlayerWeapon( ps, WP_FG42SCOPE );
+		break;
+	case WP_FG42SCOPE:
+		BG_GivePlayerWeapon( ps, WP_FG42 );
+		break;
+	default:
+		break;
 	}
 }
 
@@ -2622,7 +2661,11 @@ char *eventnames[] = {
 	"EV_FIRE_WEAPONB",
 	"EV_FIRE_WEAPON_LASTSHOT",
 	"EV_NOFIRE_UNDERWATER",
-	"EV_VENOM"
+	"EV_VENOM",
+	"EV_GRENADE_SUICIDE",
+	"EV_WOLFKICK_HIT_FLESH",
+	"EV_WOLFKICK_HIT_WALL",
+	"EV_WOLFKICK_MISS"
 
 };
 
@@ -2763,6 +2806,9 @@ void BG_PlayerStateToEntityState( playerState_t *ps, entityState_t *s, qboolean 
 
 	s->powerups = 0;
 	for ( i = 0 ; i < MAX_POWERUPS ; i++ ) {
+		if ( i == PW_NOFATIGUE ) {
+			continue;
+		}
 		if ( ps->powerups[ i ] ) {
 			s->powerups |= 1 << i;
 		}
@@ -2843,6 +2889,9 @@ void BG_PlayerStateToEntityStateExtraPolate( playerState_t *ps, entityState_t *s
 
 	s->powerups = 0;
 	for ( i = 0 ; i < MAX_POWERUPS ; i++ ) {
+		if ( i == PW_NOFATIGUE ) {
+			continue;
+		}
 		if ( ps->powerups[ i ] ) {
 			s->powerups |= 1 << i;
 		}

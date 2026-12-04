@@ -400,6 +400,18 @@ qboolean UI_ConsoleCommand( int realTime ) {
 		return qtrue;
 	}
 
+	if ( Q_stricmp( cmd, "ui_notebook" ) == 0 ) {
+		if ( Menus_FindByName( "notebook" ) == NULL ) {
+			return qtrue;
+		}
+		trap_Cvar_Set( "cg_youGotMail", "0" );
+		trap_Cvar_Set( "cl_paused", "1" );
+		trap_Key_SetCatcher( KEYCATCH_UI );
+		Menus_CloseAll();
+		Menus_ActivateByName( "notebook" );
+		return qtrue;
+	}
+
 	if ( Q_stricmp( cmd, "ui_clipboard" ) == 0 ) {
 		if ( trap_Argc() >= 2 ) {
 			trap_Cvar_Set( "cg_clipboardName", UI_Argv( 1 ) );

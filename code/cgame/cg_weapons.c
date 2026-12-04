@@ -843,6 +843,16 @@ static void CG_EnsureRtcwSharedWeaponMedia( int weaponNum ) {
 		cgs.media.debRock[2] = trap_R_RegisterModel( "models/mapobjects/debris/rubble3.md3" );
 		cgs.media.debBounce1Sound = trap_S_RegisterSound( "sound/world/brickfall.wav", qfalse );
 		cgs.media.debBounce2Sound = trap_S_RegisterSound( "sound/world/stonefall.wav", qfalse );
+		cgs.media.sfx_dynamiteexp = trap_S_RegisterSound( "sound/weapons/dynamite/dynamite_exp.wav", qfalse );
+		cgs.media.dynamiteBounceSound = trap_S_RegisterSound( "sound/weapons/dynamite/dynamite_bounce.wav", qfalse );
+		cgs.media.grenadePulseSound[0] = trap_S_RegisterSound( "sound/weapons/grenade/grenpulse1.wav", qfalse );
+		cgs.media.grenadePulseSound[1] = trap_S_RegisterSound( "sound/weapons/grenade/grenpulse2.wav", qfalse );
+		cgs.media.grenadePulseSound[2] = trap_S_RegisterSound( "sound/weapons/grenade/grenpulse3.wav", qfalse );
+		cgs.media.grenadePulseSound[3] = trap_S_RegisterSound( "sound/weapons/grenade/grenpulse4.wav", qfalse );
+		cgs.media.grenadeBounceMetal[0] = trap_S_RegisterSound( "sound/weapons/grenade/hg_metal1a.wav", qfalse );
+		cgs.media.grenadeBounceMetal[1] = trap_S_RegisterSound( "sound/weapons/grenade/hg_metal2a.wav", qfalse );
+		cgs.media.grenadeBounceWood[0] = trap_S_RegisterSound( "sound/weapons/grenade/hg_wood1a.wav", qfalse );
+		cgs.media.grenadeBounceWood[1] = trap_S_RegisterSound( "sound/weapons/grenade/hg_wood2a.wav", qfalse );
 	}
 
 	if ( ( weaponNum == WP_SNIPERRIFLE || weaponNum == WP_FG42SCOPE ) && !cgs.media.reticleShaderSimpleQ ) {
@@ -1118,9 +1128,19 @@ static void CG_RegisterRtcwWeapon( int weaponNum, weaponInfo_t *weaponInfo ) {
 	case WP_RTCW_GRENADE:
 	case WP_RTCW_PINEAPPLE:
 	case WP_RTCW_DYNAMITE:
-		weaponInfo->missileModel = weaponInfo->weaponModel;
+		if ( weaponNum == WP_RTCW_GRENADE ) {
+			weaponInfo->missileModel = trap_R_RegisterModel( "models/ammo/grenade1.md3" );
+		} else if ( weaponNum == WP_RTCW_PINEAPPLE ) {
+			weaponInfo->missileModel = trap_R_RegisterModel( "models/weapons2/grenade/pineapple.md3" );
+		} else {
+			weaponInfo->missileModel = trap_R_RegisterModel( "models/ammo/dynamite.md3" );
+		}
+		if ( !weaponInfo->missileModel ) {
+			weaponInfo->missileModel = weaponInfo->weaponModel;
+		}
+		weaponInfo->flashSound[0] = trap_S_RegisterSound( "sound/weapons/grenade/grenlf1a.wav", qfalse );
 		weaponInfo->missileTrailFunc = CG_GrenadeTrail;
-		weaponInfo->wiTrailTime = 700;
+		weaponInfo->wiTrailTime = ( weaponNum == WP_RTCW_DYNAMITE ) ? 700 : 1000;
 		weaponInfo->trailRadius = 32;
 		break;
 
@@ -1141,6 +1161,12 @@ static void CG_RegisterRtcwWeapon( int weaponNum, weaponInfo_t *weaponInfo ) {
 	case WP_TESLA:
 		MAKERGB( weaponInfo->flashDlightColor, 0.2f, 0.6f, 1.0f );
 		weaponInfo->flashSound[0] = trap_S_RegisterSound( "sound/weapons/tesla/zap2.wav", qfalse );
+		if ( !cgs.media.lightningBoltShader ) {
+			cgs.media.lightningBoltShader = trap_R_RegisterShader( "lightningBoltRtcw" );
+		}
+		if ( !cgs.media.lightningHitWallShader && trap_FS_FOpenFile( "sprites/lightningGlow.tga", NULL, FS_READ ) > 0 ) {
+			cgs.media.lightningHitWallShader = trap_R_RegisterShader( "lightningHitWall" );
+		}
 		break;
 
 	case WP_VENOM:
@@ -2844,6 +2870,9 @@ void CG_AddViewWeapon( playerState_t *ps ) {
 	} else {
 		fovOffset = 0;
 	}
+	if ( ps->weapon == WP_RTCW_PINEAPPLE && cgs.glconfig.vidWidth * 3 > cgs.glconfig.vidHeight * 4 ) {
+		fovOffset += 4.2f;
+	}
 
 	cent = &cg.predictedPlayerEntity;	// &cg_entities[cg.snap->ps.clientNum];
 	CG_RegisterWeapon( ps->weapon );
@@ -2898,6 +2927,68 @@ void CG_AddViewWeapon( playerState_t *ps ) {
 
 	// add everything onto the hand
 	CG_AddPlayerWeapon( &hand, ps, &cg.predictedPlayerEntity, ps->persistant[PERS_TEAM] );
+
+	// RTCW first-person combat boot kick overlay (v_wolfoot_10f.mdc)
+	if ( cg.snap && cg.snap->ps.persistant[PERS_WOLFKICK] > 0 ) {
+		if ( !cgs.media.wolfkickModel ) {
+			cgs.media.wolfkickModel = trap_R_RegisterModel( "models/weapons2/foot/v_wolfoot_10f.mdc" );
+		}
+		if ( cgs.media.wolfkickModel ) {
+			refEntity_t wolfkick;
+			vec3_t kickangle;
+			float exactFrame;
+			int frame;
+
+			if ( !cg.wolfKickActive ) {
+				cg.wolfKickActive = qtrue;
+				cg.wolfKickStartTime = cg.time;
+			}
+
+			exactFrame = ( (float)( cg.time - cg.wolfKickStartTime ) / 420.0f ) * 9.0f;
+			if ( exactFrame < 0.0f ) {
+				exactFrame = 0.0f;
+			} else if ( exactFrame > 8.99f ) {
+				exactFrame = 8.99f;
+			}
+			frame = (int)exactFrame + 1;
+
+			memset( &wolfkick, 0, sizeof( wolfkick ) );
+			VectorCopy( hand.lightingOrigin, wolfkick.lightingOrigin );
+			wolfkick.shadowPlane = hand.shadowPlane;
+			wolfkick.renderfx = RF_DEPTHHACK | RF_FIRST_PERSON | RF_MINLIGHT;
+			wolfkick.hModel = cgs.media.wolfkickModel;
+
+			VectorCopy( cg.refdef.vieworg, wolfkick.origin );
+			if ( cg_gun_x.value ) {
+				VectorMA( wolfkick.origin, cg_gun_x.value, cg.refdef.viewaxis[0], wolfkick.origin );
+			}
+			if ( cg_gun_y.value ) {
+				VectorMA( wolfkick.origin, cg_gun_y.value, cg.refdef.viewaxis[1], wolfkick.origin );
+			}
+			{
+				float kickZ = cg_gun_z.value;
+				if ( cgs.glconfig.vidWidth * 3 > cgs.glconfig.vidHeight * 4 ) {
+					kickZ += 5.0f;
+				}
+				if ( kickZ != 0.0f ) {
+					VectorMA( wolfkick.origin, kickZ, cg.refdef.viewaxis[2], wolfkick.origin );
+				}
+			}
+
+			VectorCopy( cg.refdefViewAngles, kickangle );
+			if ( kickangle[0] < 0.0f ) {
+				kickangle[0] = 0.0f; // prevent upward "Rockette" high-kick when looking at ceiling
+			}
+			AnglesToAxis( kickangle, wolfkick.axis );
+
+			wolfkick.frame = frame;
+			wolfkick.oldframe = frame - 1;
+			wolfkick.backlerp = 1.0f - ( exactFrame - (float)( frame - 1 ) );
+			trap_R_AddRefEntityToScene( &wolfkick );
+		}
+	} else {
+		cg.wolfKickActive = qfalse;
+	}
 }
 
 /*
@@ -2924,6 +3015,87 @@ static qboolean CG_WeaponHasAnyAmmo( const playerState_t *ps, int weapon ) {
 }
 
 /*
+==============================================================================
+
+RTCW ALTERNATE WEAPON MODES
+
+In RTCW the optical scopes (Sniper Scope, Snooper Scope, FG42 Scope), the
+Silencer and the Akimbo Colts are not standalone weapons: they are alternate
+modes of a base weapon (Mauser, Garand, FG42, Luger, Colt) toggled with
+weapalt. They share the base weapon's ammo and slot, so weapnext/weapprev,
+weaponbank, the selection bar and out-of-ammo switching only ever see one
+entry per base weapon. Attachments (Silencer / second Colt) stay mounted
+when cycling away and back, like RTCW's weapBanks[2] slot memory.
+
+==============================================================================
+*/
+
+static int s_slotModeLuger = WP_LUGER;	// WP_LUGER or WP_SILENCER, last used pistol mode
+static int s_slotModeColt = WP_COLT;	// WP_COLT or WP_AKIMBO, last used pistol mode
+
+static qboolean CG_IsScopeWeapon( int weapon ) {
+	return ( weapon == WP_SNIPERRIFLE || weapon == WP_SNOOPERSCOPE || weapon == WP_FG42SCOPE ) ? qtrue : qfalse;
+}
+
+static void CG_RememberAttachmentModes( void ) {
+	if ( cg.weaponSelect == WP_LUGER || cg.weaponSelect == WP_SILENCER ) {
+		s_slotModeLuger = cg.weaponSelect;
+	} else if ( cg.weaponSelect == WP_COLT || cg.weaponSelect == WP_AKIMBO ) {
+		s_slotModeColt = cg.weaponSelect;
+	}
+}
+
+/*
+===============
+CG_SlotWeapon
+
+Resolves any weapon to the single mode that represents its slot right now:
+scopes collapse onto their base rifle, the Luger/Colt slots resolve to the
+remembered attachment mode. A scope owned without its base rifle stands alone.
+===============
+*/
+static int CG_SlotWeapon( int weapon ) {
+	const playerState_t *ps = &cg.predictedPlayerState;
+
+	if ( weapon <= WP_NONE || weapon >= WP_NUM_WEAPONS ) {
+		return weapon;
+	}
+	CG_RememberAttachmentModes();
+
+	if ( weapon == WP_LUGER || weapon == WP_SILENCER ) {
+		if ( s_slotModeLuger == WP_SILENCER && BG_PlayerHasWeapon( ps, WP_SILENCER ) ) {
+			return WP_SILENCER;
+		}
+		return BG_PlayerHasWeapon( ps, WP_LUGER ) ? WP_LUGER : WP_SILENCER;
+	}
+	if ( weapon == WP_COLT || weapon == WP_AKIMBO ) {
+		if ( s_slotModeColt == WP_AKIMBO && BG_PlayerHasWeapon( ps, WP_AKIMBO ) ) {
+			return WP_AKIMBO;
+		}
+		return BG_PlayerHasWeapon( ps, WP_COLT ) ? WP_COLT : WP_AKIMBO;
+	}
+	if ( CG_IsScopeWeapon( weapon ) ) {
+		return BG_PlayerHasWeapon( ps, weapAlts[weapon] ) ? weapAlts[weapon] : weapon;
+	}
+	if ( CG_IsScopeWeapon( weapAlts[weapon] ) && !BG_PlayerHasWeapon( ps, weapon )
+		&& BG_PlayerHasWeapon( ps, weapAlts[weapon] ) ) {
+		return weapAlts[weapon];
+	}
+	return weapon;
+}
+
+/*
+===============
+CG_WeaponIsCycleSlot
+
+qtrue when the weapon is listed on its own in cycling, banks and the selection bar
+===============
+*/
+static qboolean CG_WeaponIsCycleSlot( int weapon ) {
+	return ( CG_SlotWeapon( weapon ) == weapon ) ? qtrue : qfalse;
+}
+
+/*
 ===================
 CG_DrawWeaponSelect
 ===================
@@ -2933,6 +3105,7 @@ void CG_DrawWeaponSelect( void ) {
 	int		count;
 	int		x, y, w;
 	int		iconW, iconH, stepX;
+	int		selSlot;
 	char	*name;
 	float	*color;
 	const playerState_t *ps;
@@ -2952,11 +3125,12 @@ void CG_DrawWeaponSelect( void ) {
 	cg.itemPickupTime = 0;
 
 	ps = &cg.predictedPlayerState;
+	selSlot = CG_SlotWeapon( cg.weaponSelect );	// a scoped rifle highlights its base rifle
 
-	// count the number of weapons owned
+	// count the number of weapon slots owned
 	count = 0;
 	for ( i = 1 ; i < WP_NUM_WEAPONS ; i++ ) {
-		if ( BG_PlayerHasWeapon( ps, i ) ) {
+		if ( BG_PlayerHasWeapon( ps, i ) && CG_WeaponIsCycleSlot( i ) ) {
 			count++;
 		}
 	}
@@ -2976,12 +3150,12 @@ void CG_DrawWeaponSelect( void ) {
 			int drawX, drawY, wIcon, hIcon;
 			qhandle_t icon;
 
-			if ( !BG_PlayerHasWeapon( ps, i ) ) {
+			if ( !BG_PlayerHasWeapon( ps, i ) || !CG_WeaponIsCycleSlot( i ) ) {
 				continue;
 			}
 
 			CG_RegisterWeapon( i );
-			icon = ( i == cg.weaponSelect && cg_weapons[i].weaponIconSelect )
+			icon = ( i == selSlot && cg_weapons[i].weaponIconSelect )
 				? cg_weapons[i].weaponIconSelect
 				: cg_weapons[i].weaponIcon;
 
@@ -2991,7 +3165,7 @@ void CG_DrawWeaponSelect( void ) {
 			drawY = y + row * 32;
 
 			CG_DrawPic( drawX + ( 34 - wIcon ) / 2, drawY + ( 26 - hIcon ) / 2, wIcon, hIcon, icon );
-			if ( i == cg.weaponSelect ) {
+			if ( i == selSlot ) {
 				CG_DrawPic( drawX - 2, drawY - 3, 38, 32, cgs.media.selectShader );
 			}
 			if ( !CG_WeaponHasAnyAmmo( ps, i ) ) {
@@ -3029,13 +3203,13 @@ void CG_DrawWeaponSelect( void ) {
 	for ( i = 1 ; i < WP_NUM_WEAPONS ; i++ ) {
 		qhandle_t icon;
 
-		if ( !BG_PlayerHasWeapon( ps, i ) ) {
+		if ( !BG_PlayerHasWeapon( ps, i ) || !CG_WeaponIsCycleSlot( i ) ) {
 			continue;
 		}
 
 		CG_RegisterWeapon( i );
 
-		icon = ( i == cg.weaponSelect && cg_weapons[i].weaponIconSelect )
+		icon = ( i == selSlot && cg_weapons[i].weaponIconSelect )
 			? cg_weapons[i].weaponIconSelect
 			: cg_weapons[i].weaponIcon;
 
@@ -3043,7 +3217,7 @@ void CG_DrawWeaponSelect( void ) {
 		CG_DrawPic( x, y + ( 32 - iconH ) / 2, iconW, iconH, icon );
 
 		// draw selection marker
-		if ( i == cg.weaponSelect ) {
+		if ( i == selSlot ) {
 			CG_DrawPic( x - 4, y - 4, iconW + 8, 40, cgs.media.selectShader );
 		}
 
@@ -3055,7 +3229,7 @@ void CG_DrawWeaponSelect( void ) {
 		x += stepX;
 	}
 
-	// draw the selected name
+	// draw the selected name (the active mode, e.g. "Sniper Scope" or "Silencer")
 	if ( cg_weapons[ cg.weaponSelect ].item ) {
 		name = cg_weapons[ cg.weaponSelect ].item->pickup_name;
 		if ( name ) {
@@ -3081,6 +3255,11 @@ static qboolean CG_WeaponSelectable( int i ) {
 	if ( !BG_PlayerHasWeapon( &cg.predictedPlayerState, i ) ) {
 		return qfalse;
 	}
+	// RTCW: always allow stepping out of a scope back to its base rifle,
+	// e.g. after watching the result of the last scoped shot
+	if ( CG_IsScopeWeapon( cg.weaponSelect ) && i == weapAlts[cg.weaponSelect] ) {
+		return qtrue;
+	}
 	if ( !CG_WeaponHasAnyAmmo( &cg.predictedPlayerState, i ) ) {
 		return qfalse;
 	}
@@ -3090,13 +3269,78 @@ static qboolean CG_WeaponSelectable( int i ) {
 
 /*
 ===============
+CG_ScopeWheelZoom
+
+RTCW cg_useWeapsForZoom: while looking through a scope the weapon cycle keys
+(usually the mouse wheel) adjust the magnification instead of switching weapons.
+1 = weapnext zooms in, 2 = weapnext zooms out, 0 = always switch weapons.
+===============
+*/
+static qboolean CG_ScopeWheelZoom( qboolean next ) {
+	if ( cg.zoomval <= 0.0f || !CG_IsScopeWeapon( cg.predictedPlayerState.weapon ) ) {
+		return qfalse;
+	}
+	if ( cg_useWeapsForZoom.integer == 1 ) {
+		if ( next ) {
+			CG_ZoomIn_f();
+		} else {
+			CG_ZoomOut_f();
+		}
+		return qtrue;
+	}
+	if ( cg_useWeapsForZoom.integer == 2 ) {
+		if ( next ) {
+			CG_ZoomOut_f();
+		} else {
+			CG_ZoomIn_f();
+		}
+		return qtrue;
+	}
+	return qfalse;
+}
+
+/*
+===============
+CG_CycleWeapon
+
+Linear weapnext/weapprev over weapon slots, skipping alternate modes
+===============
+*/
+static void CG_CycleWeapon( int dir ) {
+	int i, cand;
+
+	cg.weaponSelectTime = cg.time;
+
+	// RTCW: cycling while scoped first drops back to the base rifle
+	if ( CG_IsScopeWeapon( cg.weaponSelect ) && CG_WeaponSelectable( weapAlts[cg.weaponSelect] ) ) {
+		cg.weaponSelect = weapAlts[cg.weaponSelect];
+		return;
+	}
+
+	cand = CG_SlotWeapon( cg.weaponSelect );
+	for ( i = 0 ; i < WP_NUM_WEAPONS ; i++ ) {
+		cand += dir;
+		if ( cand >= WP_NUM_WEAPONS ) {
+			cand = 0;
+		} else if ( cand < 0 ) {
+			cand = WP_NUM_WEAPONS - 1;
+		}
+		if ( cand == WP_GAUNTLET ) {
+			continue;		// never cycle to Q3 gauntlet
+		}
+		if ( CG_WeaponIsCycleSlot( cand ) && CG_WeaponSelectable( cand ) ) {
+			cg.weaponSelect = cand;
+			return;
+		}
+	}
+}
+
+/*
+===============
 CG_NextWeapon_f
 ===============
 */
 void CG_NextWeapon_f( void ) {
-	int		i;
-	int		original;
-
 	if ( !cg.snap ) {
 		return;
 	}
@@ -3106,25 +3350,10 @@ void CG_NextWeapon_f( void ) {
 	if ( cg.predictedPlayerState.eFlags & EF_MELEE_ACTIVE ) {
 		return;
 	}
-
-	cg.weaponSelectTime = cg.time;
-	original = cg.weaponSelect;
-
-	for ( i = 0 ; i < WP_NUM_WEAPONS ; i++ ) {
-		cg.weaponSelect++;
-		if ( cg.weaponSelect >= WP_NUM_WEAPONS ) {
-			cg.weaponSelect = 0;
-		}
-		if ( cg.weaponSelect == WP_GAUNTLET ) {
-			continue;		// never cycle to Q3 gauntlet
-		}
-		if ( CG_WeaponSelectable( cg.weaponSelect ) ) {
-			break;
-		}
+	if ( CG_ScopeWheelZoom( qtrue ) ) {
+		return;
 	}
-	if ( i == WP_NUM_WEAPONS ) {
-		cg.weaponSelect = original;
-	}
+	CG_CycleWeapon( 1 );
 }
 
 /*
@@ -3133,9 +3362,6 @@ CG_PrevWeapon_f
 ===============
 */
 void CG_PrevWeapon_f( void ) {
-	int		i;
-	int		original;
-
 	if ( !cg.snap ) {
 		return;
 	}
@@ -3145,25 +3371,10 @@ void CG_PrevWeapon_f( void ) {
 	if ( cg.predictedPlayerState.eFlags & EF_MELEE_ACTIVE ) {
 		return;
 	}
-
-	cg.weaponSelectTime = cg.time;
-	original = cg.weaponSelect;
-
-	for ( i = 0 ; i < WP_NUM_WEAPONS ; i++ ) {
-		cg.weaponSelect--;
-		if ( cg.weaponSelect < 0 ) {
-			cg.weaponSelect = WP_NUM_WEAPONS - 1;
-		}
-		if ( cg.weaponSelect == WP_GAUNTLET ) {
-			continue;		// never cycle to Q3 gauntlet
-		}
-		if ( CG_WeaponSelectable( cg.weaponSelect ) ) {
-			break;
-		}
+	if ( CG_ScopeWheelZoom( qfalse ) ) {
+		return;
 	}
-	if ( i == WP_NUM_WEAPONS ) {
-		cg.weaponSelect = original;
-	}
+	CG_CycleWeapon( -1 );
 }
 
 /*
@@ -3213,16 +3424,18 @@ void CG_Weapon_f( void ) {
 ===============
 CG_WeaponBank_f
 
-RTCW weapon bank selector (weaponbank 1..10), including cross-mounted Q3 slots
+RTCW weapon bank selector (weaponbank 1..10), including cross-mounted Q3 slots.
+Banks only list base weapons; scopes are reached with weapalt and the Luger /
+Colt entries resolve to the remembered Silencer / Akimbo mode.
 ===============
 */
 void CG_WeaponBank_f( void ) {
 	static const int rtcwBanks[10][6] = {
 		{ WP_RTCW_KNIFE, WP_GAUNTLET, 0, 0, 0, 0 },
-		{ WP_LUGER, WP_SILENCER, WP_COLT, WP_AKIMBO, 0, 0 },
+		{ WP_LUGER, WP_COLT, 0, 0, 0, 0 },
 		{ WP_MP40, WP_THOMPSON, WP_STEN, WP_MACHINEGUN, WP_SHOTGUN, 0 },
-		{ WP_MAUSER, WP_SNIPERRIFLE, WP_GARAND, WP_SNOOPERSCOPE, WP_RAILGUN, 0 },
-		{ WP_FG42, WP_FG42SCOPE, 0, 0, 0, 0 },
+		{ WP_MAUSER, WP_GARAND, WP_RAILGUN, 0, 0, 0 },
+		{ WP_FG42, 0, 0, 0, 0, 0 },
 		{ WP_RTCW_GRENADE, WP_RTCW_PINEAPPLE, WP_RTCW_DYNAMITE, WP_GRENADE_LAUNCHER, 0, 0 },
 		{ WP_PANZERFAUST, WP_ROCKET_LAUNCHER, 0, 0, 0, 0 },
 		{ WP_VENOM, WP_PLASMAGUN, 0, 0, 0, 0 },
@@ -3243,9 +3456,11 @@ void CG_WeaponBank_f( void ) {
 		return;
 	}
 
+	// continue after the current slot; a scoped rifle is not a bank entry,
+	// so pressing its bank drops back to the base rifle like RTCW
 	startIdx = 0;
 	for ( i = 0; i < 6; i++ ) {
-		if ( rtcwBanks[bank][i] == cg.weaponSelect ) {
+		if ( rtcwBanks[bank][i] && CG_SlotWeapon( rtcwBanks[bank][i] ) == cg.weaponSelect ) {
 			startIdx = ( i + 1 ) % 6;
 			break;
 		}
@@ -3253,7 +3468,11 @@ void CG_WeaponBank_f( void ) {
 
 	for ( i = 0; i < 6; i++ ) {
 		int cand = rtcwBanks[bank][( startIdx + i ) % 6];
-		if ( cand && CG_WeaponSelectable( cand ) ) {
+		if ( !cand ) {
+			continue;
+		}
+		cand = CG_SlotWeapon( cand );
+		if ( CG_WeaponSelectable( cand ) ) {
 			cg.weaponSelectTime = cg.time;
 			cg.weaponSelect = cand;
 			return;
@@ -3277,6 +3496,9 @@ void CG_AltWeapon_f( void ) {
 	if ( cg.predictedPlayerState.eFlags & EF_MELEE_ACTIVE ) {
 		return;
 	}
+	if ( cg.snap->ps.weaponstate == WEAPON_RELOADING ) {
+		return;		// don't cancel a reload by switching modes
+	}
 	if ( cg.weaponSelect <= WP_NONE || cg.weaponSelect >= WP_NUM_WEAPONS ) {
 		return;
 	}
@@ -3288,6 +3510,32 @@ void CG_AltWeapon_f( void ) {
 
 	cg.weaponSelectTime = cg.time;
 	cg.weaponSelect = alt;
+	CG_RememberAttachmentModes();
+}
+
+/*
+===============
+CG_CheckScopeMovementExit
+
+RTCW: running (horizontal speed above 180 ups) lowers the scope back to the base rifle
+===============
+*/
+void CG_CheckScopeMovementExit( void ) {
+	const playerState_t *ps;
+	vec3_t flatVel;
+
+	if ( !cg.snap || ( cg.snap->ps.pm_flags & PMF_FOLLOW ) ) {
+		return;
+	}
+	if ( !CG_IsScopeWeapon( cg.weaponSelect ) ) {
+		return;
+	}
+	ps = &cg.predictedPlayerState;
+	VectorSet( flatVel, ps->velocity[0], ps->velocity[1], 0.0f );
+	if ( VectorLength( flatVel ) > 180.0f && BG_PlayerHasWeapon( ps, weapAlts[cg.weaponSelect] ) ) {
+		cg.weaponSelectTime = cg.time;
+		cg.weaponSelect = weapAlts[cg.weaponSelect];
+	}
 }
 
 /*
@@ -3306,7 +3554,7 @@ void CG_OutOfAmmoChange( void ) {
 		if ( i == WP_GAUNTLET ) {
 			continue;
 		}
-		if ( CG_WeaponSelectable( i ) ) {
+		if ( CG_WeaponIsCycleSlot( i ) && CG_WeaponSelectable( i ) ) {
 			cg.weaponSelect = i;
 			break;
 		}

@@ -330,7 +330,9 @@ void Cmd_Give_f (gentity_t *ent)
 	if (give_all || Q_stricmp(name, "ammo") == 0)
 	{
 		for ( i = 0 ; i < MAX_WEAPONS ; i++ ) {
-			ent->client->ps.ammo[i] = 999;
+			if ( !BG_IsClipOnlyWeapon( i ) ) {
+				ent->client->ps.ammo[i] = 999;
+			}
 			if ( BG_IsRtcwWeapon( i ) && ammoTable[i].maxclip > 0 ) {
 				ent->client->ps.ammoclip[BG_FindClipForWeapon( i )] = ammoTable[i].maxclip;
 			}
@@ -1755,6 +1757,78 @@ void Cmd_SetViewpos_f( gentity_t *ent ) {
 
 /*
 =================
+Cmd_StartCamera_f
+=================
+*/
+static void Cmd_StartCamera_f( gentity_t *ent ) {
+	if ( !ent || !ent->client ) {
+		return;
+	}
+	if ( level.scriptCameraEnt ) {
+		level.scriptCameraEnt->r.svFlags |= SVF_PORTAL;
+		level.scriptCameraEnt->r.svFlags &= ~SVF_NOCLIENT;
+		G_SetOrigin( level.scriptCameraEnt, ent->client->ps.origin );
+		VectorCopy( ent->client->cameraOrigin, level.scriptCameraEnt->s.origin2 );
+		trap_LinkEntity( level.scriptCameraEnt );
+		ent->client->cameraPortal = level.scriptCameraEnt;
+	}
+	ent->client->ps.eFlags |= EF_VIEWING_CAMERA;
+	ent->s.eFlags |= EF_VIEWING_CAMERA;
+}
+
+/*
+=================
+Cmd_StopCamera_f
+=================
+*/
+static void Cmd_StopCamera_f( gentity_t *ent ) {
+	G_StopPlayerCamera( ent, qfalse );
+}
+
+/*
+=================
+Cmd_SetCameraOrigin_f
+=================
+*/
+static void Cmd_SetCameraOrigin_f( gentity_t *ent ) {
+	char buffer[MAX_TOKEN_CHARS];
+	int i;
+
+	if ( !ent || !ent->client || trap_Argc() != 4 ) {
+		return;
+	}
+	for ( i = 0; i < 3; i++ ) {
+		trap_Argv( i + 1, buffer, sizeof( buffer ) );
+		ent->client->cameraOrigin[i] = atof( buffer );
+	}
+	if ( ent->client->cameraPortal ) {
+		VectorCopy( ent->client->cameraOrigin, ent->client->cameraPortal->s.origin2 );
+	}
+}
+
+/*
+=================
+Cmd_InterruptCamera_f
+=================
+*/
+static void Cmd_InterruptCamera_f( gentity_t *ent ) {
+	if ( !ent || !ent->client ) {
+		return;
+	}
+	if ( trap_Cvar_VariableIntegerValue( "cl_forceavidemo" ) ) {
+		return;
+	}
+	if ( level.playerScriptEnt && !level.cameraInterruptFired ) {
+		level.cameraInterruptFired = qtrue;
+		G_PlayerScript_Event( "trigger", "camerainterrupt" );
+	}
+	if ( ent->client->cameraPortal || ( ent->client->ps.eFlags & EF_VIEWING_CAMERA ) ) {
+		G_StopPlayerCamera( ent, qtrue );
+	}
+}
+
+/*
+=================
 Cmd_Activate_f
 
 Trace forward from the player's eye position to interact with RTCW doors,
@@ -1899,6 +1973,151 @@ void Cmd_Activate_f( gentity_t *ent ) {
 
 
 
+#define WOLFKICK_DISTANCE 96.0f
+
+int Cmd_WolfKick_f( gentity_t *ent ) {
+	vec3_t start, end, forward, reflect;
+	trace_t tr;
+	gentity_t *traceEnt, *tent;
+	gentity_t *unlinked[8];
+	int numUnlinked = 0;
+	int step, i;
+	qboolean solidKick = qfalse;
+	int damage = 20;
+	float dot;
+
+	if ( !ent || !ent->client || ent->health <= 0 ) {
+		return 0;
+	}
+	if ( ent->client->wolfKickTimer > level.time ) {
+		return 0;
+	}
+
+	ent->client->ps.persistant[PERS_WOLFKICK] = 1;
+
+	VectorCopy( ent->client->ps.origin, start );
+	start[2] += ent->client->ps.viewheight;
+	AngleVectors( ent->client->ps.viewangles, forward, NULL, NULL );
+	VectorMA( start, WOLFKICK_DISTANCE, forward, end );
+
+	// Skip non-interactive trigger volumes (door_trigger, trigger_multiple, etc.) so +kick hits solid doors, props, and AI
+	for ( step = 0 ; step < 8 ; step++ ) {
+		trap_Trace( &tr, start, NULL, NULL, end, ent->s.number,
+			( CONTENTS_SOLID | CONTENTS_BODY | CONTENTS_CORPSE | CONTENTS_TRIGGER ) );
+		if ( tr.entityNum >= ENTITYNUM_WORLD ) {
+			break;
+		}
+		traceEnt = &g_entities[tr.entityNum];
+		if ( traceEnt->r.contents == CONTENTS_TRIGGER &&
+			 ( !traceEnt->classname || Q_stricmp( traceEnt->classname, "func_invisible_user" ) != 0 ) ) {
+			if ( numUnlinked < 8 ) {
+				unlinked[numUnlinked++] = traceEnt;
+				trap_UnlinkEntity( traceEnt );
+				continue;
+			}
+		}
+		break;
+	}
+
+	for ( i = 0 ; i < numUnlinked ; i++ ) {
+		trap_LinkEntity( unlinked[i] );
+	}
+
+	if ( ( tr.surfaceFlags & SURF_NOIMPACT ) || tr.fraction >= 1.0f ) {
+		tent = G_TempEntity( tr.endpos, EV_WOLFKICK_MISS );
+		tent->s.eventParm = ent->s.number;
+		return 1;
+	}
+
+	traceEnt = &g_entities[tr.entityNum];
+
+	if ( !ent->melee && traceEnt->classname ) {
+		if ( !Q_stricmp( traceEnt->classname, "func_door_rotating" ) &&
+			 traceEnt->s.apos.trType == TR_STATIONARY &&
+			 traceEnt->s.pos.trType == TR_STATIONARY &&
+			 !traceEnt->active ) {
+			gentity_t *master = ( traceEnt->teammaster && traceEnt->team ) ? traceEnt->teammaster : traceEnt;
+			if ( master->key >= KEY_LOCKED_TARGET ) {
+				tent = G_TempEntity( tr.endpos, EV_WOLFKICK_HIT_WALL );
+				tent->s.otherEntityNum = ent->s.number;
+				G_RtcwNotifyPlayerGunshot( ent );
+				if ( master->soundPos3 ) {
+					G_AddEvent( master, EV_GENERAL_SOUND, master->soundPos3 );
+				}
+				return 1;
+			}
+			master->active = qtrue;
+			master->flags |= FL_KICKACTIVATE;
+			Use_BinaryMover( master, ent, ent );
+			G_UseTargets( master, ent );
+			G_RtcwNotifyPlayerGunshot( ent );
+			solidKick = qtrue;
+		} else if ( !Q_stricmp( traceEnt->classname, "func_button" ) &&
+					traceEnt->s.apos.trType == TR_STATIONARY &&
+					traceEnt->s.pos.trType == TR_STATIONARY &&
+					!traceEnt->active ) {
+			Use_BinaryMover( traceEnt, ent, ent );
+			traceEnt->active = qtrue;
+			solidKick = qtrue;
+		} else if ( !Q_stricmp( traceEnt->classname, "func_invisible_user" ) && traceEnt->use ) {
+			traceEnt->flags |= FL_KICKACTIVATE;
+			traceEnt->use( traceEnt, ent, ent );
+			traceEnt->flags &= ~FL_KICKACTIVATE;
+			solidKick = qtrue;
+		} else if ( !Q_stricmp( traceEnt->classname, "props_flippy_table" ) && traceEnt->use ) {
+			traceEnt->use( traceEnt, ent, ent );
+			solidKick = qtrue;
+		}
+	}
+
+	SnapVectorTowards( tr.endpos, start );
+
+	if ( traceEnt->takedamage && ( traceEnt->client || traceEnt->s.eType == ET_AI_CHARACTER ) ) {
+		tent = G_TempEntity( tr.endpos, EV_WOLFKICK_HIT_FLESH );
+		tent->s.eventParm = traceEnt->s.number;
+	} else {
+		if ( traceEnt->r.contents >= 0 && ( traceEnt->r.contents & CONTENTS_TRIGGER ) && !solidKick ) {
+			tent = G_TempEntity( tr.endpos, EV_WOLFKICK_MISS );
+		} else {
+			tent = G_TempEntity( tr.endpos, EV_WOLFKICK_HIT_WALL );
+		}
+		dot = DotProduct( forward, tr.plane.normal );
+		VectorMA( forward, -2.0f * dot, tr.plane.normal, reflect );
+		VectorNormalize( reflect );
+		tent->s.eventParm = DirToByte( reflect );
+
+		if ( ent->melee ) {
+			gentity_t *chair = ent->melee;
+			ent->active = qfalse;
+			ent->melee = NULL;
+			ent->client->ps.eFlags &= ~EF_MELEE_ACTIVE;
+			chair->r.ownerNum = ENTITYNUM_NONE;
+			if ( chair->takedamage ) {
+				G_Damage( chair, ent, ent, forward, tr.endpos, 999, 0, MOD_KICKED );
+			}
+		}
+	}
+
+	tent->s.otherEntityNum = ent->s.number;
+
+	if ( traceEnt->takedamage ) {
+		int kickDmg = ( traceEnt->isProp && !traceEnt->client && traceEnt->s.eType != ET_AI_CHARACTER ) ? 25 : damage;
+		if ( ent->melee ) {
+			gentity_t *chair = ent->melee;
+			ent->active = qfalse;
+			ent->melee = NULL;
+			ent->client->ps.eFlags &= ~EF_MELEE_ACTIVE;
+			chair->r.ownerNum = ENTITYNUM_NONE;
+			if ( chair->takedamage ) {
+				G_Damage( chair, ent, ent, forward, tr.endpos, 999, 0, MOD_KICKED );
+			}
+		}
+		G_Damage( traceEnt, ent, ent, forward, tr.endpos, kickDmg, 0, MOD_KICKED );
+	}
+
+	return 1;
+}
+
 /*
 =================
 Cmd_Stats_f
@@ -2039,6 +2258,11 @@ void ClientCommand( int clientNum ) {
 		Cmd_Activate_f( ent );
 	else if (Q_stricmp (cmd, "-activate") == 0)
 		return;
+	else if (Q_stricmp (cmd, "wolfkick") == 0) {
+		if ( Cmd_WolfKick_f( ent ) ) {
+			ent->client->wolfKickTimer = level.time + 700;
+		}
+	}
 	else if (Q_stricmp (cmd, "stats") == 0)
 		Cmd_Stats_f( ent );
 	else if (Q_stricmp (cmd, "spawn") == 0)
@@ -2047,6 +2271,16 @@ void ClientCommand( int clientNum ) {
 		Cmd_SpawnFriend_f( ent );
 	else if (Q_stricmp (cmd, "spawn_clear") == 0)
 		Cmd_SpawnClear_f( ent );
+	else if (Q_stricmp (cmd, "startCamera") == 0)
+		Cmd_StartCamera_f( ent );
+	else if (Q_stricmp (cmd, "stopCamera") == 0)
+		Cmd_StopCamera_f( ent );
+	else if (Q_stricmp (cmd, "setCameraOrigin") == 0)
+		Cmd_SetCameraOrigin_f( ent );
+	else if (Q_stricmp (cmd, "cameraInterrupt") == 0)
+		Cmd_InterruptCamera_f( ent );
+	else if (Q_stricmp (cmd, "rtcw_movespeeds") == 0)
+		Cmd_RtcwMoveSpeeds_f( ent );
 	else
 		trap_SendServerCommand( clientNum, va("print \"unknown cmd %s\n\"", cmd ) );
 }

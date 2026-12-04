@@ -486,6 +486,15 @@ void G_InitGame( int levelTime, int randomSeed, int restart ) {
 
 	// load RTCW map brush & player trigger scripts (.script, .ai, .sounds) if present
 	G_Script_ScriptLoad();
+	if ( level.playerScriptText ) {
+		for ( i = 1; i <= 8; i++ ) {
+			trap_Cvar_Set( va( "g_objective%d", i ), "0" );
+		}
+		trap_Cvar_Set( "cg_youGotMail", "0" );
+		trap_Cvar_Set( "cg_notebookpages", "3" );
+		trap_Cvar_Set( "ui_notebookCurrentPage", "0" );
+		trap_Cvar_Set( "g_episode", "0" );
+	}
 	G_InitRtcwAiSystem();
 
 	// parse the key/value pairs and spawn gentities
@@ -1368,6 +1377,11 @@ void CheckExitRules( void ) {
 		return;
 	}
 
+	// RTCW single-player scripted campaign missions end via scripted changelevel/endgame, not FFA fraglimit
+	if ( level.playerScriptText ) {
+		return;
+	}
+
 	// check for sudden death
 	if ( ScoreIsTied() ) {
 		// always wait for sudden death
@@ -1882,6 +1896,23 @@ void G_RunFrame( int levelTime ) {
 	for (i=0 ; i<level.num_entities ; i++, ent++) {
 		if ( !ent->inuse ) {
 			continue;
+		}
+
+		// Keep tag-connected child entities near their parent's origin on the server
+		// so PVS snapshot culling never drops wheels/doors/turrets as the parent moves.
+		if ( ent->tagParent ) {
+			if ( !ent->tagParent->inuse ) {
+				ent->tagParent = NULL;
+				ent->s.eFlags &= ~EF_TAGCONNECT;
+			} else {
+				vec3_t org;
+				BG_EvaluateTrajectory( &ent->tagParent->s.pos, level.time, org );
+				G_SetOrigin( ent, org );
+				VectorCopy( org, ent->s.origin );
+				if ( ent->r.linked ) {
+					trap_LinkEntity( ent );
+				}
+			}
 		}
 
 		// clear events that are too old

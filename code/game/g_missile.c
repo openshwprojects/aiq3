@@ -42,7 +42,11 @@ void G_BounceMissile( gentity_t *ent, trace_t *trace ) {
 	VectorMA( velocity, -2*dot, trace->plane.normal, ent->s.pos.trDelta );
 
 	if ( ent->s.eFlags & EF_BOUNCE_HALF ) {
-		VectorScale( ent->s.pos.trDelta, 0.65, ent->s.pos.trDelta );
+		if ( ent->s.eFlags & EF_BOUNCE ) {
+			VectorScale( ent->s.pos.trDelta, 0.25f, ent->s.pos.trDelta );
+		} else {
+			VectorScale( ent->s.pos.trDelta, 0.65f, ent->s.pos.trDelta );
+		}
 		// check for stop
 		if ( trace->plane.normal[2] > 0.2 && VectorLength( ent->s.pos.trDelta ) < 40 ) {
 			G_SetOrigin( ent, trace->endpos );
@@ -85,7 +89,32 @@ void G_ExplodeMissile( gentity_t *ent ) {
 	if ( ent->splashDamage ) {
 		if( G_RadiusDamage( ent->r.currentOrigin, ent->parent, ent->splashDamage, ent->splashRadius, ent
 			, ent->splashMethodOfDeath ) ) {
-			g_entities[ent->r.ownerNum].client->accuracy_hits++;
+			if ( ent->r.ownerNum >= 0 && ent->r.ownerNum < MAX_CLIENTS && g_entities[ent->r.ownerNum].client ) {
+				g_entities[ent->r.ownerNum].client->accuracy_hits++;
+			}
+		}
+	}
+
+	// RTCW dynamite objectives with health 0 and DYNOMITE (spawnflags & 64) shatter on nearby blast
+	if ( ent->s.weapon == WP_RTCW_DYNAMITE ) {
+		vec3_t mins, maxs;
+		int touch[MAX_GENTITIES];
+		int i, num;
+
+		for ( i = 0; i < 3; i++ ) {
+			mins[i] = ent->r.currentOrigin[i] - 200.0f;
+			maxs[i] = ent->r.currentOrigin[i] + 200.0f;
+		}
+		num = trap_EntitiesInBox( mins, maxs, touch, MAX_GENTITIES );
+		for ( i = 0; i < num; i++ ) {
+			gentity_t *hit = &g_entities[touch[i]];
+			if ( hit->inuse && hit->isProp && !hit->takedamage && ( hit->spawnflags & 64 ) &&
+				 hit->die && hit->classname && !Q_stricmp( hit->classname, "func_explosive" ) ) {
+				hit->die( hit, ent, ent->parent, ent->splashDamage, MOD_DYNAMITE_SPLASH );
+				if ( hit->inuse ) {
+					G_Script_ScriptEvent( hit, "death", "" );
+				}
+			}
 		}
 	}
 
@@ -277,10 +306,20 @@ void G_MissileImpact( gentity_t *ent, trace_t *trace ) {
 	other = &g_entities[trace->entityNum];
 
 	// check for bounce
-	if ( !other->takedamage &&
+	if ( ( !other->takedamage || !ent->damage ) &&
 		( ent->s.eFlags & ( EF_BOUNCE | EF_BOUNCE_HALF ) ) ) {
 		G_BounceMissile( ent, trace );
-		G_AddEvent( ent, EV_GRENADE_BOUNCE, 0 );
+		if ( ent->s.pos.trType != TR_STATIONARY ) {
+			int bounceParm = 0;
+			if ( ent->s.weapon == WP_RTCW_GRENADE || ent->s.weapon == WP_RTCW_PINEAPPLE ) {
+				if ( trace->surfaceFlags & SURF_METALSTEPS ) {
+					bounceParm = 1;
+				} else if ( ( trace->surfaceFlags & SURF_DUST ) && G_IsRtcwArchive() ) {
+					bounceParm = 2;
+				}
+			}
+			G_AddEvent( ent, EV_GRENADE_BOUNCE, bounceParm );
+		}
 		return;
 	}
 
@@ -431,7 +470,7 @@ void G_MissileImpact( gentity_t *ent, trace_t *trace ) {
 	if ( ent->splashDamage ) {
 		if( G_RadiusDamage( trace->endpos, ent->parent, ent->splashDamage, ent->splashRadius, 
 			other, ent->splashMethodOfDeath ) ) {
-			if( !hitClient ) {
+			if( !hitClient && ent->r.ownerNum >= 0 && ent->r.ownerNum < MAX_CLIENTS && g_entities[ent->r.ownerNum].client ) {
 				g_entities[ent->r.ownerNum].client->accuracy_hits++;
 			}
 		}
@@ -590,6 +629,80 @@ gentity_t *fire_grenade (gentity_t *self, vec3_t start, vec3_t dir) {
 	SnapVector( bolt->s.pos.trDelta );			// save net bandwidth
 
 	VectorCopy (start, bolt->r.currentOrigin);
+
+	return bolt;
+}
+
+/*
+=================
+fire_rtcw_grenade
+
+Accepts a pre-scaled velocity vector (dir) and cooked fuse time (fuseMs).
+=================
+*/
+gentity_t *fire_rtcw_grenade( gentity_t *self, vec3_t start, vec3_t dir, int grenadeWPID, int fuseMs ) {
+	gentity_t *bolt;
+	int detonateDelay;
+
+	bolt = G_Spawn();
+
+	if ( grenadeWPID == WP_RTCW_DYNAMITE ) {
+		int rawMs = ( fuseMs > 0 ) ? fuseMs : 50;
+		detonateDelay = rawMs * 5;
+		detonateDelay -= ( detonateDelay % 5000 );
+		detonateDelay += 5000;
+	} else {
+		detonateDelay = ( fuseMs > 0 ) ? fuseMs : 2500;
+	}
+
+	bolt->nextthink = level.time + detonateDelay;
+	bolt->think = G_ExplodeMissile;
+	bolt->s.eType = ET_MISSILE;
+	bolt->r.svFlags = SVF_USE_CURRENT_ORIGIN | SVF_BROADCAST;
+	bolt->s.weapon = grenadeWPID;
+	bolt->r.ownerNum = self->s.number;
+	bolt->parent = self;
+	bolt->damage = 0; // RTCW grenades & dynamite bounce off targets rather than exploding on contact
+	bolt->clipmask = MASK_SHOT;
+	bolt->target_ent = NULL;
+
+	switch ( grenadeWPID ) {
+	case WP_RTCW_DYNAMITE:
+		if ( self && self->client ) {
+			trap_SendServerCommand( self - g_entities, va( "dp %d", detonateDelay / 1000 ) );
+		}
+		bolt->classname = "dynamite";
+		bolt->splashDamage = 400;
+		bolt->splashRadius = 400;
+		bolt->methodOfDeath = MOD_DYNAMITE;
+		bolt->splashMethodOfDeath = MOD_DYNAMITE_SPLASH;
+		bolt->s.eFlags = EF_BOUNCE | EF_BOUNCE_HALF;
+		break;
+	case WP_RTCW_PINEAPPLE:
+		bolt->classname = "grenade";
+		bolt->splashDamage = 160;
+		bolt->splashRadius = 250;
+		bolt->methodOfDeath = MOD_GRENADE;
+		bolt->splashMethodOfDeath = MOD_GRENADE_SPLASH;
+		bolt->s.eFlags = EF_BOUNCE_HALF;
+		break;
+	case WP_RTCW_GRENADE:
+	default:
+		bolt->classname = "grenade";
+		bolt->splashDamage = 200;
+		bolt->splashRadius = 150;
+		bolt->methodOfDeath = MOD_GRENADE;
+		bolt->splashMethodOfDeath = MOD_GRENADE_SPLASH;
+		bolt->s.eFlags = EF_BOUNCE_HALF;
+		break;
+	}
+
+	bolt->s.pos.trType = TR_GRAVITY;
+	bolt->s.pos.trTime = level.time - MISSILE_PRESTEP_TIME;
+	VectorCopy( start, bolt->s.pos.trBase );
+	VectorCopy( dir, bolt->s.pos.trDelta );
+	SnapVector( bolt->s.pos.trDelta );
+	VectorCopy( start, bolt->r.currentOrigin );
 
 	return bolt;
 }

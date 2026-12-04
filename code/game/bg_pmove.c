@@ -43,6 +43,7 @@ float	pm_flyaccelerate = 8.0f;
 float	pm_friction = 6.0f;
 float	pm_waterfriction = 1.0f;
 float	pm_flightfriction = 3.0f;
+float	pm_ladderfriction = 14.0f;
 float	pm_spectatorfriction = 5.0f;
 
 int		c_pmove = 0;
@@ -216,6 +217,11 @@ static void PM_Friction( void ) {
 		drop += speed*pm_spectatorfriction*pml.frametime;
 	}
 
+	// apply ladder strafe friction
+	if ( pml.ladder ) {
+		drop += speed * pm_ladderfriction * pml.frametime;
+	}
+
 	// scale the velocity
 	newspeed = speed - drop;
 	if (newspeed < 0) {
@@ -305,6 +311,15 @@ static float PM_CmdScale( usercmd_t *cmd ) {
 	total = sqrt( cmd->forwardmove * cmd->forwardmove
 		+ cmd->rightmove * cmd->rightmove + cmd->upmove * cmd->upmove );
 	scale = (float)pm->ps->speed * max / ( 127.0 * total );
+
+	if ( pm->ps->stats[STAT_RTCW_MODE] &&
+		 ( cmd->buttons & BUTTON_SPRINT ) &&
+		 !( cmd->buttons & BUTTON_WALKING ) &&
+		 !( pm->ps->pm_flags & PMF_DUCKED ) &&
+		 !pm->waterlevel &&
+		 ( pm->ps->stats[STAT_SPRINTTIME] > 50 || pm->ps->powerups[PW_NOFATIGUE] > 0 ) ) {
+		scale *= 1.375f;
+	}
 
 	return scale;
 }
@@ -707,6 +722,24 @@ static void PM_WalkMove( void ) {
 
 
 	if ( PM_CheckJump () ) {
+		if ( pm->ps->stats[STAT_RTCW_MODE] ) {
+			int jumpDrain = 2000;
+			if ( pm->ps->powerups[PW_NOFATIGUE] > 0 ) {
+				if ( pm->ps->powerups[PW_NOFATIGUE] >= jumpDrain ) {
+					pm->ps->powerups[PW_NOFATIGUE] -= jumpDrain;
+					jumpDrain = 0;
+				} else {
+					jumpDrain -= pm->ps->powerups[PW_NOFATIGUE];
+					pm->ps->powerups[PW_NOFATIGUE] = 0;
+				}
+			}
+			if ( jumpDrain > 0 ) {
+				pm->ps->stats[STAT_SPRINTTIME] -= jumpDrain;
+				if ( pm->ps->stats[STAT_SPRINTTIME] < 0 ) {
+					pm->ps->stats[STAT_SPRINTTIME] = 0;
+				}
+			}
+		}
 		// jumped away
 		if ( pm->waterlevel > 1 ) {
 			PM_WaterMove();
@@ -1335,6 +1368,18 @@ static void PM_Footsteps( void ) {
 		if ( pm->ps->powerups[PW_INVULNERABILITY] ) {
 			PM_ContinueLegsAnim( LEGS_IDLECR );
 		}
+		// RTCW ladder climbing rung footsteps
+		if ( ( pm->ps->pm_flags & PMF_LADDER ) && fabs( pm->ps->velocity[2] ) > 10.0f ) {
+			PM_ContinueLegsAnim( pm->ps->velocity[2] >= 0.0f ? LEGS_WALK : LEGS_BACKWALK );
+			old = pm->ps->bobCycle;
+			pm->ps->bobCycle = (int)( old + 0.36f * pml.msec ) & 255;
+			if ( ( ( old + 64 ) ^ ( pm->ps->bobCycle + 64 ) ) & 128 ) {
+				if ( !pm->noFootsteps ) {
+					PM_AddEvent( EV_FOOTSTEP_METAL );
+				}
+			}
+			return;
+		}
 		// airborne leaves position in cycle intact, but doesn't advance
 		if ( pm->waterlevel > 1 ) {
 			PM_ContinueLegsAnim( LEGS_SWIM );
@@ -1570,6 +1615,8 @@ static void PM_BeginWeaponChangeRtcw( int oldweapon, int newweapon, qboolean rel
 	if ( pm->ps->weaponstate == WEAPON_DROPPING || pm->ps->weaponstate == WEAPON_DROPPING_TORELOAD ) {
 		return;
 	}
+
+	pm->ps->stats[STAT_GRENADETIME] = 0;
 
 	if ( !oldweapon ) {
 		pm->ps->weaponDelay = 0;
@@ -1870,6 +1917,7 @@ static void PM_WeaponRtcw( void ) {
 		return;
 	}
 	if ( pm->ps->stats[STAT_HEALTH] <= 0 ) {
+		pm->ps->stats[STAT_GRENADETIME] = 0;
 		pm->ps->weapon = WP_NONE;
 		return;
 	}
@@ -1888,8 +1936,15 @@ static void PM_WeaponRtcw( void ) {
 	if ( pm->cmd.buttons & BUTTON_USE_HOLDABLE ) {
 		if ( !( pm->ps->pm_flags & PMF_USE_ITEM_HELD ) ) {
 			if ( pm->ps->stats[STAT_HOLDABLE_ITEM] ) {
+				int holdTag = bg_itemlist[pm->ps->stats[STAT_HOLDABLE_ITEM]].giTag;
 				pm->ps->pm_flags |= PMF_USE_ITEM_HELD;
-				PM_AddEvent( EV_USE_ITEM0 + bg_itemlist[pm->ps->stats[STAT_HOLDABLE_ITEM]].giTag );
+				PM_AddEvent( EV_USE_ITEM0 + holdTag );
+				if ( holdTag == HI_STAMINA ) {
+					pm->ps->powerups[PW_NOFATIGUE] += RTCW_SPRINTTIME;
+					if ( pm->ps->powerups[PW_NOFATIGUE] > RTCW_BONUSTIME ) {
+						pm->ps->powerups[PW_NOFATIGUE] = RTCW_BONUSTIME;
+					}
+				}
 				pm->ps->stats[STAT_HOLDABLE_ITEM] = 0;
 			}
 			return;
@@ -1911,6 +1966,63 @@ static void PM_WeaponRtcw( void ) {
 
 	akimboFire = BG_AkimboFireSequence( pm->ps->weapon, pm->ps->ammoclip[WP_AKIMBO], pm->ps->ammoclip[WP_COLT] );
 	isFiringState = ( pm->ps->weaponstate == WEAPON_FIRING || pm->ps->weaponstate == WEAPON_FIRINGALT ) ? qtrue : qfalse;
+
+	// RTCW hand grenades & timed dynamite: cook fuse while holding +attack, release to hurl/plant
+	if ( pm->ps->weapon == WP_RTCW_GRENADE ||
+		 pm->ps->weapon == WP_RTCW_PINEAPPLE ||
+		 pm->ps->weapon == WP_RTCW_DYNAMITE ) {
+		if ( pm->ps->stats[STAT_GRENADETIME] > 0 ) {
+			if ( pm->ps->weapon == WP_RTCW_DYNAMITE ) {
+				pm->ps->stats[STAT_GRENADETIME] += pml.msec;
+				if ( pm->ps->stats[STAT_GRENADETIME] > 8000 ) {
+					int fuseTicks = 160;
+					pm->ps->stats[STAT_GRENADETIME] = 0;
+					pm->ps->weaponDelay = 0;
+					PM_WeaponUseAmmo( pm->ps->weapon, 1 );
+					PM_StartTorsoAnim( TORSO_ATTACK );
+					BG_AddPredictableEventToPlayerstate(
+						PM_WeaponClipEmpty( pm->ps->weapon ) ? EV_FIRE_WEAPON_LASTSHOT : EV_FIRE_WEAPON,
+						fuseTicks, pm->ps );
+					if ( !PM_WeaponClipEmpty( pm->ps->weapon ) ) {
+						pm->ps->weaponstate = WEAPON_RAISING;
+						pm->ps->weaponTime = 750;
+						PM_StartWeaponAnim( WEAP_RAISE );
+					} else {
+						pm->ps->weaponstate = WEAPON_READY;
+						pm->ps->weaponTime = 500;
+						PM_AddEvent( EV_NOAMMO );
+					}
+					return;
+				}
+			} else {
+				pm->ps->stats[STAT_GRENADETIME] -= pml.msec;
+				if ( pm->ps->stats[STAT_GRENADETIME] <= 0 ) {
+					pm->ps->stats[STAT_GRENADETIME] = 0;
+					pm->ps->weaponDelay = 0;
+					PM_WeaponUseAmmo( pm->ps->weapon, 1 );
+					PM_AddEvent( EV_GRENADE_SUICIDE );
+					if ( !PM_WeaponClipEmpty( pm->ps->weapon ) ) {
+						pm->ps->weaponstate = WEAPON_RAISING;
+						pm->ps->weaponTime = 900;
+						PM_StartWeaponAnim( WEAP_RAISE );
+					} else {
+						pm->ps->weaponstate = WEAPON_READY;
+						pm->ps->weaponTime = 600;
+						PM_AddEvent( EV_NOAMMO );
+					}
+					return;
+				}
+			}
+
+			if ( pm->cmd.buttons & BUTTON_ATTACK ) {
+				pm->ps->weaponDelay = ammoTable[pm->ps->weapon].fireDelayTime;
+				return;
+			}
+			if ( pm->ps->weaponDelay == ammoTable[pm->ps->weapon].fireDelayTime ) {
+				PM_StartWeaponAnim( WEAP_DROP );
+			}
+		}
+	}
 
 	if ( pm->ps->weaponDelay > 0 ) {
 		if ( pm->ps->weapon == WP_VENOM && pm->ps->weaponstate == WEAPON_FIRING && !( pm->cmd.buttons & BUTTON_ATTACK ) ) {
@@ -1991,6 +2103,51 @@ static void PM_WeaponRtcw( void ) {
 		PM_ContinueWeaponAnim( WEAP_IDLE1 );
 		pm->ps->weaponTime = 500;
 		return;
+	}
+
+	if ( pm->ps->weapon == WP_RTCW_GRENADE ||
+		 pm->ps->weapon == WP_RTCW_PINEAPPLE ||
+		 pm->ps->weapon == WP_RTCW_DYNAMITE ) {
+		if ( !delayedFire ) {
+			if ( PM_WeaponAmmoAvailable( pm->ps->weapon ) < 1 ) {
+				PM_AddEvent( EV_NOAMMO );
+				PM_ContinueWeaponAnim( WEAP_IDLE1 );
+				pm->ps->weaponstate = WEAPON_READY;
+				pm->ps->weaponDelay = 0;
+				pm->ps->weaponTime = 500;
+				return;
+			}
+			pm->ps->stats[STAT_GRENADETIME] = ( pm->ps->weapon == WP_RTCW_DYNAMITE ) ? 50 : 4000;
+			pm->ps->weaponDelay = ammoTable[pm->ps->weapon].fireDelayTime;
+			pm->ps->weaponstate = WEAPON_FIRING;
+			PM_StartWeaponAnim( WEAP_ATTACK1 );
+			return;
+		} else {
+			int fuseTicks = ( pm->ps->stats[STAT_GRENADETIME] + 25 ) / 50;
+			if ( fuseTicks < 1 ) {
+				fuseTicks = 1;
+			} else if ( fuseTicks > 200 ) {
+				fuseTicks = 200;
+			}
+			pm->ps->stats[STAT_GRENADETIME] = 0;
+			if ( PM_WeaponAmmoAvailable( pm->ps->weapon ) > 0 ) {
+				PM_WeaponUseAmmo( pm->ps->weapon, 1 );
+			}
+			PM_StartTorsoAnim( TORSO_ATTACK );
+			BG_AddPredictableEventToPlayerstate(
+				PM_WeaponClipEmpty( pm->ps->weapon ) ? EV_FIRE_WEAPON_LASTSHOT : EV_FIRE_WEAPON,
+				fuseTicks, pm->ps );
+			if ( !PM_WeaponClipEmpty( pm->ps->weapon ) ) {
+				pm->ps->weaponstate = WEAPON_RAISING;
+				pm->ps->weaponTime = 750;
+				PM_StartWeaponAnim( WEAP_RAISE );
+			} else {
+				pm->ps->weaponstate = WEAPON_READY;
+				pm->ps->weaponTime = 500;
+				PM_AddEvent( EV_NOAMMO );
+			}
+			return;
+		}
 	}
 
 	if ( !isFiringState && !delayedFire ) {
@@ -2190,6 +2347,7 @@ static void PM_Weapon( void ) {
 
 	// check for dead player
 	if ( pm->ps->stats[STAT_HEALTH] <= 0 ) {
+		pm->ps->stats[STAT_GRENADETIME] = 0;
 		pm->ps->weapon = WP_NONE;
 		return;
 	}
@@ -2201,8 +2359,15 @@ static void PM_Weapon( void ) {
 				&& pm->ps->stats[STAT_HEALTH] >= (pm->ps->stats[STAT_MAX_HEALTH] + 25) ) {
 				// don't use medkit if at max health
 			} else {
+				int holdTag = bg_itemlist[pm->ps->stats[STAT_HOLDABLE_ITEM]].giTag;
 				pm->ps->pm_flags |= PMF_USE_ITEM_HELD;
-				PM_AddEvent( EV_USE_ITEM0 + bg_itemlist[pm->ps->stats[STAT_HOLDABLE_ITEM]].giTag );
+				PM_AddEvent( EV_USE_ITEM0 + holdTag );
+				if ( holdTag == HI_STAMINA ) {
+					pm->ps->powerups[PW_NOFATIGUE] += RTCW_SPRINTTIME;
+					if ( pm->ps->powerups[PW_NOFATIGUE] > RTCW_BONUSTIME ) {
+						pm->ps->powerups[PW_NOFATIGUE] = RTCW_BONUSTIME;
+					}
+				}
 				pm->ps->stats[STAT_HOLDABLE_ITEM] = 0;
 			}
 			return;
@@ -2350,6 +2515,53 @@ static void PM_Weapon( void ) {
 	pm->ps->weaponTime += addTime;
 }
 
+static void PM_Sprint( void ) {
+	if ( !pm->ps->stats[STAT_RTCW_MODE] || pm->ps->pm_type != PM_NORMAL || pm->ps->stats[STAT_HEALTH] <= 0 ) {
+		return;
+	}
+
+	if ( ( pm->cmd.buttons & BUTTON_SPRINT ) &&
+		 ( pm->cmd.forwardmove || pm->cmd.rightmove ) &&
+		 !( pm->cmd.buttons & BUTTON_WALKING ) &&
+		 !( pm->ps->pm_flags & PMF_DUCKED ) &&
+		 !pm->waterlevel ) {
+		if ( pm->ps->powerups[PW_NOFATIGUE] > 0 ) {
+			int rec = ( pml.msec + 1 ) / 2;
+			pm->ps->powerups[PW_NOFATIGUE] -= 2 * pml.msec;
+			if ( pm->ps->powerups[PW_NOFATIGUE] < 0 ) {
+				pm->ps->powerups[PW_NOFATIGUE] = 0;
+			}
+			pm->ps->stats[STAT_SPRINTTIME] += rec;
+			if ( pm->ps->stats[STAT_SPRINTTIME] > RTCW_SPRINTTIME ) {
+				pm->ps->stats[STAT_SPRINTTIME] = RTCW_SPRINTTIME;
+			}
+		} else if ( pm->ps->velocity[0] * pm->ps->velocity[0] + pm->ps->velocity[1] * pm->ps->velocity[1] > 128.0f * 128.0f ) {
+			pm->ps->stats[STAT_SPRINTTIME] -= 3 * pml.msec;
+			if ( pm->ps->stats[STAT_SPRINTTIME] < 0 ) {
+				pm->ps->stats[STAT_SPRINTTIME] = 0;
+			}
+		}
+	} else {
+		int addRate = 500;
+		int delta;
+
+		if ( pm->ps->stats[STAT_SPRINTTIME] > 5000 || pm->ps->powerups[PW_NOFATIGUE] > 0 ) {
+			addRate += 500;
+		}
+		if ( !( pm->cmd.forwardmove || pm->cmd.rightmove ) ) {
+			addRate += 500;
+		}
+		delta = ( addRate * pml.msec ) / 1000;
+		if ( delta < 1 && pml.msec > 0 ) {
+			delta = 1;
+		}
+		pm->ps->stats[STAT_SPRINTTIME] += delta;
+		if ( pm->ps->stats[STAT_SPRINTTIME] > RTCW_SPRINTTIME ) {
+			pm->ps->stats[STAT_SPRINTTIME] = RTCW_SPRINTTIME;
+		}
+	}
+}
+
 /*
 ================
 PM_Animate
@@ -2477,6 +2689,143 @@ PmoveSingle
 ================
 */
 void trap_SnapVector( float *v );
+
+static qboolean s_ladderForward;
+static vec3_t s_ladderVec;
+
+#define TRACE_LADDER_DIST	48.0f
+
+static void PM_CheckLadderMove( void ) {
+	vec3_t spot;
+	vec3_t flatforward;
+	trace_t trace;
+	float tracedist;
+
+	if ( pm->ps->pm_time ) {
+		return;
+	}
+
+	tracedist = pml.walking ? 1.0f : TRACE_LADDER_DIST;
+
+	pml.ladder = qfalse;
+	pm->ps->pm_flags &= ~PMF_LADDER;
+	s_ladderForward = qfalse;
+
+	if ( pm->ps->stats[STAT_HEALTH] <= 0 ) {
+		pm->ps->groundEntityNum = ENTITYNUM_NONE;
+		pml.groundPlane = qfalse;
+		pml.walking = qfalse;
+		return;
+	}
+
+	flatforward[0] = pml.forward[0];
+	flatforward[1] = pml.forward[1];
+	flatforward[2] = 0.0f;
+	VectorNormalize( flatforward );
+
+	VectorMA( pm->ps->origin, tracedist, flatforward, spot );
+	pm->trace( &trace, pm->ps->origin, pm->mins, pm->maxs, spot, pm->ps->clientNum, pm->tracemask );
+	if ( ( trace.fraction < 1.0f ) && ( trace.surfaceFlags & SURF_LADDER ) ) {
+		pml.ladder = qtrue;
+	}
+
+	if ( pml.ladder ) {
+		VectorCopy( trace.plane.normal, s_ladderVec );
+	}
+
+	if ( pml.ladder && !pml.walking && ( trace.fraction * tracedist > 1.0f ) ) {
+		vec3_t mins;
+		pml.ladder = qfalse;
+		VectorCopy( pm->mins, mins );
+		mins[2] = -1.0f;
+		VectorMA( pm->ps->origin, -tracedist, s_ladderVec, spot );
+		pm->trace( &trace, pm->ps->origin, mins, pm->maxs, spot, pm->ps->clientNum, pm->tracemask );
+		if ( ( trace.fraction < 1.0f ) && ( trace.surfaceFlags & SURF_LADDER ) ) {
+			s_ladderForward = qtrue;
+			pml.ladder = qtrue;
+			pm->ps->pm_flags |= PMF_LADDER;
+		}
+	} else if ( pml.ladder ) {
+		pm->ps->pm_flags |= PMF_LADDER;
+	}
+
+	if ( pml.ladder && pml.walking ) {
+		if ( pm->cmd.forwardmove <= 0 ) {
+			pml.ladder = qfalse;
+			pm->ps->pm_flags &= ~PMF_LADDER;
+		}
+	}
+}
+
+static void PM_LadderMove( void ) {
+	float wishspeed, scale;
+	vec3_t wishdir, wishvel;
+	float upscale;
+
+	// Allow pressing Jump to push cleanly off a ladder
+	if ( pm->cmd.upmove >= 10 && !( pm->ps->pm_flags & PMF_JUMP_HELD ) ) {
+		pml.ladder = qfalse;
+		pm->ps->pm_flags &= ~PMF_LADDER;
+		pm->ps->pm_flags |= PMF_JUMP_HELD;
+		pm->ps->groundEntityNum = ENTITYNUM_NONE;
+		VectorScale( s_ladderVec, 150.0f, pm->ps->velocity );
+		pm->ps->velocity[2] = 160.0f;
+		PM_AddEvent( EV_JUMP );
+		PM_StepSlideMove( qtrue );
+		return;
+	}
+
+	if ( s_ladderForward ) {
+		VectorScale( s_ladderVec, -200.0f, wishvel );
+		pm->ps->velocity[0] = wishvel[0];
+		pm->ps->velocity[1] = wishvel[1];
+	}
+
+	upscale = ( pml.forward[2] + 0.5f ) * 2.5f;
+	if ( upscale > 1.0f ) {
+		upscale = 1.0f;
+	} else if ( upscale < -1.0f ) {
+		upscale = -1.0f;
+	}
+
+	pml.forward[2] = 0.0f;
+	pml.right[2] = 0.0f;
+	VectorNormalize( pml.forward );
+	VectorNormalize( pml.right );
+
+	scale = PM_CmdScale( &pm->cmd );
+	VectorClear( wishvel );
+
+	if ( pm->cmd.forwardmove ) {
+		wishvel[2] = 0.9f * upscale * scale * (float)pm->cmd.forwardmove;
+	}
+
+	if ( pm->cmd.rightmove ) {
+		VectorMA( wishvel, 0.5f * scale * (float)pm->cmd.rightmove, pml.right, wishvel );
+	}
+
+	PM_Friction();
+
+	wishspeed = VectorNormalize2( wishvel, wishdir );
+	PM_Accelerate( wishdir, wishspeed, pm_accelerate );
+
+	if ( !wishvel[2] ) {
+		if ( pm->ps->velocity[2] > 0.0f ) {
+			pm->ps->velocity[2] -= pm->ps->gravity * pml.frametime;
+			if ( pm->ps->velocity[2] < 0.0f ) {
+				pm->ps->velocity[2] = 0.0f;
+			}
+		} else {
+			pm->ps->velocity[2] += pm->ps->gravity * pml.frametime;
+			if ( pm->ps->velocity[2] > 0.0f ) {
+				pm->ps->velocity[2] = 0.0f;
+			}
+		}
+	}
+
+	PM_StepSlideMove( qfalse );
+	pm->ps->movementDir = 0;
+}
 
 void PmoveSingle (pmove_t *pmove) {
 	pm = pmove;
@@ -2621,6 +2970,8 @@ void PmoveSingle (pmove_t *pmove) {
 		PM_DeadMove ();
 	}
 
+	PM_CheckLadderMove();
+
 	PM_DropTimers();
 
 #ifdef MISSIONPACK
@@ -2635,6 +2986,8 @@ void PmoveSingle (pmove_t *pmove) {
 		PM_GrappleMove();
 		// We can wiggle a bit
 		PM_AirMove();
+	} else if ( pml.ladder ) {
+		PM_LadderMove();
 	} else if (pm->ps->pm_flags & PMF_TIME_WATERJUMP) {
 		PM_WaterJumpMove();
 	} else if ( pm->waterlevel > 1 ) {
@@ -2648,6 +3001,7 @@ void PmoveSingle (pmove_t *pmove) {
 		PM_AirMove();
 	}
 
+	PM_Sprint();
 	PM_Animate();
 
 	// set groundentity, watertype, and waterlevel

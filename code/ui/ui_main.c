@@ -747,6 +747,15 @@ qboolean Asset_Parse(int handle) {
 			continue;
 		}
 
+		if (Q_stricmp(token.string, "handwritingFont") == 0) {
+			int pointSize;
+			if (!PC_String_Parse(handle, &tempStr) || !PC_Int_Parse(handle,&pointSize)) {
+				return qfalse;
+			}
+			trap_R_RegisterFont(tempStr, pointSize, &uiInfo.uiDC.Assets.handwritingFont);
+			continue;
+		}
+
 
 		// gradientbar
 		if (Q_stricmp(token.string, "gradientbar") == 0) {
@@ -5291,6 +5300,12 @@ void _UI_KeyEvent( int key, qboolean down ) {
 				return;
 			}
 			if (key == K_ESCAPE && down && !Menus_AnyFullScreenVisible()) {
+				if ( menu->onESC ) {
+					itemDef_t it;
+					memset( &it, 0, sizeof( it ) );
+					it.parent = menu;
+					Item_RunScript( &it, menu->onESC );
+				}
 				Menus_CloseAll();
 				trap_Key_SetCatcher( trap_Key_GetCatcher() & ~KEYCATCH_UI );
 				trap_Key_ClearStates();

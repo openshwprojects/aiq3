@@ -429,7 +429,7 @@ void CL_TourApplyMove( usercmd_t *cmd, int frameMsec )
 	dz = wp->pos[2] - playerPos[2];
 	dist2d = sqrtf( dx * dx + dy * dy );
 
-	if ( !s_inPause && dist2d < 34.0f ) {
+	if ( !s_inPause && dist2d < 34.0f && fabsf( dz ) < 36.0f ) {
 		if ( wp->pauseSec > 0.05f ) {
 			s_inPause = qtrue;
 			s_pauseTotal = wp->pauseSec;
@@ -504,6 +504,24 @@ void CL_TourApplyMove( usercmd_t *cmd, int frameMsec )
 			s_stuckTimer = 0.0f;
 			s_bestDist2d = 1e9f;
 		}
+		return;
+	}
+
+	// Vertical ladder climbing support when on a ladder or climbing to an overhead waypoint
+	if ( ( cl.snap.ps.pm_flags & PMF_LADDER ) && fabsf( dz ) >= 20.0f ) {
+		desiredWorldYaw = wp->hasLookYaw ? wp->lookYaw : curWorldYaw;
+		desiredWorldPitch = ( dz >= 0.0f ) ? ( wp->pitch != 0.0f ? wp->pitch : -28.0f ) : 52.0f;
+
+		newWorldYaw = CL_TourSpringStep( curWorldYaw, desiredWorldYaw, &s_yawVel, 20.0f, 9.0f, 125.0f, dt );
+		newWorldPitch = CL_TourSpringStep( curWorldPitch, desiredWorldPitch, &s_pitchVel, 18.0f, 8.5f, 95.0f, dt );
+
+		cl.viewangles[YAW] = newWorldYaw - deltaYawOffset;
+		cl.viewangles[PITCH] = Com_Clamp( -70.0f, 70.0f, newWorldPitch ) - deltaPitchOffset;
+
+		cmd->forwardmove = 118;
+		cmd->rightmove = 0;
+		cmd->upmove = 0;
+		s_stuckTimer = 0.0f;
 		return;
 	}
 

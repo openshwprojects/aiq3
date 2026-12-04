@@ -116,6 +116,9 @@ void TossClientItems( gentity_t *self ) {
 	if ( g_gametype.integer != GT_TEAM ) {
 		angle = 45;
 		for ( i = 1 ; i < PW_NUM_POWERUPS ; i++ ) {
+			if ( i == PW_NOFATIGUE ) {
+				continue;
+			}
 			if ( self->client->ps.powerups[ i ] > level.time ) {
 				item = BG_FindItemForPowerup( i );
 				if ( !item ) {
@@ -894,7 +897,9 @@ void G_Damage( gentity_t *targ, gentity_t *inflictor, gentity_t *attacker,
 	if ( targ->s.eType == ET_AI_CHARACTER ) {
 		int aiChar = targ->s.modelindex;
 		if ( mod == MOD_FLAMETHROWER
-			&& ( aiChar == RTCW_AICHAR_VENOM || aiChar == RTCW_AICHAR_SUPERSOLDIER || aiChar == RTCW_AICHAR_PROTOSOLDIER ) ) {
+			&& ( aiChar == RTCW_AICHAR_VENOM
+				|| ( ( aiChar == RTCW_AICHAR_SUPERSOLDIER || aiChar == RTCW_AICHAR_PROTOSOLDIER )
+					&& !G_RtcwAiIsFlameVulnerable( targ ) ) ) ) {
 			return;
 		}
 		if ( mod == MOD_TESLA
@@ -907,10 +912,15 @@ void G_Damage( gentity_t *targ, gentity_t *inflictor, gentity_t *attacker,
 	if ( targ->isProp && targ->classname && !Q_stricmp( targ->classname, "func_explosive" ) ) {
 		if ( ( targ->spawnflags & 32 ) || ( targ->spawnflags & 64 ) ) {
 			switch ( mod ) {
+			case MOD_DYNAMITE:
+			case MOD_DYNAMITE_SPLASH:
+				break;
 			case MOD_GRENADE:
 			case MOD_GRENADE_SPLASH:
 			case MOD_ROCKET:
 			case MOD_ROCKET_SPLASH:
+			case MOD_PANZERFAUST:
+			case MOD_PANZERFAUST_SPLASH:
 				if ( targ->spawnflags & 64 ) {
 					return;
 				}
@@ -952,6 +962,9 @@ void G_Damage( gentity_t *targ, gentity_t *inflictor, gentity_t *attacker,
 	}
 
 	knockback = damage;
+	if ( mod == MOD_KICKED ) {
+		knockback = 100;
+	}
 	if ( knockback > 200 ) {
 		knockback = 200;
 	}
@@ -1114,6 +1127,9 @@ void G_Damage( gentity_t *targ, gentity_t *inflictor, gentity_t *attacker,
 		targ->health = targ->health - take;
 		if ( targ->client ) {
 			targ->client->ps.stats[STAT_HEALTH] = targ->health;
+		}
+		if ( targ->s.eType == ET_AI_CHARACTER ) {
+			G_RtcwAiUpdateArmorDamage( targ );
 		}
 			
 		if ( targ->health <= 0 ) {

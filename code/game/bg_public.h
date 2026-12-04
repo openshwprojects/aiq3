@@ -96,8 +96,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define CS_LOCATIONS			(CS_PLAYERS+MAX_CLIENTS)
 #define CS_PARTICLES			(CS_LOCATIONS+MAX_LOCATIONS) 
 #define CS_AI_SKINS				(CS_PARTICLES+MAX_LOCATIONS)
+#define MAX_TAGCONNECTS			32
+#define CS_TAGCONNECTS			(CS_AI_SKINS+MAX_LOCATIONS)
 
-#define CS_MAX					(CS_AI_SKINS+MAX_LOCATIONS)
+#define CS_MAX					(CS_TAGCONNECTS+MAX_TAGCONNECTS)
 
 #if (CS_MAX) > MAX_CONFIGSTRINGS
 #error overflow: (CS_MAX) > MAX_CONFIGSTRINGS
@@ -156,6 +158,7 @@ typedef enum {
 // pmove->pm_flags
 #define	PMF_DUCKED			1
 #define	PMF_JUMP_HELD		2
+#define	PMF_LADDER			4		// player is climbing a ladder
 #define	PMF_BACKWARDS_JUMP	8		// go into backwards land
 #define	PMF_BACKWARDS_RUN	16		// coast down to backwards run
 #define	PMF_TIME_LAND		32		// pm_time is time before rejump
@@ -212,6 +215,9 @@ void Pmove (pmove_t *pmove);
 //===================================================================================
 
 
+#define RTCW_SPRINTTIME		20000
+#define RTCW_BONUSTIME		60000
+
 // player_state->stats[] indexes
 // NOTE: may not have more than 16
 typedef enum {
@@ -225,7 +231,9 @@ typedef enum {
 	STAT_DEAD_YAW,					// look this direction when dead (FIXME: get rid of?)
 	STAT_CLIENTS_READY,				// bit mask of clients wishing to exit the intermission (FIXME: configstring?)
 	STAT_MAX_HEALTH,				// health / armor limit, changeable by handicap
-	STAT_RTCW_MODE					// non-zero when running Return to Castle Wolfenstein assets
+	STAT_RTCW_MODE,					// non-zero when running Return to Castle Wolfenstein assets
+	STAT_GRENADETIME,				// RTCW active grenade/dynamite fuse timer (msec)
+	STAT_SPRINTTIME					// RTCW player sprint stamina pool (0..RTCW_SPRINTTIME msec)
 } statIndex_t;
 
 
@@ -249,7 +257,8 @@ typedef enum {
 	PERS_DEFEND_COUNT,				// defend awards
 	PERS_ASSIST_COUNT,				// assist awards
 	PERS_GAUNTLET_FRAG_COUNT,		// kills with the guantlet
-	PERS_CAPTURES					// captures
+	PERS_CAPTURES,					// captures
+	PERS_WOLFKICK					// RTCW active boot kick frame (0 = inactive, 1..9 = kicking)
 } persEnum_t;
 
 
@@ -278,6 +287,8 @@ typedef enum {
 #define EF_AWARD_DENIED		0x00040000		// denied
 #define EF_TEAMVOTED		0x00080000		// already cast a team vote
 #define EF_MELEE_ACTIVE		0x00100000		// RTCW carrying an interactive prop (chair)
+#define EF_VIEWING_CAMERA	0x00200000		// RTCW viewing through a scripted cutscene camera
+#define EF_TAGCONNECT		0x00400000		// RTCW entity attached to a parent entity's MD3/MDC/MDS tag
 
 // NOTE: may not have more than 16
 typedef enum {
@@ -299,6 +310,7 @@ typedef enum {
 	PW_DOUBLER,
 	PW_AMMOREGEN,
 	PW_INVULNERABILITY,
+	PW_NOFATIGUE,					// RTCW bonus stamina exertion pool (msec)
 
 	PW_NUM_POWERUPS
 
@@ -312,6 +324,7 @@ typedef enum {
 	HI_KAMIKAZE,
 	HI_PORTAL,
 	HI_INVULNERABILITY,
+	HI_STAMINA,						// RTCW holdable_stamina
 
 	HI_NUM_HOLDABLE
 } holdable_t;
@@ -533,7 +546,11 @@ typedef enum {
 	EV_FIRE_WEAPONB,		// RTCW Akimbo left-hand Colt shot
 	EV_FIRE_WEAPON_LASTSHOT,// RTCW final round in magazine
 	EV_NOFIRE_UNDERWATER,	// RTCW dry click underwater
-	EV_VENOM				// RTCW Venom burst
+	EV_VENOM,				// RTCW Venom burst
+	EV_GRENADE_SUICIDE,		// RTCW over-cooked grenade detonating in hand
+	EV_WOLFKICK_HIT_FLESH,	// RTCW player boot kick impacting enemy flesh
+	EV_WOLFKICK_HIT_WALL,	// RTCW player boot kick impacting door/prop/wall
+	EV_WOLFKICK_MISS		// RTCW player boot kick whiffing air
 
 } entity_event_t;
 
@@ -716,6 +733,9 @@ typedef enum {
 	MOD_FG42SCOPE,
 	MOD_PANZERFAUST,
 	MOD_PANZERFAUST_SPLASH,
+	MOD_DYNAMITE,
+	MOD_DYNAMITE_SPLASH,
+	MOD_KICKED,
 	MOD_LOPER_HIT,
 	MOD_LOPER_LEAP,
 	MOD_LOPER_GROUND,
@@ -783,6 +803,7 @@ qboolean	BG_IsOneHandedRtcwWeapon( int weapon );
 qboolean	BG_IsClipOnlyWeapon( int weapon );
 qboolean	BG_PlayerHasWeapon( const playerState_t *ps, int weapon );
 void		BG_GivePlayerWeapon( playerState_t *ps, int weapon );
+void		BG_GiveRtcwWeaponWithModes( playerState_t *ps, int weapon );
 void		BG_RemovePlayerWeapon( playerState_t *ps, int weapon );
 int			BG_FindAmmoForWeapon( int weapon );
 int			BG_FindClipForWeapon( int weapon );

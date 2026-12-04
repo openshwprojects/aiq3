@@ -77,7 +77,7 @@ static qboolean Menu_OverActiveItem(menuDef_t *menu, float x, float y);
 #ifdef CGAME
 #define MEM_POOL_SIZE  128 * 1024
 #else
-#define MEM_POOL_SIZE  1024 * 1024
+#define MEM_POOL_SIZE  1536 * 1024
 #endif
 
 static char		memoryPool[MEM_POOL_SIZE];
@@ -1315,9 +1315,95 @@ static void Script_Clipboard( itemDef_t *item, char **args ) {
 	Menu_ShowItemByName( item->parent, curscript, qtrue );
 }
 
+#define NOTEBOOK_MAX_PAGES 6
+
 static void Script_NotebookShowpage( itemDef_t *item, char **args ) {
-	int inc;
-	Int_Parse( args, &inc );
+	int i, inc, curpage, newpage = 0, pages;
+
+	pages = (int)DC->getCVarValue( "cg_notebookpages" );
+	if ( pages <= 0 ) {
+		pages = 3; // pages 1 and 2 are available by default at mission start
+	}
+
+	if ( Int_Parse( args, &inc ) ) {
+		curpage = (int)DC->getCVarValue( "ui_notebookCurrentPage" );
+
+		if ( inc == 0 ) {
+			if ( pages && !curpage ) {
+				inc = 1;
+			}
+		}
+
+		if ( inc == 999 ) {
+			curpage = 0;
+			inc = -1;
+		} else if ( inc == -999 ) {
+			curpage = 0;
+			inc = 0;
+		} else if ( inc > 500 ) {
+			curpage = inc;
+			inc = 0;
+		}
+
+		if ( inc ) {
+			if ( curpage > NOTEBOOK_MAX_PAGES ) {
+				curpage = 0;
+			}
+			if ( inc > 0 ) {
+				int dec = 0;
+				for ( i = 1; i <= NOTEBOOK_MAX_PAGES; i++ ) {
+					newpage = curpage + i;
+					if ( newpage > NOTEBOOK_MAX_PAGES ) {
+						newpage = ( ( newpage - 1 ) % NOTEBOOK_MAX_PAGES ) + 1;
+					}
+					if ( newpage <= 0 ) {
+						continue;
+					}
+					if ( pages & ( 1 << ( newpage - 1 ) ) ) {
+						dec++;
+						if ( dec >= inc ) {
+							break;
+						}
+					}
+				}
+				if ( i <= NOTEBOOK_MAX_PAGES ) {
+					curpage = newpage;
+				}
+			} else {
+				int dec = 0;
+				int targetSteps = -inc;
+				for ( i = 1; i <= NOTEBOOK_MAX_PAGES; i++ ) {
+					newpage = curpage - i;
+					while ( newpage <= 0 ) {
+						newpage += NOTEBOOK_MAX_PAGES;
+					}
+					if ( pages & ( 1 << ( newpage - 1 ) ) ) {
+						dec++;
+						if ( dec >= targetSteps ) {
+							break;
+						}
+					}
+				}
+				if ( i <= NOTEBOOK_MAX_PAGES ) {
+					curpage = newpage;
+				}
+			}
+		}
+
+		Menu_ShowItemByName( item->parent, "cover", qfalse );
+		Menu_ShowItemByName( item->parent, "debrief", qfalse );
+		for ( i = 1; i <= NOTEBOOK_MAX_PAGES; i++ ) {
+			Menu_ShowItemByName( item->parent, va( "page%d", i ), qfalse );
+		}
+
+		if ( curpage ) {
+			Menu_ShowItemByName( item->parent, va( "page%d", curpage ), qtrue );
+		} else {
+			Menu_ShowItemByName( item->parent, "cover", qtrue );
+		}
+
+		DC->setCVar( "ui_notebookCurrentPage", va( "%d", curpage ) );
+	}
 }
 
 static void Script_AddListItem( itemDef_t *item, char **args ) {
@@ -3757,8 +3843,7 @@ qboolean Item_Bind_HandleKey(itemDef_t *item, int key, qboolean down) {
 
 
 void AdjustFrom640(float *x, float *y, float *w, float *h) {
-	//*x = *x * DC->scale + DC->bias;
-	*x *= DC->xscale;
+	*x = *x * DC->xscale + DC->bias;
 	*y *= DC->yscale;
 	*w *= DC->xscale;
 	*h *= DC->yscale;
@@ -3785,10 +3870,10 @@ void Item_Model_Paint(itemDef_t *item) {
 	w = item->window.rect.w-2;
 	h = item->window.rect.h-2;
 
-	refdef.fov_x = (modelPtr->fov_x) ? modelPtr->fov_x : w;
-	refdef.fov_y = (modelPtr->fov_y) ? modelPtr->fov_y : h;
-
 	AdjustFrom640( &x, &y, &w, &h );
+
+	refdef.fov_x = (modelPtr->fov_x) ? modelPtr->fov_x : Com_Clamp( 1.0f, 179.0f, w );
+	refdef.fov_y = (modelPtr->fov_y) ? modelPtr->fov_y : Com_Clamp( 1.0f, 179.0f, h );
 
 	refdef.x = x;
 	refdef.y = y;
@@ -4670,7 +4755,7 @@ qboolean ItemParse_asset_model( itemDef_t *item, int handle ) {
 		return qfalse;
 	}
 	item->asset = DC->registerModel(temp);
-	if ( !modelPtr->angleSet ) {
+	if ( !modelPtr->angleSet && modelPtr->rotationSpeed ) {
 		modelPtr->angle = rand() % 360;
 	}
 	return qtrue;

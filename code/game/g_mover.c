@@ -587,12 +587,19 @@ void SetMoverState( gentity_t *ent, moverState_t moverState, int time ) {
 		ent->s.apos.trTime = time;
 		VectorClear( ent->s.apos.trBase );
 		ent->s.apos.trDuration = ent->gDuration > 0 ? ent->gDuration : 1000;
+		if ( ent->flags & FL_KICKACTIVATE ) {
+			ent->s.apos.trDuration /= 2;
+			if ( ent->s.apos.trDuration <= 0 ) {
+				ent->s.apos.trDuration = 1;
+			}
+		}
 		f = 1000.0f / ent->s.apos.trDuration;
 		VectorScale( ent->rotate, f * ent->angle, ent->s.apos.trDelta );
 		ent->s.apos.trType = TR_LINEAR_STOP;
 		BG_EvaluateTrajectory( &ent->s.apos, level.time, ent->r.currentAngles );
 		break;
 	case MOVER_2TO1ROTATE:
+		ent->flags &= ~FL_KICKACTIVATE;
 		ent->s.apos.trTime = time;
 		VectorScale( ent->rotate, ent->angle, ent->s.apos.trBase );
 		ent->s.apos.trDuration = ent->gDurationBack > 0 ? ent->gDurationBack : ( ent->gDuration > 0 ? ent->gDuration : 1000 );
@@ -619,6 +626,11 @@ void MatchTeam( gentity_t *teamLeader, int moverState, int time ) {
 	gentity_t		*member;
 
 	for ( member = teamLeader ; member ; member = member->teamchain ) {
+		if ( teamLeader->flags & FL_KICKACTIVATE ) {
+			member->flags |= FL_KICKACTIVATE;
+		} else {
+			member->flags &= ~FL_KICKACTIVATE;
+		}
 		SetMoverState( member, moverState, time );
 	}
 }
@@ -629,6 +641,11 @@ static void MatchTeamReverseAngleOnSlaves( gentity_t *teamLeader, int moverState
 	gentity_t *slave;
 
 	for ( slave = teamLeader ; slave ; slave = slave->teamchain ) {
+		if ( teamLeader->flags & FL_KICKACTIVATE ) {
+			slave->flags |= FL_KICKACTIVATE;
+		} else {
+			slave->flags &= ~FL_KICKACTIVATE;
+		}
 		slave->angle *= -1.0f;
 		SetMoverState( slave, moverState, time );
 	}
@@ -760,9 +777,12 @@ void Reached_BinaryMover( gentity_t *ent ) {
 	} else if ( ent->moverState == MOVER_1TO2ROTATE ) {
 		SetMoverState( ent, MOVER_POS2ROTATE, level.time );
 
-		if ( ent->soundPos2 ) {
+		if ( ( ent->flags & FL_KICKACTIVATE ) && ent->soundKickedEnd ) {
+			G_AddEvent( ent, EV_GENERAL_SOUND, ent->soundKickedEnd );
+		} else if ( ent->soundPos2 ) {
 			G_AddEvent( ent, EV_GENERAL_SOUND, ent->soundPos2 );
 		}
+		ent->flags &= ~FL_KICKACTIVATE;
 
 		if ( !ent->activator ) {
 			ent->activator = ent;
@@ -816,7 +836,9 @@ void Use_BinaryMover( gentity_t *ent, gentity_t *other, gentity_t *activator ) {
 	if ( ( ent->moverState == MOVER_POS1 || ent->moverState == MOVER_POS1ROTATE ) &&
 		 IsBinaryMoverBlocked( ent, other, activator ) ) {
 		MatchTeamReverseAngleOnSlaves( ent, MOVER_1TO2ROTATE, level.time + 50 );
-		if ( ent->sound1to2 ) {
+		if ( ( ent->flags & FL_KICKACTIVATE ) && ent->soundKicked ) {
+			G_AddEvent( ent, EV_GENERAL_SOUND, ent->soundKicked );
+		} else if ( ent->sound1to2 ) {
 			G_AddEvent( ent, EV_GENERAL_SOUND, ent->sound1to2 );
 		}
 		ent->s.loopSound = ent->sound2to3;
@@ -849,7 +871,9 @@ void Use_BinaryMover( gentity_t *ent, gentity_t *other, gentity_t *activator ) {
 	if ( ent->moverState == MOVER_POS1ROTATE ) {
 		MatchTeam( ent, MOVER_1TO2ROTATE, level.time + 50 );
 
-		if ( ent->sound1to2 ) {
+		if ( ( ent->flags & FL_KICKACTIVATE ) && ent->soundKicked ) {
+			G_AddEvent( ent, EV_GENERAL_SOUND, ent->soundKicked );
+		} else if ( ent->sound1to2 ) {
 			G_AddEvent( ent, EV_GENERAL_SOUND, ent->sound1to2 );
 		}
 
@@ -1097,7 +1121,8 @@ void Touch_DoorTrigger( gentity_t *ent, gentity_t *other, trace_t *trace ) {
 		if ( !other->client || other->client->sess.sessionTeam == TEAM_SPECTATOR ) {
 			return;
 		}
-		if ( ent->parent->moverState == MOVER_POS1ROTATE ) {
+		// Human players open hinged RTCW doors explicitly via +activate or +kick (cl_tour auto-sends activate when blocked)
+		if ( ( other->r.svFlags & SVF_BOT ) && ent->parent->moverState == MOVER_POS1ROTATE ) {
 			G_TryDoor( ent->parent, ent, other );
 		} else if ( ent->parent->moverState == MOVER_POS2ROTATE &&
 					!( ent->parent->flags & FL_TOGGLE ) &&

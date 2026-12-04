@@ -426,6 +426,27 @@ void AnglesToAxis( const vec3_t angles, vec3_t axis[3] ) {
 	VectorSubtract( vec3_origin, right, axis[1] );
 }
 
+void AxisToAngles( vec3_t axis[3], vec3_t angles ) {
+	vec3_t right, rollAngles, tvec;
+
+	vectoangles( axis[0], angles );
+
+	VectorCopy( axis[1], right );
+	RotatePointAroundVector( tvec, axisDefault[2], right, -angles[YAW] );
+	RotatePointAroundVector( right, axisDefault[1], tvec, -angles[PITCH] );
+	vectoangles( right, rollAngles );
+	rollAngles[PITCH] = AngleNormalize180( rollAngles[PITCH] );
+	if ( DotProduct( right, axisDefault[1] ) < 0.0f ) {
+		if ( rollAngles[PITCH] < 0.0f ) {
+			rollAngles[PITCH] = -90.0f + ( -90.0f - rollAngles[PITCH] );
+		} else {
+			rollAngles[PITCH] = 90.0f + ( 90.0f - rollAngles[PITCH] );
+		}
+	}
+
+	angles[ROLL] = -rollAngles[PITCH];
+}
+
 void AxisClear( vec3_t axis[3] ) {
 	axis[0][0] = 1;
 	axis[0][1] = 0;

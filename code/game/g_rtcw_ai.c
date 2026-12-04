@@ -31,7 +31,9 @@ typedef enum {
 	AI_ACT_LOPER_LEAP_PREP,
 	AI_ACT_LOPER_LEAP_AIR,
 	AI_ACT_LOPER_LEAP_LAND,
-	AI_ACT_LOPER_GROUND_SLAM
+	AI_ACT_LOPER_GROUND_SLAM,
+	AI_ACT_BOSS_EARTHQUAKE,
+	AI_ACT_BOSS_SPIRITS
 } rtcwAiAction_t;
 
 typedef struct {
@@ -48,8 +50,9 @@ typedef struct {
 	int					animTorsoStand;
 	int					animTorsoMove;
 	int					animTorsoAttack[5];
-	int					animMeleeAttacks[7];
+	int					animMeleeAttacks[9];
 	int					numMeleeAttacks;
+	int					animBossAttacks[9];
 	int					animZombieSpirit;
 	int					animSoldierKick;
 	int					animCombatRoll;
@@ -69,6 +72,8 @@ typedef struct {
 	int					sfxElectrocute;
 	int					sfxSpiritStart;
 	int					sfxSpiritLoop;
+	int					sfxSwordSwing;
+	int					sfxSwordImpact;
 	int					modelSpiritSkull;
 } svRtcwCharCache_t;
 
@@ -117,6 +122,8 @@ typedef struct {
 	float				strafeSign;
 	int					lastHitMod;
 	rtcwImpactPoint_t	lastImpactPoint;
+	int					maxHealth;
+	qboolean			flameVulnerable;
 	int					clipAmmo;
 	int					burstShotsLeft;
 	int					nextShotTime;
@@ -134,6 +141,7 @@ typedef struct {
 	int					scriptGoalStepKey;
 	qboolean			scriptGoalWalk;
 	qboolean			scriptGoalNoStop;
+	int					scriptMoveMode;
 	int					scriptFireTargetEnt;
 	int					scriptLookEnt;
 	int					scriptWaitEndTime;
@@ -155,6 +163,12 @@ void G_InitRtcwAiSystem( void ) {
 	Com_Memset( s_svCharCache, 0, sizeof( s_svCharCache ) );
 	Com_Memset( s_svAiStates, 0, sizeof( s_svAiStates ) );
 	Com_Memset( s_svAiSkinSpecs, 0, sizeof( s_svAiSkinSpecs ) );
+}
+
+void G_RtcwClearAiState( gentity_t *ent ) {
+	if ( ent && ent->s.number >= 0 && ent->s.number < MAX_GENTITIES ) {
+		s_svAiStates[ent->s.number].active = qfalse;
+	}
 }
 
 static int G_RtcwRegisterSkinOverride( const char *modelDir, const char *bodySkin, const char *headSkin ) {
@@ -241,6 +255,65 @@ static void G_RtcwAddCachedSfx( int *arr, int *count, int maxCount, const char *
 	}
 }
 
+static void G_RtcwInitDefaultMoveSpeeds( rtcwAiChar_t charId, rtcwWolfAnimTable_t *table ) {
+	int i;
+
+	if ( !table || !table->valid ) {
+		return;
+	}
+
+	for ( i = 0; i < table->numAnims; i++ ) {
+		rtcwAnimSpan_t *a = &table->anims[i];
+		const char *n = a->name;
+
+		if ( a->moveSpeed >= 0 || a->numFrames <= 0 ) {
+			continue;
+		}
+
+		if ( !Q_stricmp( n, "relaxed_walk_no" ) ) {
+			a->moveSpeed = 39;
+		} else if ( !Q_strncmp( n, "relaxed_walk", 12 ) ) {
+			if ( charId == RTCW_AICHAR_VENOM ) {
+				a->moveSpeed = 30;
+			} else if ( charId == RTCW_AICHAR_ELITEGUARD ) {
+				a->moveSpeed = 50;
+			} else {
+				a->moveSpeed = 47;
+			}
+		} else if ( !Q_stricmp( n, "alert_walk_no" ) ) {
+			a->moveSpeed = 63;
+		} else if ( !Q_strncmp( n, "alert_walk", 10 ) ) {
+			if ( charId == RTCW_AICHAR_VENOM ) {
+				a->moveSpeed = 33;
+			} else if ( charId == RTCW_AICHAR_ELITEGUARD ) {
+				a->moveSpeed = ( strstr( n, "1h" ) != NULL ) ? 70 : 55;
+			} else if ( charId == RTCW_AICHAR_PROTOSOLDIER || charId == RTCW_AICHAR_SUPERSOLDIER ) {
+				a->moveSpeed = 48;
+			} else {
+				a->moveSpeed = 46;
+			}
+		} else if ( !Q_stricmp( n, "combat_walk_1" ) ) {
+			a->moveSpeed = 65;
+		} else if ( !Q_stricmp( n, "combat_walk_run_1" ) ) {
+			a->moveSpeed = 85;
+		} else if ( !Q_stricmp( n, "combat_walk_2" ) ) {
+			a->moveSpeed = 38;
+		} else if ( !Q_stricmp( n, "combat_walk_3" ) ) {
+			a->moveSpeed = 26;
+		} else if ( strstr( n, "_crbk" ) != NULL || strstr( n, "walkbk" ) != NULL || !Q_stricmp( n, "legs_back" ) ) {
+			a->moveSpeed = 65;
+		} else if ( strstr( n, "_crch" ) != NULL || strstr( n, "crouch" ) != NULL ) {
+			a->moveSpeed = 114;
+		} else if ( strstr( n, "strafe" ) != NULL ) {
+			a->moveSpeed = 118;
+		} else if ( strstr( n, "walk" ) != NULL ) {
+			a->moveSpeed = 46;
+		} else if ( strstr( n, "run" ) != NULL || strstr( n, "sprint" ) != NULL ) {
+			a->moveSpeed = ( charId == RTCW_AICHAR_ELITEGUARD ) ? 175 : 131;
+		}
+	}
+}
+
 static const svRtcwCharCache_t *G_RtcwEnsureCharCache( rtcwAiChar_t charId ) {
 	const rtcwAiCharDef_t *def;
 	svRtcwCharCache_t *cc;
@@ -269,6 +342,9 @@ static const svRtcwCharCache_t *G_RtcwEnsureCharCache( rtcwAiChar_t charId ) {
 	cc->animZombieSpirit = -1;
 	cc->animSoldierKick = -1;
 	cc->animCombatRoll = -1;
+	for ( i = 0; i < 9; i++ ) {
+		cc->animBossAttacks[i] = -1;
+	}
 	for ( i = 0; i < 5; i++ ) {
 		cc->animLegsExtra[i] = -1;
 		cc->animTorsoAttack[i] = -1;
@@ -278,6 +354,8 @@ static const svRtcwCharCache_t *G_RtcwEnsureCharCache( rtcwAiChar_t charId ) {
 		Com_sprintf( path, sizeof( path ), "models/players/%s/wolfanim.cfg", def->modelDir );
 		if ( G_RtcwReadTextFile( path, s_textBuf, sizeof( s_textBuf ) )
 			&& BG_RtcwParseWolfAnimText( s_textBuf, &cc->animTable ) ) {
+			G_RtcwInitDefaultMoveSpeeds( charId, &cc->animTable );
+			{
 			static const char *const legExtras[5] = {
 				"legs_extra", "legs_extra2", "legs_extra3", "legs_extra4", "legs_extra5"
 			};
@@ -298,15 +376,33 @@ static const svRtcwCharCache_t *G_RtcwEnsureCharCache( rtcwAiChar_t charId ) {
 			if ( cc->animLegsIdle < 0 ) {
 				cc->animLegsIdle = G_RtcwFindNonEmptyAnim( &cc->animTable, "alert_idle" );
 			}
+			if ( cc->animLegsIdle < 0 ) {
+				cc->animLegsIdle = G_RtcwFindNonEmptyAnim( &cc->animTable, "idle_1" );
+			}
+			if ( cc->animLegsIdle < 0 ) {
+				cc->animLegsIdle = G_RtcwFindNonEmptyAnim( &cc->animTable, "idle" );
+			}
 			cc->animLegsWalk = G_RtcwFindNonEmptyAnim( &cc->animTable, "legs_walk" );
+			if ( cc->animLegsWalk < 0 ) {
+				cc->animLegsWalk = G_RtcwFindNonEmptyAnim( &cc->animTable, "walk_1" );
+			}
+			if ( cc->animLegsWalk < 0 ) {
+				cc->animLegsWalk = G_RtcwFindNonEmptyAnim( &cc->animTable, "walk" );
+			}
 			cc->animLegsRun = G_RtcwFindNonEmptyAnim( &cc->animTable, "legs_run" );
 			if ( cc->animLegsRun < 0 ) {
 				cc->animLegsRun = G_RtcwFindNonEmptyAnim( &cc->animTable, "run" );
+			}
+			if ( cc->animLegsRun < 0 ) {
+				cc->animLegsRun = G_RtcwFindNonEmptyAnim( &cc->animTable, "run_1" );
 			}
 			cc->animLegsBack = G_RtcwFindNonEmptyAnim( &cc->animTable, "legs_back" );
 			cc->animLegsJump = G_RtcwFindNonEmptyAnim( &cc->animTable, "legs_jump" );
 			cc->animLegsLand = G_RtcwFindNonEmptyAnim( &cc->animTable, "legs_land" );
 			cc->animTorsoStand = G_RtcwFindNonEmptyAnim( &cc->animTable, "torso_stand" );
+			if ( cc->animTorsoStand < 0 ) {
+				cc->animTorsoStand = cc->animLegsIdle;
+			}
 			cc->animTorsoMove = G_RtcwFindNonEmptyAnim( &cc->animTable, "torso_move" );
 			if ( cc->animTorsoMove < 0 ) {
 				cc->animTorsoMove = cc->animTorsoStand;
@@ -315,6 +411,10 @@ static const svRtcwCharCache_t *G_RtcwEnsureCharCache( rtcwAiChar_t charId ) {
 			cc->animZombieSpirit = G_RtcwFindNonEmptyAnim( &cc->animTable, "both_attack1" );
 			cc->animSoldierKick = G_RtcwFindNonEmptyAnim( &cc->animTable, "kick" );
 			cc->animCombatRoll = G_RtcwFindNonEmptyAnim( &cc->animTable, "roll" );
+
+			for ( i = 0; i < 9; i++ ) {
+				cc->animBossAttacks[i] = G_RtcwFindNonEmptyAnim( &cc->animTable, va( "attack%d", i + 1 ) );
+			}
 
 			for ( i = 0; i < 5; i++ ) {
 				cc->animLegsExtra[i] = G_RtcwFindNonEmptyAnim( &cc->animTable, legExtras[i] );
@@ -345,6 +445,7 @@ static const svRtcwCharCache_t *G_RtcwEnsureCharCache( rtcwAiChar_t charId ) {
 				if ( parsed && G_RtcwParseWolfAnimScript( s_textBuf, &cc->animTable, parsed ) ) {
 					cc->animScript = parsed;
 				}
+			}
 			}
 		}
 	} else {
@@ -397,7 +498,8 @@ static const svRtcwCharCache_t *G_RtcwEnsureCharCache( rtcwAiChar_t charId ) {
 		cc->sfxZap[1] = G_SoundIndexIfExists( "sound/world/electzap2.wav" );
 		cc->sfxZap[2] = G_SoundIndexIfExists( "sound/world/electzap3.wav" );
 		cc->sfxElectrocute = G_SoundIndexIfExists( "sound/world/electrocute.wav" );
-	} else if ( charId == RTCW_AICHAR_ZOMBIE || charId == RTCW_AICHAR_WARZOMBIE ) {
+	} else if ( charId == RTCW_AICHAR_ZOMBIE || charId == RTCW_AICHAR_WARZOMBIE
+		|| charId == RTCW_AICHAR_DARKKNIGHT || charId == RTCW_AICHAR_FEMZOMBIE ) {
 		for ( i = 1; i <= 4; i++ ) {
 			G_RtcwAddCachedSfx( cc->sfxSight, &cc->numSfxSight, 4, va( "sound/Zombie/firstsight/firstsight%d.wav", i ) );
 			G_RtcwAddCachedSfx( cc->sfxAttack, &cc->numSfxAttack, 4, va( "sound/Zombie/attack/attack%d.wav", i ) );
@@ -405,7 +507,7 @@ static const svRtcwCharCache_t *G_RtcwEnsureCharCache( rtcwAiChar_t charId ) {
 		G_RtcwAddCachedSfx( cc->sfxPain, &cc->numSfxPain, 4, "sound/Zombie/pain/pain25.wav" );
 		G_RtcwAddCachedSfx( cc->sfxPain, &cc->numSfxPain, 4, "sound/Zombie/pain/pain50.wav" );
 		G_RtcwAddCachedSfx( cc->sfxPain, &cc->numSfxPain, 4, "sound/Zombie/pain/pain75.wav" );
-		if ( charId == RTCW_AICHAR_WARZOMBIE ) {
+		if ( charId == RTCW_AICHAR_WARZOMBIE || charId == RTCW_AICHAR_DARKKNIGHT ) {
 			G_RtcwAddCachedSfx( cc->sfxDeath, &cc->numSfxDeath, 4, "sound/player/warrior/death/wz_death1.wav" );
 			G_RtcwAddCachedSfx( cc->sfxDeath, &cc->numSfxDeath, 4, "sound/player/warrior/death/wz_death2.wav" );
 			G_RtcwAddCachedSfx( cc->sfxDeath, &cc->numSfxDeath, 4, "sound/player/warrior/death/wz_death3.wav" );
@@ -418,6 +520,42 @@ static const svRtcwCharCache_t *G_RtcwEnsureCharCache( rtcwAiChar_t charId ) {
 			if ( G_RtcwFileExists( "models/mapobjects/skull/skul2t.mdc" ) ) {
 				cc->modelSpiritSkull = G_ModelIndex( "models/mapobjects/skull/skul2t.mdc" );
 			}
+		}
+	} else if ( charId == RTCW_AICHAR_HELGA ) {
+		for ( i = 1; i <= 3; i++ ) {
+			G_RtcwAddCachedSfx( cc->sfxSight, &cc->numSfxSight, 4, va( "sound/beast/growl%d.wav", i ) );
+			G_RtcwAddCachedSfx( cc->sfxAttack, &cc->numSfxAttack, 4, va( "sound/beast/growl%d.wav", i ) );
+			G_RtcwAddCachedSfx( cc->sfxPain, &cc->numSfxPain, 4, va( "sound/beast/gasp%d.wav", i ) );
+		}
+		G_RtcwAddCachedSfx( cc->sfxDeath, &cc->numSfxDeath, 4, "sound/beast/beast_death1.wav" );
+		cc->sfxSpiritStart = G_SoundIndexIfExists( "sound/beast/skull_shriek1.wav" );
+		cc->sfxSpiritLoop = G_SoundIndexIfExists( "sound/beast/tortured_souls_loop.wav" );
+		if ( !cc->sfxSpiritLoop ) {
+			cc->sfxSpiritLoop = G_SoundIndexIfExists( "sound/Zombie/attack/spirit_loop.wav" );
+		}
+		if ( G_RtcwFileExists( "models/players/beast/ghost.mdc" ) ) {
+			cc->modelSpiritSkull = G_ModelIndex( "models/players/beast/ghost.mdc" );
+		} else if ( G_RtcwFileExists( "models/mapobjects/skull/skul2t.mdc" ) ) {
+			cc->modelSpiritSkull = G_ModelIndex( "models/mapobjects/skull/skul2t.mdc" );
+		}
+	} else if ( charId == RTCW_AICHAR_HEINRICH ) {
+		G_RtcwAddCachedSfx( cc->sfxSight, &cc->numSfxSight, 4, "sound/player/heinrich/attack/hein_yell4.wav" );
+		G_RtcwAddCachedSfx( cc->sfxSight, &cc->numSfxSight, 4, "sound/player/heinrich/attack/hein_yell7.wav" );
+		G_RtcwAddCachedSfx( cc->sfxAttack, &cc->numSfxAttack, 4, "sound/player/heinrich/attack/hein_yell2.wav" );
+		G_RtcwAddCachedSfx( cc->sfxAttack, &cc->numSfxAttack, 4, "sound/player/heinrich/attack/hein_yell3.wav" );
+		G_RtcwAddCachedSfx( cc->sfxAttack, &cc->numSfxAttack, 4, "sound/player/heinrich/attack/hein_yell8.wav" );
+		G_RtcwAddCachedSfx( cc->sfxAttack, &cc->numSfxAttack, 4, "sound/player/heinrich/attack/hein_yell9.wav" );
+		for ( i = 1; i <= 3; i++ ) {
+			G_RtcwAddCachedSfx( cc->sfxPain, &cc->numSfxPain, 4, va( "sound/player/heinrich/pain/hein_pain%d.wav", i ) );
+		}
+		G_RtcwAddCachedSfx( cc->sfxDeath, &cc->numSfxDeath, 4, "sound/player/heinrich/death/hein_death1.wav" );
+		G_RtcwAddCachedSfx( cc->sfxDeath, &cc->numSfxDeath, 4, "sound/player/heinrich/death/hein_death2.wav" );
+		cc->sfxSwordSwing = G_SoundIndexIfExists( "sound/player/heinrich/attack/hein_sword1.wav" );
+		cc->sfxSwordImpact = G_SoundIndexIfExists( "sound/player/heinrich/attack/hein_sword_hit.wav" );
+		cc->sfxSpiritStart = G_SoundIndexIfExists( "sound/player/heinrich/attack/hein_yell4.wav" );
+		cc->sfxSpiritLoop = G_SoundIndexIfExists( "sound/Zombie/attack/spirit_loop.wav" );
+		if ( G_RtcwFileExists( "models/mapobjects/skull/skul2t.mdc" ) ) {
+			cc->modelSpiritSkull = G_ModelIndex( "models/mapobjects/skull/skul2t.mdc" );
 		}
 	} else if ( charId == RTCW_AICHAR_ELITEGUARD ) {
 		G_RtcwAddCachedSfx( cc->sfxSight, &cc->numSfxSight, 4, "sound/scenaric/general/fem_its_ze_american.wav" );
@@ -677,6 +815,146 @@ void G_RtcwAiApplyKnockback( gentity_t *targ, const vec3_t dir, int knockback ) 
 		kvel[2] = 180.0f;
 	}
 	VectorAdd( st->velocity, kvel, st->velocity );
+}
+
+void G_RtcwLaunchAiCharacter( gentity_t *aiEnt, const vec3_t velocity ) {
+	svRtcwAiState_t *st;
+
+	if ( !aiEnt || aiEnt->s.eType != ET_AI_CHARACTER || aiEnt->s.number < 0 || aiEnt->s.number >= MAX_GENTITIES ) {
+		return;
+	}
+	st = &s_svAiStates[aiEnt->s.number];
+	if ( !st->active || st->brainState == AI_BRAIN_DEAD ) {
+		return;
+	}
+	VectorCopy( velocity, st->velocity );
+	if ( st->velocity[2] > 0.0f && st->velocity[2] < 145.0f ) {
+		st->velocity[2] = 145.0f;
+	}
+	aiEnt->s.groundEntityNum = ENTITYNUM_NONE;
+}
+
+qboolean G_RtcwAiIsFlameVulnerable( const gentity_t *targ ) {
+	if ( !targ || targ->s.number < 0 || targ->s.number >= MAX_GENTITIES ) {
+		return qfalse;
+	}
+	return s_svAiStates[targ->s.number].flameVulnerable;
+}
+
+static int G_RtcwPickArmorSlotForImpact( rtcwImpactPoint_t impact, int numParts, unsigned int curMask ) {
+	int prefs[4];
+	int nPrefs = 0;
+	int i, start;
+
+	switch ( impact ) {
+	case RTCW_IMPACT_CHEST:
+		prefs[0] = 0; prefs[1] = 13; prefs[2] = 3; prefs[3] = 7; nPrefs = 4;
+		break;
+	case RTCW_IMPACT_GUT:
+	case RTCW_IMPACT_GROIN:
+		prefs[0] = 13; prefs[1] = 0; prefs[2] = 4; prefs[3] = 8; nPrefs = 4;
+		break;
+	case RTCW_IMPACT_SHOULDER_LEFT:
+		prefs[0] = 3; prefs[1] = 11; prefs[2] = 2; nPrefs = 3;
+		break;
+	case RTCW_IMPACT_SHOULDER_RIGHT:
+		prefs[0] = 7; prefs[1] = 12; prefs[2] = 6; nPrefs = 3;
+		break;
+	case RTCW_IMPACT_KNEE_LEFT:
+		prefs[0] = 1; prefs[1] = 4; prefs[2] = 9; prefs[3] = 14; nPrefs = 4;
+		break;
+	case RTCW_IMPACT_KNEE_RIGHT:
+		prefs[0] = 5; prefs[1] = 8; prefs[2] = 10; prefs[3] = 15; nPrefs = 4;
+		break;
+	default:
+		break;
+	}
+
+	for ( i = 0; i < nPrefs; i++ ) {
+		int s = prefs[i];
+		if ( s >= 0 && s < numParts && !( curMask & ( 1u << s ) ) ) {
+			return s;
+		}
+	}
+
+	start = rand() % numParts;
+	for ( i = 0; i < numParts; i++ ) {
+		int s = ( start + i ) % numParts;
+		if ( !( curMask & ( 1u << s ) ) ) {
+			return s;
+		}
+	}
+	return -1;
+}
+
+void G_RtcwAiUpdateArmorDamage( gentity_t *targ ) {
+	svRtcwAiState_t *st;
+	int numParts = 0;
+	int maxHp, clampedHp, brokeParts, curBroke, i;
+	unsigned int mask, fullDynamicMask;
+
+	if ( !targ || targ->s.eType != ET_AI_CHARACTER || targ->s.number < 0 || targ->s.number >= MAX_GENTITIES ) {
+		return;
+	}
+	st = &s_svAiStates[targ->s.number];
+	if ( !st->active ) {
+		return;
+	}
+
+	if ( st->charId == RTCW_AICHAR_PROTOSOLDIER ) {
+		numParts = 9;
+	} else if ( st->charId == RTCW_AICHAR_SUPERSOLDIER ) {
+		numParts = 14;
+	} else if ( st->charId == RTCW_AICHAR_HEINRICH ) {
+		numParts = 16;
+	} else {
+		return;
+	}
+
+	maxHp = ( st->maxHealth > 0 ) ? st->maxHealth : 450;
+	if ( targ->health > maxHp ) {
+		st->maxHealth = targ->health;
+		maxHp = targ->health;
+	}
+	clampedHp = ( targ->health > 0 ) ? targ->health : 0;
+	brokeParts = (int)( ( 1.0f - ( (float)clampedHp / (float)maxHp ) ) * (float)numParts );
+	if ( brokeParts > numParts ) {
+		brokeParts = numParts;
+	}
+
+	if ( (float)brokeParts / (float)numParts >= ( 5.0f / 6.0f ) ) {
+		st->flameVulnerable = qtrue;
+	}
+
+	mask = (unsigned int)targ->s.constantLight;
+	if ( st->charId == RTCW_AICHAR_SUPERSOLDIER
+		&& ( st->lastImpactPoint == RTCW_IMPACT_HEAD || brokeParts >= 10 ) ) {
+		mask |= ( 1u << 15 );
+	}
+
+	fullDynamicMask = ( 1u << numParts ) - 1u;
+	curBroke = 0;
+	for ( i = 0; i < numParts; i++ ) {
+		if ( mask & ( 1u << i ) ) {
+			curBroke++;
+		}
+	}
+
+	while ( curBroke < brokeParts && ( ( mask & fullDynamicMask ) != fullDynamicMask ) ) {
+		int slot = G_RtcwPickArmorSlotForImpact(
+			( curBroke == 0 || curBroke == brokeParts - 1 ) ? st->lastImpactPoint : RTCW_IMPACT_NONE,
+			numParts, mask );
+		if ( slot < 0 ) {
+			break;
+		}
+		mask |= ( 1u << slot );
+		if ( rand() & 1 ) {
+			mask |= ( 1u << ( 16 + slot ) );
+		}
+		curBroke++;
+	}
+
+	targ->s.constantLight = (int)mask;
 }
 
 static gentity_t *G_RtcwFindLeaderPlayer( const gentity_t *aiEnt, const svRtcwAiState_t *st );
@@ -1793,8 +2071,9 @@ static void G_RtcwRunZombieBrain( gentity_t *ent, svRtcwAiState_t *st,
 			return;
 		}
 
-		/* Medium-range ghostly Spirit Skull launch (ai_zombie) */
-		if ( st->charId == RTCW_AICHAR_ZOMBIE && cc->modelSpiritSkull > 0 && cc->animZombieSpirit >= 0
+		/* Medium-range ghostly Spirit Skull launch (ai_zombie / ai_femzombie) */
+		if ( ( st->charId == RTCW_AICHAR_ZOMBIE || st->charId == RTCW_AICHAR_FEMZOMBIE )
+			&& cc->modelSpiritSkull > 0 && cc->animZombieSpirit >= 0
 			&& dist2d >= 165.0f && dist2d <= 470.0f && level.time >= st->nextSpecialTime ) {
 			int dur = 950;
 			st->action = AI_ACT_ZOMBIE_SPIRIT;
@@ -2299,15 +2578,21 @@ static void G_RtcwRunHumanBrain( gentity_t *ent, svRtcwAiState_t *st,
 			}
 		} else if ( !hasLos || dist2d > wprof.maxHoldDist ) {
 			vec3_t steer;
+			float chaseSpd = def->runSpeed;
 			if ( level.time < st->blockedTime ) {
 				VectorMA( fwd, 0.7f * st->strafeSign, right, steer );
 			} else {
 				VectorMA( fwd, 0.18f * st->strafeSign, right, steer );
 			}
 			VectorNormalize( steer );
-			st->velocity[0] = steer[0] * def->runSpeed;
-			st->velocity[1] = steer[1] * def->runSpeed;
 			G_RtcwAiApplyLocomotionAnim( ent, st, cc, RTCW_ASTATE_COMBAT, RTCW_AMOVE_RUN, 0 );
+			if ( ( st->charId == RTCW_AICHAR_PROTOSOLDIER || st->charId == RTCW_AICHAR_SUPERSOLDIER )
+				&& cc && st->legsAnimIdx >= 0 && st->legsAnimIdx < cc->animTable.numAnims
+				&& cc->animTable.anims[st->legsAnimIdx].moveSpeed > 0 ) {
+				chaseSpd = (float)cc->animTable.anims[st->legsAnimIdx].moveSpeed;
+			}
+			st->velocity[0] = steer[0] * chaseSpd;
+			st->velocity[1] = steer[1] * chaseSpd;
 		} else if ( dist2d < wprof.minComfortDist && wprof.burstMax <= 3 ) {
 			st->velocity[0] = -fwd[0] * ( def->walkSpeed * 1.15f );
 			st->velocity[1] = -fwd[1] * ( def->walkSpeed * 1.15f );
@@ -2701,6 +2986,263 @@ static void G_RtcwRunLoperBrain( gentity_t *ent, svRtcwAiState_t *st,
 	}
 }
 
+/*
+==================
+G_RtcwRunBossBrain
+
+Authentic RTCW boss combat brain for:
+- Helga / Olaric Beast (RTCW_AICHAR_HELGA on boss1): multi-claw melee swipes (attack3..5),
+  wounded limp below 50% HP, and homing ghostly skull volleys (attack1 / ghost.mdc).
+- Heinrich I (RTCW_AICHAR_HEINRICH on end): broadsword lunge (attack9), knockback cleave
+  (attack2/attack3), side-slash (attack8), ground-slam earthquake (attack7), and ghostly
+  spirit / warrior summons (attack4).
+==================
+*/
+static void G_RtcwRunBossBrain( gentity_t *ent, svRtcwAiState_t *st,
+	const rtcwAiCharDef_t *def, const svRtcwCharCache_t *cc, float dt )
+{
+	int foundEnemy;
+	gentity_t *enemy = NULL;
+	vec3_t toEnemy, flatDir, fwd, right;
+	float dist2d = 99999.0f;
+	float dist3d = 99999.0f;
+	qboolean hasLos = qfalse;
+	qboolean onGround = ( ent->s.groundEntityNum != ENTITYNUM_NONE );
+	qboolean isHeinrich = ( st->charId == RTCW_AICHAR_HEINRICH ) ? qtrue : qfalse;
+
+	foundEnemy = G_RtcwAiFindBestEnemy( ent, st, 1500.0f );
+	if ( foundEnemy >= 0 ) {
+		if ( st->brainState == AI_BRAIN_RELAXED ) {
+			G_RtcwAiWakeToCombat( ent, st, cc, foundEnemy, qtrue );
+		} else {
+			st->enemyNum = foundEnemy;
+		}
+		enemy = &g_entities[foundEnemy];
+		ent->s.otherEntityNum = foundEnemy;
+
+		VectorSubtract( enemy->r.currentOrigin, ent->r.currentOrigin, toEnemy );
+		dist3d = VectorLength( toEnemy );
+		VectorSet( flatDir, toEnemy[0], toEnemy[1], 0.0f );
+		dist2d = VectorNormalize( flatDir );
+		if ( dist2d > 1.0f ) {
+			st->idealYaw = vectoyaw( flatDir );
+		}
+		hasLos = G_RtcwAiHasLineOfSight( ent, enemy );
+	} else {
+		ent->s.otherEntityNum = ENTITYNUM_NONE;
+	}
+
+	/* Active melee cleave / claw swipe */
+	if ( st->action == AI_ACT_MELEE_STRIKE ) {
+		if ( onGround ) {
+			st->velocity[0] *= 0.72f;
+			st->velocity[1] *= 0.72f;
+		}
+		if ( enemy ) {
+			G_RtcwAiTurnTowardYaw( ent, st->idealYaw, def->yawSpeed * 1.3f, dt );
+		}
+		if ( !st->actionHitDone && level.time >= st->actionStartTime + st->actionHitDelayMs ) {
+			float reach = isHeinrich ? 172.0f : 132.0f;
+			st->actionHitDone = qtrue;
+			if ( enemy && dist3d <= reach ) {
+				AngleVectors( ent->r.currentAngles, fwd, right, NULL );
+				if ( DotProduct( fwd, flatDir ) > 0.25f ) {
+					G_Damage( enemy, ent, ent, flatDir, ent->r.currentOrigin,
+						st->actionDamage, 0, st->actionMod );
+					if ( isHeinrich ) {
+						G_RtcwAiPlaySound( ent, cc->sfxSwordImpact );
+						if ( enemy->client ) {
+							vec3_t fling;
+							VectorScale( right, ( rand() & 1 ) ? 360.0f : -360.0f, fling );
+							fling[2] = 190.0f;
+							VectorAdd( enemy->client->ps.velocity, fling, enemy->client->ps.velocity );
+						}
+					}
+				}
+			}
+		}
+		if ( level.time >= st->actionEndTime ) {
+			st->action = AI_ACT_NONE;
+			st->nextMeleeTime = level.time + ( isHeinrich ? 380 : 320 );
+		}
+		return;
+	}
+
+	/* Active Heinrich earthquake ground stomp (attack7) */
+	if ( st->action == AI_ACT_BOSS_EARTHQUAKE ) {
+		if ( onGround ) {
+			st->velocity[0] = 0.0f;
+			st->velocity[1] = 0.0f;
+		}
+		if ( enemy && level.time < st->actionStartTime + 850 ) {
+			G_RtcwAiTurnTowardYaw( ent, st->idealYaw, def->yawSpeed, dt );
+		}
+		if ( !st->actionHitDone && level.time >= st->actionStartTime + 900 ) {
+			st->actionHitDone = qtrue;
+			G_RtcwAiPlaySound( ent, cc->sfxSwordImpact );
+			if ( ent->numScriptEvents > 0 ) {
+				G_Script_ScriptEvent( ent, "trigger", "quake" );
+			}
+			if ( enemy && dist3d < 920.0f ) {
+				float falloff = 1.0f - 0.5f * ( dist3d / 920.0f );
+				if ( dist3d < 160.0f ) {
+					G_Damage( enemy, ent, ent, vec3_origin, ent->r.currentOrigin, 35, 0, MOD_CRUSH );
+				}
+				if ( enemy->client && enemy->s.groundEntityNum != ENTITYNUM_NONE ) {
+					vec3_t pull;
+					VectorSubtract( ent->r.currentOrigin, enemy->r.currentOrigin, pull );
+					pull[2] = 0.0f;
+					VectorNormalize( pull );
+					VectorScale( pull, 220.0f * falloff, pull );
+					pull[2] = 340.0f * falloff;
+					VectorAdd( enemy->client->ps.velocity, pull, enemy->client->ps.velocity );
+					enemy->s.groundEntityNum = ENTITYNUM_NONE;
+				}
+			}
+		}
+		if ( level.time >= st->actionEndTime ) {
+			st->action = AI_ACT_NONE;
+			st->nextGroundSlamTime = level.time + 9500;
+		}
+		return;
+	}
+
+	/* Active spirit skull volley (Helga attack1 / Heinrich attack4) */
+	if ( st->action == AI_ACT_BOSS_SPIRITS ) {
+		int elapsed = level.time - st->actionStartTime;
+		if ( onGround ) {
+			st->velocity[0] = 0.0f;
+			st->velocity[1] = 0.0f;
+		}
+		if ( enemy ) {
+			G_RtcwAiTurnTowardYaw( ent, st->idealYaw, def->yawSpeed, dt );
+		}
+		if ( enemy && hasLos && elapsed >= 450 && elapsed <= 1850
+			&& level.time >= st->lastGroundPulseTime + 480 ) {
+			st->lastGroundPulseTime = level.time;
+			G_RtcwFireZombieSpirit( ent, enemy, cc );
+		}
+		if ( level.time >= st->actionEndTime ) {
+			st->action = AI_ACT_NONE;
+			st->nextSpecialTime = level.time + ( isHeinrich ? 7500 : 6500 );
+		}
+		return;
+	}
+
+	if ( !enemy ) {
+		if ( G_RtcwRunFriendlyFollowLeader( ent, st, def, cc, onGround, dt ) ) {
+			return;
+		}
+		if ( onGround ) {
+			st->velocity[0] = 0.0f;
+			st->velocity[1] = 0.0f;
+		}
+		G_RtcwAiSetLegsAnim( ent, st, cc, cc->animLegsIdle, qfalse, 0 );
+		G_RtcwAiSetTorsoAnim( ent, st, cc, cc->animTorsoStand, qfalse, 0 );
+		return;
+	}
+
+	G_RtcwAiTurnTowardYaw( ent, st->idealYaw, def->yawSpeed, dt );
+
+	if ( onGround && hasLos ) {
+		float meleeReach = isHeinrich ? 148.0f : 112.0f;
+		if ( dist2d <= meleeReach && fabs( toEnemy[2] ) < 96.0f && level.time >= st->nextMeleeTime ) {
+			int mAnim = -1;
+			int dmg = 24;
+			if ( isHeinrich ) {
+				static const int heinPicks[4] = { 1, 2, 7, 8 }; /* attack2, attack3, attack8, attack9 */
+				int pick = heinPicks[rand() & 3];
+				mAnim = cc->animBossAttacks[pick];
+				dmg = ( pick == 7 ) ? 38 : ( pick == 8 ? 55 : 62 );
+				G_RtcwAiPlaySound( ent, cc->sfxSwordSwing );
+			} else {
+				int pick = 2 + ( rand() % 3 ); /* attack3, attack4, attack5 */
+				mAnim = cc->animBossAttacks[pick];
+				dmg = 22;
+			}
+			if ( mAnim < 0 && cc->numMeleeAttacks > 0 ) {
+				mAnim = cc->animMeleeAttacks[0];
+			}
+			if ( mAnim >= 0 ) {
+				int dur = BG_RtcwWolfAnimDurationMs( &cc->animTable.anims[mAnim] );
+				if ( dur < 650 ) dur = 850;
+				if ( dur > 2200 ) dur = 2200;
+				st->action = AI_ACT_MELEE_STRIKE;
+				st->actionStartTime = level.time;
+				st->actionEndTime = level.time + dur;
+				st->actionHitDelayMs = ( dur * 2 ) / 5;
+				st->actionDamage = dmg;
+				st->actionMod = MOD_ZOMBIE_HIT;
+				st->actionHitDone = qfalse;
+				G_RtcwAiSetLegsAnim( ent, st, cc, mAnim, qtrue, dur );
+				G_RtcwAiSetTorsoAnim( ent, st, cc, mAnim, qtrue, dur );
+				G_RtcwAiPlayRandomSfx( ent, cc->sfxAttack, cc->numSfxAttack );
+				return;
+			}
+		}
+
+		/* Heinrich Earthquake Stomp (attack7) */
+		if ( isHeinrich && cc->animBossAttacks[6] >= 0
+			&& dist2d > 145.0f && dist2d <= 780.0f && level.time >= st->nextGroundSlamTime ) {
+			int sAnim = cc->animBossAttacks[6];
+			int dur = BG_RtcwWolfAnimDurationMs( &cc->animTable.anims[sAnim] );
+			if ( dur < 1400 ) dur = 1800;
+			st->action = AI_ACT_BOSS_EARTHQUAKE;
+			st->actionStartTime = level.time;
+			st->actionEndTime = level.time + dur;
+			st->actionHitDone = qfalse;
+			G_RtcwAiSetLegsAnim( ent, st, cc, sAnim, qtrue, dur );
+			G_RtcwAiSetTorsoAnim( ent, st, cc, sAnim, qtrue, dur );
+			G_RtcwAiPlayRandomSfx( ent, cc->sfxSight, cc->numSfxSight );
+			return;
+		}
+
+		/* Spirit Skull Volley (Helga attack1 / Heinrich attack4) */
+		{
+			int spAnim = isHeinrich ? cc->animBossAttacks[3] : cc->animBossAttacks[0];
+			if ( spAnim >= 0 && cc->modelSpiritSkull > 0
+				&& dist2d >= 155.0f && dist2d <= 1250.0f && level.time >= st->nextSpecialTime ) {
+				int dur = 2100;
+				st->action = AI_ACT_BOSS_SPIRITS;
+				st->actionStartTime = level.time;
+				st->actionEndTime = level.time + dur;
+				st->lastGroundPulseTime = 0;
+				G_RtcwAiSetLegsAnim( ent, st, cc, spAnim, qtrue, dur );
+				G_RtcwAiSetTorsoAnim( ent, st, cc, spAnim, qtrue, dur );
+				G_RtcwAiPlaySound( ent, cc->sfxSpiritStart );
+				return;
+			}
+		}
+	}
+
+	if ( onGround ) {
+		qboolean wounded = ( !isHeinrich && ent->health < st->maxHealth / 2 ) ? qtrue : qfalse;
+		int moveAnim = wounded ? G_RtcwFindNonEmptyAnim( &cc->animTable, "walk_damaged" ) : cc->animLegsRun;
+		float spd = wounded ? def->walkSpeed : def->runSpeed;
+
+		if ( moveAnim < 0 ) {
+			moveAnim = ( cc->animLegsRun >= 0 ) ? cc->animLegsRun : cc->animLegsWalk;
+		}
+		if ( moveAnim >= 0 && cc->animTable.anims[moveAnim].moveSpeed > 0 ) {
+			spd = (float)cc->animTable.anims[moveAnim].moveSpeed;
+		}
+
+		AngleVectors( ent->r.currentAngles, fwd, right, NULL );
+		if ( level.time < st->blockedTime ) {
+			vec3_t steer;
+			VectorMA( fwd, 0.65f * st->strafeSign, right, steer );
+			VectorNormalize( steer );
+			st->velocity[0] = steer[0] * spd;
+			st->velocity[1] = steer[1] * spd;
+		} else {
+			st->velocity[0] = fwd[0] * spd;
+			st->velocity[1] = fwd[1] * spd;
+		}
+		G_RtcwAiSetLegsAnim( ent, st, cc, moveAnim, qfalse, 0 );
+		G_RtcwAiSetTorsoAnim( ent, st, cc, moveAnim, qfalse, 0 );
+	}
+}
+
 static int G_RtcwScriptStepKey( const gentity_t *ent ) {
 	return ( ent->scriptStatus.scriptId * 131 )
 		^ ( ( ent->scriptStatus.scriptEventIndex + 1 ) << 16 )
@@ -2747,8 +3289,60 @@ static void G_RtcwAiTouchDoorTriggers( gentity_t *aiEnt ) {
 		if ( !hit->inuse || !hit->touch || !hit->classname ) {
 			continue;
 		}
-		if ( !Q_stricmp( hit->classname, "trigger_aidoor" ) ) {
+		if ( !Q_stricmp( hit->classname, "trigger_aidoor" ) || !Q_stricmp( hit->classname, "trigger_push" ) ) {
 			hit->touch( hit, aiEnt, NULL );
+		}
+	}
+}
+
+static float G_RtcwAiGetActiveWalkSpeed( const svRtcwAiState_t *st,
+	const rtcwAiCharDef_t *def, const svRtcwCharCache_t *cc )
+{
+	if ( cc && st->legsAnimIdx >= 0 && st->legsAnimIdx < cc->animTable.numAnims ) {
+		int animSpd = cc->animTable.anims[st->legsAnimIdx].moveSpeed;
+		if ( animSpd > 0 ) {
+			return (float)animSpd;
+		}
+	}
+	return def->walkSpeed * 0.52f;
+}
+
+void Cmd_RtcwMoveSpeeds_f( gentity_t *ent ) {
+	char arg[64];
+	int charId, argc, i;
+	svRtcwCharCache_t *cc;
+
+	if ( !ent || ( ent - g_entities ) != 0 ) {
+		return;
+	}
+	argc = trap_Argc();
+	if ( argc < 3 ) {
+		return;
+	}
+	trap_Argv( 1, arg, sizeof( arg ) );
+	charId = atoi( arg );
+	if ( charId <= RTCW_AICHAR_NONE || charId >= RTCW_AICHAR_COUNT ) {
+		return;
+	}
+	G_RtcwEnsureCharCache( (rtcwAiChar_t)charId );
+	cc = &s_svCharCache[charId];
+	if ( !cc->animTable.valid ) {
+		return;
+	}
+	for ( i = 2; i < argc; i++ ) {
+		char *colon;
+		int animIdx, spd;
+
+		trap_Argv( i, arg, sizeof( arg ) );
+		colon = strchr( arg, ':' );
+		if ( !colon ) {
+			continue;
+		}
+		*colon = '\0';
+		animIdx = atoi( arg );
+		spd = atoi( colon + 1 );
+		if ( animIdx >= 0 && animIdx < cc->animTable.numAnims && spd > 0 && spd <= 1000 ) {
+			cc->animTable.anims[animIdx].moveSpeed = spd;
 		}
 	}
 }
@@ -2790,15 +3384,31 @@ static qboolean G_RtcwRunScriptedOverride( gentity_t *ent, svRtcwAiState_t *st,
 				}
 				st->idealYaw = vectoyaw( steer );
 				G_RtcwAiTurnTowardYaw( ent, st->idealYaw, def->yawSpeed * 1.15f, dt );
-				if ( onGround ) {
-					moveSpd = st->scriptGoalWalk ? def->walkSpeed : def->runSpeed;
-					st->velocity[0] = steer[0] * moveSpd;
-					st->velocity[1] = steer[1] * moveSpd;
-				}
-				if ( cc ) {
-					G_RtcwAiApplyLocomotionAnim( ent, st, cc,
-						st->scriptGoalWalk ? st->aiState : RTCW_ASTATE_ALERT,
-						st->scriptGoalWalk ? RTCW_AMOVE_WALK : RTCW_AMOVE_RUN, 0 );
+				{
+					qboolean doCrouch = ( st->scriptMoveMode == 2 ) ? qtrue : qfalse;
+					qboolean doWalk = ( st->scriptGoalWalk || st->scriptMoveMode == 1 ) ? qtrue : qfalse;
+
+					if ( cc ) {
+						G_RtcwAiApplyLocomotionAnim( ent, st, cc,
+							( doWalk || doCrouch ) ? st->aiState : RTCW_ASTATE_ALERT,
+							doCrouch ? RTCW_AMOVE_WALKCR : ( doWalk ? RTCW_AMOVE_WALK : RTCW_AMOVE_RUN ), 0 );
+					}
+					if ( onGround ) {
+						if ( doWalk || doCrouch ) {
+							moveSpd = G_RtcwAiGetActiveWalkSpeed( st, def, cc );
+						} else if ( ( st->charId == RTCW_AICHAR_PROTOSOLDIER || st->charId == RTCW_AICHAR_SUPERSOLDIER )
+							&& cc && st->legsAnimIdx >= 0 && st->legsAnimIdx < cc->animTable.numAnims
+							&& cc->animTable.anims[st->legsAnimIdx].moveSpeed > 0 ) {
+							moveSpd = (float)cc->animTable.anims[st->legsAnimIdx].moveSpeed;
+						} else {
+							moveSpd = def->runSpeed;
+						}
+						if ( !st->scriptGoalNoStop && dt > 0.001f && moveSpd * dt > dist2d ) {
+							moveSpd = dist2d / dt;
+						}
+						st->velocity[0] = steer[0] * moveSpd;
+						st->velocity[1] = steer[1] * moveSpd;
+					}
 				}
 			} else if ( onGround ) {
 				st->velocity[0] = 0.0f;
@@ -2902,6 +3512,7 @@ void G_RunRtcwAiCharacter( gentity_t *ent ) {
 		Com_Memset( st, 0, sizeof( *st ) );
 		st->active = qtrue;
 		st->charId = def->charId;
+		st->maxHealth = ( ent->health > 0 ) ? ent->health : def->defaultHealth;
 		st->friendly = G_IsRtcwFriendlyAi( ent );
 		st->idealYaw = ent->r.currentAngles[YAW];
 		st->enemyNum = -1;
@@ -2933,7 +3544,10 @@ void G_RunRtcwAiCharacter( gentity_t *ent ) {
 		if ( !G_RtcwRunScriptedOverride( ent, st, def, cc, dt ) ) {
 			if ( st->charId == RTCW_AICHAR_LOPER && cc ) {
 				G_RtcwRunLoperBrain( ent, st, def, cc, dt );
-			} else if ( ( st->charId == RTCW_AICHAR_ZOMBIE || st->charId == RTCW_AICHAR_WARZOMBIE ) && cc ) {
+			} else if ( ( st->charId == RTCW_AICHAR_HELGA || st->charId == RTCW_AICHAR_HEINRICH ) && cc ) {
+				G_RtcwRunBossBrain( ent, st, def, cc, dt );
+			} else if ( ( st->charId == RTCW_AICHAR_ZOMBIE || st->charId == RTCW_AICHAR_WARZOMBIE
+				|| st->charId == RTCW_AICHAR_DARKKNIGHT || st->charId == RTCW_AICHAR_FEMZOMBIE ) && cc ) {
 				G_RtcwRunZombieBrain( ent, st, def, cc, dt );
 			} else if ( cc ) {
 				G_RtcwRunHumanBrain( ent, st, def, cc, dt );
@@ -3215,6 +3829,7 @@ static gentity_t *G_RtcwMaterializeCharacterOnEntity( gentity_t *ai,
 		Com_Memset( st, 0, sizeof( *st ) );
 		st->active = qtrue;
 		st->charId = charId;
+		st->maxHealth = ( ai->health > 0 ) ? ai->health : def->defaultHealth;
 		st->friendly = friendly;
 		st->mapScripted = mapScripted;
 		st->brainState = AI_BRAIN_RELAXED;
@@ -3638,6 +4253,7 @@ void G_RtcwAiApplyScriptAttribute( gentity_t *ent, const char *key, const char *
 		int hp = atoi( val );
 		if ( hp > 0 ) {
 			ent->health = hp;
+			st->maxHealth = hp;
 		}
 	} else if ( !Q_stricmp( key, "fov" ) ) {
 		if ( fval > 0.0f && fval <= 360.0f ) {
@@ -3783,7 +4399,7 @@ qboolean G_RtcwAiScriptAction_GotoMarker( gentity_t *ent, char *params, qboolean
 	dy = marker->r.currentOrigin[1] - ent->r.currentOrigin[1];
 	dz = (float)fabs( marker->r.currentOrigin[2] - ent->r.currentOrigin[2] );
 	dist2d = (float)sqrt( dx * dx + dy * dy );
-	reachDist = noStop ? 38.0f : 22.0f;
+	reachDist = noStop ? 32.0f : 8.0f;
 
 	/* Safety timeout if completely blocked from reaching a distant marker */
 	if ( level.time - ent->scriptStatus.scriptStackChangeTime > 18000 ) {
@@ -3904,6 +4520,7 @@ qboolean G_RtcwAiScriptAction_PlayAnim( gentity_t *ent, char *params ) {
 	char *pString, *token;
 	char animName[MAX_QPATH];
 	char partName[MAX_QPATH];
+	char lookTargetName[MAX_QPATH];
 	qboolean forever = qfalse;
 	int numLoops = 1;
 	int bodyPart = 2; /* 0=legs, 1=torso, 2=both */
@@ -3938,6 +4555,7 @@ qboolean G_RtcwAiScriptAction_PlayAnim( gentity_t *ent, char *params ) {
 		}
 	}
 
+	lookTargetName[0] = '\0';
 	token = COM_ParseExt( &pString, qfalse );
 	if ( token[0] && !Q_stricmp( token, "holdframe" ) ) {
 		token = COM_ParseExt( &pString, qfalse );
@@ -3945,8 +4563,13 @@ qboolean G_RtcwAiScriptAction_PlayAnim( gentity_t *ent, char *params ) {
 	if ( token[0] ) {
 		if ( !Q_stricmp( token, "forever" ) ) {
 			forever = qtrue;
+			token = COM_ParseExt( &pString, qfalse );
 		} else if ( atoi( token ) > 0 ) {
 			numLoops = atoi( token );
+			token = COM_ParseExt( &pString, qfalse );
+		}
+		if ( token[0] ) {
+			Q_strncpyz( lookTargetName, token, sizeof( lookTargetName ) );
 		}
 	}
 
@@ -3974,6 +4597,19 @@ qboolean G_RtcwAiScriptAction_PlayAnim( gentity_t *ent, char *params ) {
 		st->scriptAnimBodyPart = bodyPart;
 		st->scriptAnimForever = forever;
 		st->scriptAnimEndTime = forever ? ( level.time + 600000 ) : ( level.time + durMs );
+		st->scriptLookEnt = -1;
+		if ( lookTargetName[0] ) {
+			gentity_t *lookTarg = G_RtcwFindScriptTargetEntity( lookTargetName );
+			if ( lookTarg ) {
+				vec3_t toLook;
+				st->scriptLookEnt = lookTarg->s.number;
+				VectorSubtract( lookTarg->r.currentOrigin, ent->r.currentOrigin, toLook );
+				toLook[2] = 0.0f;
+				if ( VectorNormalize( toLook ) > 1.0f ) {
+					st->idealYaw = vectoyaw( toLook );
+				}
+			}
+		}
 
 		if ( cc && animIdx >= 0 ) {
 			int lockMs = forever ? 2000 : durMs;
@@ -3991,11 +4627,13 @@ qboolean G_RtcwAiScriptAction_PlayAnim( gentity_t *ent, char *params ) {
 		st->scriptAnimForever = qfalse;
 		st->scriptAnimEndTime = 0;
 		st->scriptAnimIndex = -1;
+		st->scriptLookEnt = -1;
 		return qtrue;
 	}
 
 	if ( !st->scriptAnimForever && level.time >= st->scriptAnimEndTime ) {
 		st->scriptAnimIndex = -1;
+		st->scriptLookEnt = -1;
 		return qtrue;
 	}
 	return qfalse;
@@ -4030,8 +4668,25 @@ qboolean G_RtcwAiScriptAction_StateType( gentity_t *ent, char *params ) {
 }
 
 qboolean G_RtcwAiScriptAction_MoveType( gentity_t *ent, char *params ) {
-	(void)ent;
-	(void)params;
+	svRtcwAiState_t *st;
+	char *pString, *token;
+
+	if ( !ent || ent->s.eType != ET_AI_CHARACTER || !params || !params[0] ) {
+		return qtrue;
+	}
+	st = &s_svAiStates[ent->s.number];
+	if ( !st->active ) {
+		return qtrue;
+	}
+	pString = params;
+	token = COM_ParseExt( &pString, qfalse );
+	if ( !Q_stricmp( token, "walk" ) ) {
+		st->scriptMoveMode = 1;
+	} else if ( !Q_stricmp( token, "crouch" ) ) {
+		st->scriptMoveMode = 2;
+	} else if ( !Q_stricmp( token, "run" ) || !Q_stricmp( token, "default" ) ) {
+		st->scriptMoveMode = 0;
+	}
 	return qtrue;
 }
 
@@ -4082,7 +4737,7 @@ qboolean G_RtcwAiScriptAction_GiveWeapon( gentity_t *ent, char *params ) {
 		if ( weapon == WP_COLT && BG_PlayerHasWeapon( ps, WP_COLT ) ) {
 			weapon = WP_AKIMBO;
 		}
-		BG_GivePlayerWeapon( ps, weapon );
+		BG_GiveRtcwWeaponWithModes( ps, weapon );
 		if ( weapon == WP_RTCW_KNIFE ) {
 			ps->ammoclip[WP_RTCW_KNIFE] = 1;
 			ps->ammo[WP_RTCW_KNIFE] = 999;
@@ -4407,28 +5062,33 @@ static void G_RtcwResolveEntitySkinAndChar( gentity_t *ent, rtcwAiChar_t *outCha
 			}
 			Q_strncpyz( bodySkin, slash + 1, sizeof( bodySkin ) );
 		} else {
-			Q_strncpyz( bodySkin, ent->aiSkin, sizeof( bodySkin ) );
+			char candMds[MAX_QPATH];
+			Com_sprintf( candMds, sizeof( candMds ), "models/players/%s/body.mds", ent->aiSkin );
+			if ( G_RtcwFileExists( candMds ) ) {
+				Q_strncpyz( skinDir, ent->aiSkin, sizeof( skinDir ) );
+				Q_strncpyz( bodySkin, "default", sizeof( bodySkin ) );
+			} else {
+				Q_strncpyz( bodySkin, ent->aiSkin, sizeof( bodySkin ) );
+			}
 		}
 	}
 	if ( ent->aiHead && ent->aiHead[0] ) {
 		Q_strncpyz( headSkin, ent->aiHead, sizeof( headSkin ) );
 	}
 
-	if ( skinDir[0] && charId == RTCW_AICHAR_SOLDIER ) {
-		if ( !Q_stricmp( skinDir, "drz" ) ) {
-			charId = RTCW_AICHAR_DRZ;
-		} else if ( !Q_stricmp( skinDir, "officerss" ) ) {
-			charId = RTCW_AICHAR_OFFICER;
-		} else if ( !Q_stricmp( skinDir, "doc" ) ) {
-			charId = RTCW_AICHAR_DOC;
-		} else if ( !Q_stricmp( skinDir, "american" ) || !Q_stricmp( skinDir, "bj" ) || !Q_stricmp( skinDir, "bj2" ) ) {
+	if ( skinDir[0] ) {
+		if ( !Q_stricmp( skinDir, "american" ) || !Q_stricmp( skinDir, "bj" ) || !Q_stricmp( skinDir, "bj2" ) ) {
 			charId = RTCW_AICHAR_AMERICAN;
-		} else if ( !Q_stricmp( skinDir, "eliteguard" ) ) {
-			charId = RTCW_AICHAR_ELITEGUARD;
-		} else if ( !Q_stricmp( skinDir, "blackguard" ) ) {
-			charId = RTCW_AICHAR_BLACKGUARD;
-		} else if ( !Q_stricmp( skinDir, "venom" ) ) {
-			charId = RTCW_AICHAR_VENOM;
+		} else {
+			int i;
+			for ( i = 1; i < RTCW_AICHAR_COUNT; i++ ) {
+				const rtcwAiCharDef_t *candDef = BG_RtcwGetAiCharDef( i );
+				if ( candDef && candDef->isSkeletal && candDef->modelDir
+					&& !Q_stricmp( skinDir, candDef->modelDir ) ) {
+					charId = (rtcwAiChar_t)i;
+					break;
+				}
+			}
 		}
 	}
 

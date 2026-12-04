@@ -25,6 +25,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // be a valid snapshot this frame
 
 #include "cg_local.h"
+#include "cg_camera.h"
 #ifdef MISSIONPACK
 #include "../../ui/menudef.h"
 
@@ -536,6 +537,7 @@ static void CG_MapRestart( void ) {
 	cg.zoomTime = 0;
 	cg.zoomval = 0.0f;
 	cg.lastScopedWeapon = WP_NONE;
+	CG_ClearCameraState();
 
 	cgs.voteTime = 0;
 
@@ -1073,6 +1075,12 @@ static void CG_ServerCommand( void ) {
 		return;
 	}
 
+	if ( !strcmp( cmd, "dp" ) ) {
+		int sec = atoi( CG_Argv( 1 ) );
+		CG_CenterPrint( va( "Dynamite set to %d seconds!", sec ), (int)( SCREEN_HEIGHT * 0.75f ), SMALLCHAR_WIDTH );
+		return;
+	}
+
 	if ( !strcmp( cmd, "cs" ) ) {
 		CG_ConfigStringModified();
 		return;
@@ -1173,6 +1181,17 @@ static void CG_ServerCommand( void ) {
 	// the menu system during development
 	if ( !strcmp( cmd, "clientLevelShot" ) ) {
 		cg.levelShot = qtrue;
+		return;
+	}
+
+	if ( !strcmp( cmd, "startCam" ) ) {
+		qboolean startBlack = atoi( CG_Argv( 2 ) ) ? qtrue : qfalse;
+		CG_StartCamera( CG_Argv( 1 ), startBlack );
+		return;
+	}
+
+	if ( !strcmp( cmd, "stopCam" ) || !strcmp( cmd, "stopCamblack" ) ) {
+		CG_StopCamera();
 		return;
 	}
 
