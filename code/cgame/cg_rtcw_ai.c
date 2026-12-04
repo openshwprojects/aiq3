@@ -71,6 +71,8 @@ typedef struct {
 	int					charId;
 	cgRtcwAnimTrack_t	legs;
 	cgRtcwAnimTrack_t	torso;
+	qboolean			dead;
+	qboolean			holdDeathPose;
 	int					lastStepFrame;
 	float				spinnerAngle;
 	int					lastRenderTime;
@@ -876,6 +878,25 @@ static void CG_RtcwAdvanceAnimTrack( cgRtcwAnimTrack_t *track, const rtcwWolfAni
 	}
 }
 
+/* A corpse entering the PVS has no authoritative animation start time. Like
+ * iortcw's EF_DEATH_FRAME, initialize it at rest instead of replaying its death.
+ * Alive-to-dead transitions observed continuously still use the normal track. */
+static void CG_RtcwFinalAnimTrack( cgRtcwAnimTrack_t *track, const rtcwWolfAnimTable_t *table,
+	int animCode, int fallbackFrame ) {
+	int animIdx = animCode & RTCW_AI_ANIM_MASK;
+	int frame = fallbackFrame;
+
+	if ( table && table->valid && animIdx >= 0 && animIdx < table->numAnims
+		&& table->anims[animIdx].numFrames > 0 ) {
+		frame = table->anims[animIdx].firstFrame + table->anims[animIdx].numFrames - 1;
+	}
+	track->initialized = qtrue;
+	track->animCode = animCode;
+	track->frame = track->oldFrame = frame;
+	track->frameTime = track->oldFrameTime = cg.time;
+	track->backlerp = 0.0f;
+}
+
 static void CG_RtcwCheckFootsteps( centity_t *cent, cgRtcwAiEntState_t *st, const cgRtcwCharMedia_t *media ) {
 	int animIdx;
 	const rtcwAnimSpan_t *span;
@@ -1301,14 +1322,26 @@ void CG_RtcwAiCharacter( centity_t *cent ) {
 	numActiveAccs = skinVar ? skinVar->numAccs : media->numAccs;
 
 	st = &s_cgRtcwAiEnts[entNum];
-	if ( st->trailMarker != cent->trailTime || st->charId != es->modelindex ) {
+	if ( !st->legs.initialized || st->trailMarker != cent->trailTime || st->charId != es->modelindex
+		|| ( st->dead && !( es->eFlags & EF_DEAD ) ) ) {
 		Com_Memset( st, 0, sizeof( *st ) );
 		st->trailMarker = cent->trailTime;
 		st->charId = es->modelindex;
 		st->lastStepFrame = -1;
 		st->lastRenderTime = cg.time;
 		st->nextBlinkTime = cg.time + 1500 + ( rand() % 2500 );
+		if ( es->eFlags & EF_DEAD ) {
+			st->holdDeathPose = qtrue;
+			CG_RtcwFinalAnimTrack( &st->legs, &media->animTable, es->time,
+				es->frame ? es->frame : media->animTable.baseFrame );
+			CG_RtcwFinalAnimTrack( &st->torso, &media->animTable, es->time2, st->legs.frame );
+			if ( cg_debugAnim.integer >= 2 ) {
+				CG_Printf( "RTCW corpse %d: settled after snapshot reset, frames %d/%d at %d\n",
+					entNum, st->legs.frame, st->torso.frame, cg.time );
+			}
+		}
 	}
+	st->dead = ( es->eFlags & EF_DEAD ) ? qtrue : qfalse;
 
 	dtMs = cg.time - st->lastRenderTime;
 	if ( dtMs < 0 || dtMs > 500 ) {
@@ -1347,9 +1380,16 @@ void CG_RtcwAiCharacter( centity_t *cent ) {
 		AxisClear( body.torsoAxis );
 	}
 
-	CG_RtcwAdvanceAnimTrack( &st->legs, &media->animTable, es->time,
-		es->frame ? es->frame : media->animTable.baseFrame );
-	CG_RtcwAdvanceAnimTrack( &st->torso, &media->animTable, es->time2, st->legs.frame );
+	/* A later scripted animation change is intentional, including on a corpse.
+	 * Only retain the pose for the unchanged death animation seen on entry. */
+	if ( st->holdDeathPose && ( st->legs.animCode != es->time || st->torso.animCode != es->time2 ) ) {
+		st->holdDeathPose = qfalse;
+	}
+	if ( !st->holdDeathPose ) {
+		CG_RtcwAdvanceAnimTrack( &st->legs, &media->animTable, es->time,
+			es->frame ? es->frame : media->animTable.baseFrame );
+		CG_RtcwAdvanceAnimTrack( &st->torso, &media->animTable, es->time2, st->legs.frame );
+	}
 
 	body.frame = st->legs.frame;
 	body.oldframe = st->legs.oldFrame;

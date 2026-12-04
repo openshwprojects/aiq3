@@ -127,6 +127,8 @@ typedef struct {
 	int					blockedTime;
 	aas_actorroute_t		route;
 	qboolean			routeValid;
+	qboolean			routeLocal;
+	qboolean			routeMarker;
 	int					routeNextTime;
 	int					routeCrouchTime;
 	int					routeDebugTime;
@@ -135,6 +137,11 @@ typedef struct {
 	vec3_t				routeOrigin;
 	vec3_t				routeMins;
 	vec3_t				routeMaxs;
+	int					crowdNextTime;
+	int					crowdAvoidUntil;
+	int					crowdYieldUntil;
+	vec3_t				crowdAvoidGoal;
+	vec3_t				crowdYieldGoal;
 	int					scriptGoalProgressTime;
 	int					scriptGoalWarningTime;
 	vec3_t				scriptGoalProgressOrigin;
@@ -1889,6 +1896,279 @@ static float G_RtcwAiGetActiveWalkSpeed( const svRtcwAiState_t *st, const rtcwAi
 /* Explicit marker routing is a successful direct steering result, separate
  * from a cached AAS reachability. Cast goals and combat still use AAS. */
 #define RTCW_ROUTE_EXPLICIT 2
+#define RTCW_ROUTE_LOCAL 3
+
+/* RTCW's AIFunc_ChaseGoal predicts a direct move before asking AAS. Authored
+ * doors can have a deliberate gap in the compiled graph. Validate short,
+ * supported ground paths with the actual hull, retaining AAS for detours and
+ * special traversal. BODY is transient; the real mover still collides with it. */
+#define RTCW_AI_LOCAL_DISTANCE 512.0f
+#define RTCW_AI_LOCAL_SEGMENT 16.0f
+#define RTCW_AI_LOCAL_DROP 48.0f
+
+static qboolean G_RtcwAiLocalHazard( gentity_t *ent, const vec3_t start, const vec3_t end ) {
+	vec3_t mins, maxs;
+	int touch[64], count, i;
+	trace_t tr;
+
+	/* Contents traces include liquid brushes even when their volume is thinner
+	 * than a probe segment. Trigger hazards are not in the solid clip mask. */
+	trap_Trace( &tr, start, ent->r.mins, ent->r.maxs, end, ent->s.number, MASK_WATER );
+	if ( tr.startsolid || tr.allsolid || tr.fraction < 1.0f ) return qtrue;
+	for ( i = 0; i < 3; i++ ) {
+		mins[i] = ( start[i] < end[i] ? start[i] : end[i] ) + ent->r.mins[i];
+		maxs[i] = ( start[i] > end[i] ? start[i] : end[i] ) + ent->r.maxs[i];
+	}
+	count = trap_EntitiesInBox( mins, maxs, touch, ARRAY_LEN( touch ) );
+	if ( count == ARRAY_LEN( touch ) ) return qtrue;
+	for ( i = 0; i < count; i++ ) {
+		gentity_t *hit = &g_entities[touch[i]];
+		if ( !hit->inuse || !hit->touch || !hit->classname ) continue;
+		if ( ( ( !Q_stricmp( hit->classname, "trigger_hurt" ) && hit->damage > 0 )
+			|| !Q_stricmp( hit->classname, "trigger_push" ) )
+			&& trap_EntityContact( mins, maxs, hit ) ) return qtrue;
+	}
+	return qfalse;
+}
+
+static qboolean G_RtcwAiLocalFloor( gentity_t *ent, const vec3_t origin,
+	float drop, vec3_t floor ) {
+	vec3_t down;
+	trace_t tr;
+
+	VectorCopy( origin, down );
+	down[2] -= drop;
+	trap_Trace( &tr, origin, ent->r.mins, ent->r.maxs, down,
+		ent->s.number, ent->clipmask & ~CONTENTS_BODY );
+	if ( tr.startsolid || tr.allsolid || tr.fraction == 1.0f
+		|| tr.plane.normal[2] < RTCW_AI_MIN_WALK_NORMAL ) return qfalse;
+	VectorCopy( tr.endpos, floor );
+	return !G_RtcwAiLocalHazard( ent, origin, floor );
+}
+
+/* A closed door is only a local approach goal when an authored AI trigger can
+ * open its team. Never activate it during prediction or trace through it. */
+static qboolean G_RtcwAiLocalDoor( gentity_t *ent, int entityNum, const vec3_t approach ) {
+	gentity_t *door, *master, *part, *trigger = NULL;
+	vec3_t mins, maxs;
+	int i;
+
+	if ( entityNum < 0 || entityNum >= ENTITYNUM_WORLD ) return qfalse;
+	door = &g_entities[entityNum];
+	if ( !door->inuse || door->s.eType != ET_MOVER || !door->classname
+		|| ( Q_stricmp( door->classname, "func_door" )
+			&& Q_stricmp( door->classname, "func_door_rotating" ) ) ) return qfalse;
+	master = door->teammaster ? door->teammaster : door;
+	if ( door->key > KEY_NONE || master->key > KEY_NONE ) return qfalse;
+	/* Match the live AI trigger touch radius. A trigger only on the far side
+	 * must not replace a usable AAS detour with an impossible door approach. */
+	for ( i = 0; i < 3; i++ ) {
+		mins[i] = approach[i] + ent->r.mins[i] - ( i < 2 ? 8.0f : 0.0f );
+		maxs[i] = approach[i] + ent->r.maxs[i] + ( i < 2 ? 8.0f : 0.0f );
+	}
+	while ( ( trigger = G_Find( trigger, FOFS( classname ), "trigger_aidoor" ) ) != NULL ) {
+		if ( !trigger->r.linked || !trigger->touch || !trigger->target
+			|| !trap_EntityContact( mins, maxs, trigger ) ) continue;
+		for ( part = master; part; part = part->teamchain ) {
+			if ( part->key <= KEY_NONE && part->targetname
+				&& !Q_stricmp( trigger->target, part->targetname ) ) return qtrue;
+		}
+	}
+	return qfalse;
+}
+
+/* Authored markers can lie a few units beyond the large hull's clearance.
+ * Accept only a supported world-contact point inside the existing precise
+ * 8u arrival radius, with an unobstructed point segment to the real marker. */
+static qboolean G_RtcwAiLocalArrival( gentity_t *ent, const vec3_t origin,
+	const vec3_t contact, const vec3_t goal, vec3_t waypoint ) {
+	vec3_t delta, floor, start, end;
+	trace_t tr;
+
+	VectorSubtract( goal, contact, delta );
+	if ( delta[0] * delta[0] + delta[1] * delta[1] >= 64.0f
+		|| fabs( delta[2] ) > RTCW_AI_STEPSIZE
+		|| G_RtcwAiLocalHazard( ent, origin, contact )
+		|| !G_RtcwAiLocalFloor( ent, contact, 2.0f, floor ) ) return qfalse;
+	VectorCopy( floor, start );
+	VectorCopy( goal, end );
+	start[2] += 12.0f;
+	end[2] += 12.0f;
+	trap_Trace( &tr, start, NULL, NULL, end, ent->s.number, ent->clipmask & ~CONTENTS_BODY );
+	if ( tr.startsolid || tr.allsolid || tr.fraction < 1.0f ) return qfalse;
+	VectorCopy( floor, waypoint );
+	return qtrue;
+}
+
+static qboolean G_RtcwAiLocalMarkerPath( gentity_t *ent, const vec3_t goal, vec3_t waypoint ) {
+	vec3_t direction, origin, next, raised, end, floor;
+	float distance, travelled;
+	int clipmask = ent->clipmask & ~CONTENTS_BODY;
+	trace_t tr;
+
+	VectorSubtract( goal, ent->r.currentOrigin, direction );
+	if ( fabs( direction[2] ) > 64.0f ) return qfalse;
+	direction[2] = 0.0f;
+	distance = VectorNormalize( direction );
+	if ( distance > RTCW_AI_LOCAL_DISTANCE ) return qfalse;
+	/* Start on a real floor; airborne launch/leap control stays with physics. */
+	VectorCopy( ent->r.currentOrigin, origin );
+	origin[2] += 0.25f;
+	if ( !G_RtcwAiLocalFloor( ent, origin, 2.0f, floor ) ) return qfalse;
+	VectorCopy( floor, origin );
+	for ( travelled = 0.0f; travelled < distance; travelled += RTCW_AI_LOCAL_SEGMENT ) {
+		float step = distance - travelled;
+		qboolean stepped = qfalse;
+		if ( step > RTCW_AI_LOCAL_SEGMENT ) step = RTCW_AI_LOCAL_SEGMENT;
+		VectorMA( origin, step, direction, next );
+		trap_Trace( &tr, origin, ent->r.mins, ent->r.maxs, next, ent->s.number, clipmask );
+		if ( tr.startsolid || tr.allsolid ) return qfalse;
+		if ( tr.fraction < 1.0f ) {
+			if ( tr.entityNum == ENTITYNUM_WORLD
+				&& G_RtcwAiLocalArrival( ent, origin, tr.endpos, goal, waypoint ) ) return qtrue;
+			/* Stop at the last validated floor on this side. Normal trigger
+			 * touches open the door, and the next query validates crossing. */
+			if ( G_RtcwAiLocalDoor( ent, tr.entityNum, origin ) ) {
+				VectorCopy( origin, waypoint );
+				return qtrue;
+			}
+			VectorCopy( origin, raised );
+			raised[2] += RTCW_AI_STEPSIZE;
+			trap_Trace( &tr, origin, ent->r.mins, ent->r.maxs, raised, ent->s.number, clipmask );
+			if ( tr.startsolid || tr.allsolid || tr.fraction < 1.0f
+				|| G_RtcwAiLocalHazard( ent, origin, raised ) ) return qfalse;
+			VectorCopy( next, end );
+			end[2] = raised[2];
+			trap_Trace( &tr, raised, ent->r.mins, ent->r.maxs, end, ent->s.number, clipmask );
+			if ( tr.startsolid || tr.allsolid || tr.fraction < 1.0f
+				|| G_RtcwAiLocalHazard( ent, raised, end ) ) return qfalse;
+			VectorCopy( end, next );
+			stepped = qtrue;
+		} else if ( G_RtcwAiLocalHazard( ent, origin, next ) ) {
+			return qfalse;
+		}
+		/* Horizontal first, then down: tracing diagonally to a lower marker
+		 * incorrectly hits the bench that supports the actor's starting feet. */
+		if ( !G_RtcwAiLocalFloor( ent, next,
+			RTCW_AI_LOCAL_DROP + ( stepped ? RTCW_AI_STEPSIZE : 0.0f ), floor )
+			|| fabs( floor[2] - ent->r.currentOrigin[2] ) > 64.0f ) return qfalse;
+		VectorCopy( floor, origin );
+	}
+	if ( fabs( origin[2] - goal[2] ) > RTCW_AI_STEPSIZE ) return qfalse;
+	VectorCopy( goal, waypoint );
+	return qtrue;
+}
+
+/* A body detour must reach its whole candidate, not merely a door approach.
+ * Unlike long-range route selection, these short moves include other bodies. */
+static qboolean G_RtcwAiCrowdStepClear( gentity_t *ent, const vec3_t goal ) {
+	vec3_t waypoint;
+	trace_t tr;
+
+	trap_Trace( &tr, ent->r.currentOrigin, ent->r.mins, ent->r.maxs, goal,
+		ent->s.number, ent->clipmask );
+	if ( tr.startsolid || tr.allsolid || tr.fraction < 1.0f ) return qfalse;
+	return G_RtcwAiLocalMarkerPath( ent, goal, waypoint ) && DistanceSquared( waypoint, goal ) < 1.0f;
+}
+
+/* AICast_ProcessTouch/GetAvoid asks idle cast to clear a passing actor's path.
+ * Keep this cooperation temporary and never override a script, attack or mount. */
+static qboolean G_RtcwAiCanYield( gentity_t *ent, svRtcwAiState_t *st ) {
+	return st->active && ent->health > 0 && !( ent->s.eFlags & EF_DEAD )
+		&& st->brainState == AI_BRAIN_RELAXED && st->action == AI_ACT_NONE
+		&& ent->scriptStatus.scriptEventIndex < 0 && st->scriptGoalEnt < 0
+		&& st->scriptFollowEnt < 0 && !st->scriptAnimForever && !st->scriptWaitForever
+		&& level.time >= st->scriptAnimEndTime && level.time >= st->scriptWaitEndTime && st->mountedGunEnt < 0
+		&& level.time >= st->knockbackEndTime && ent->s.groundEntityNum != ENTITYNUM_NONE;
+}
+
+static qboolean G_RtcwAiRequestYield( gentity_t *ent, gentity_t *blocker, const vec3_t direction ) {
+	static const float offsets[] = { 16.0f, 32.0f, 48.0f, 64.0f, 96.0f };
+	svRtcwAiState_t *other = &s_svAiStates[blocker->s.number];
+	vec3_t right, candidate, delta;
+	float clearance;
+	int i, side;
+
+	if ( blocker->s.eType != ET_AI_CHARACTER || !G_RtcwAiCanYield( blocker, other ) ) return qfalse;
+	if ( other->crowdYieldUntil > level.time ) return qtrue;
+	if ( level.time < other->crowdNextTime ) return qfalse;
+	other->crowdNextTime = level.time + 500;
+	VectorSet( right, direction[1], -direction[0], 0.0f );
+	clearance = (float)fabs( right[0] ) * ( ent->r.maxs[0] + blocker->r.maxs[0] )
+		+ (float)fabs( right[1] ) * ( ent->r.maxs[1] + blocker->r.maxs[1] ) + 4.0f;
+	for ( i = 0; i < ARRAY_LEN( offsets ); i++ ) {
+		for ( side = -1; side <= 1; side += 2 ) {
+			VectorMA( blocker->r.currentOrigin, side * offsets[i], right, candidate );
+			VectorSubtract( candidate, ent->r.currentOrigin, delta );
+			if ( fabs( DotProduct( delta, right ) ) < clearance
+				|| !G_RtcwAiCrowdStepClear( blocker, candidate ) ) continue;
+			VectorCopy( candidate, other->crowdYieldGoal );
+			other->crowdYieldUntil = level.time + 3000;
+			other->crowdNextTime = level.time + 200;
+			if ( trap_Cvar_VariableIntegerValue( "g_debugAAS" ) ) {
+				G_Printf( "RTCW crowd %s yields for %s to %.0f %.0f %.0f\n",
+					blocker->aiName ? blocker->aiName : blocker->classname,
+					ent->aiName ? ent->aiName : ent->classname, candidate[0], candidate[1], candidate[2] );
+			}
+			return qtrue;
+		}
+	}
+	return qfalse;
+}
+
+static void G_RtcwAiAvoidMarkerBodies( gentity_t *ent, svRtcwAiState_t *st,
+	vec3_t direction, float *distance ) {
+	static const float forwards[] = { 0.0f, 0.707107f };
+	static const float lengths[] = { 48.0f, 96.0f };
+	vec3_t end, right, candidate, dir;
+	trace_t tr;
+	int i, j, side;
+
+	if ( st->crowdAvoidUntil > level.time ) {
+		VectorSubtract( st->crowdAvoidGoal, ent->r.currentOrigin, dir );
+		dir[2] = 0.0f;
+		if ( VectorLengthSquared( dir ) > 16.0f ) {
+			trap_Trace( &tr, ent->r.currentOrigin, ent->r.mins, ent->r.maxs,
+				st->crowdAvoidGoal, ent->s.number, ent->clipmask );
+			if ( !tr.startsolid && !tr.allsolid && tr.fraction == 1.0f
+				&& ( level.time < st->crowdNextTime || G_RtcwAiCrowdStepClear( ent, st->crowdAvoidGoal ) ) ) {
+				if ( level.time >= st->crowdNextTime ) st->crowdNextTime = level.time + 200;
+				VectorCopy( dir, direction );
+				*distance = VectorNormalize( direction );
+				return;
+			}
+		}
+		st->crowdAvoidUntil = 0;
+	}
+	if ( *distance < 1.0f || level.time < st->crowdNextTime ) return;
+	st->crowdNextTime = level.time + 200;
+	VectorMA( ent->r.currentOrigin, *distance < 96.0f ? *distance : 96.0f, direction, end );
+	trap_Trace( &tr, ent->r.currentOrigin, ent->r.mins, ent->r.maxs, end,
+		ent->s.number, ent->clipmask );
+	if ( tr.fraction == 1.0f || tr.entityNum < 0 || tr.entityNum >= ENTITYNUM_WORLD
+		|| !( g_entities[tr.entityNum].r.contents & CONTENTS_BODY ) ) return;
+	if ( G_RtcwAiRequestYield( ent, &g_entities[tr.entityNum], direction ) ) return;
+	VectorSet( right, direction[1], -direction[0], 0.0f );
+	for ( i = 0; i < ARRAY_LEN( lengths ); i++ ) {
+		for ( j = 0; j < ARRAY_LEN( forwards ); j++ ) {
+			for ( side = -1; side <= 1; side += 2 ) {
+				VectorScale( direction, forwards[j], dir );
+				VectorMA( dir, side * ( j ? 0.707107f : 1.0f ), right, dir );
+				VectorMA( ent->r.currentOrigin, lengths[i], dir, candidate );
+				if ( !G_RtcwAiCrowdStepClear( ent, candidate ) ) continue;
+				VectorCopy( candidate, st->crowdAvoidGoal );
+				st->crowdAvoidUntil = level.time + 1600;
+				if ( trap_Cvar_VariableIntegerValue( "g_debugAAS" ) ) {
+					G_Printf( "RTCW crowd %s detours to %.0f %.0f %.0f\n",
+						ent->aiName ? ent->aiName : ent->classname, candidate[0], candidate[1], candidate[2] );
+				}
+				VectorCopy( dir, direction );
+				*distance = lengths[i];
+				return;
+			}
+		}
+	}
+}
 
 /* AAS supplies only the next steering point: gravity, steps, doors and entity
  * collisions remain owned by the shared actor physics. An unavailable hull
@@ -1897,6 +2177,7 @@ static int G_RtcwAiRouteDirection( gentity_t *ent, svRtcwAiState_t *st,
 	vec3_t goal, vec3_t direction, float *distance, const gentity_t *goalEnt ) {
 	vec3_t delta;
 	qboolean refresh;
+	qboolean marker = goalEnt && goalEnt->classname && !Q_stricmp( goalEnt->classname, "ai_marker" );
 
 	/* iortcw's AIFL_EXPLICIT_ROUTING applies only to authored ai_markers.
 	 * The shared step-slide mover still enforces all physical collision. */
@@ -1911,22 +2192,29 @@ static int G_RtcwAiRouteDirection( gentity_t *ent, svRtcwAiState_t *st,
 
 	VectorSubtract( goal, st->routeGoal, delta );
 	refresh = level.time >= st->routeNextTime || VectorLengthSquared( delta ) > 256.0f
+		|| marker != st->routeMarker
 		|| !VectorCompare( ent->r.mins, st->routeMins )
 		|| !VectorCompare( ent->r.maxs, st->routeMaxs );
 	VectorSubtract( ent->r.currentOrigin, st->routeOrigin, delta );
 	if ( VectorLengthSquared( delta ) > 4096.0f ) refresh = qtrue;
-	if ( st->routeValid ) {
+	if ( st->routeValid && !st->routeLocal ) {
 		VectorSubtract( st->route.waypoint, ent->r.currentOrigin, delta );
 		if ( VectorLengthSquared( delta ) < 256.0f ) refresh = qtrue;
 	}
 	if ( refresh ) {
 		int debugKey;
+		const rtcwAiCharDef_t *def = BG_RtcwGetAiCharDef( st->charId );
 		Com_Memset( &st->route, 0, sizeof( st->route ) );
 		st->route.world = -1;
+		st->routeMarker = marker;
+		/* Do not validate a temporary AAS crouch then stand into its ceiling. */
+		st->routeLocal = marker && def
+			&& ent->r.maxs[2] >= def->maxs[2] - ( st->scriptGoalCrouch || st->scriptMoveMode == 2 ? 16.0f : 0.0f )
+			&& G_RtcwAiLocalMarkerPath( ent, goal, st->route.waypoint );
 		// Ledge/jump reaches need launch-speed and landing control beyond our
 		// grounded step-slide mover; leave them to the Quake III bot mover.
 		// TFL_AIR permits ordinary dry areas; it does not enable air steering.
-		st->routeValid = trap_AAS_ActorRoute( -1, ent->r.currentOrigin, goal,
+		st->routeValid = st->routeLocal || trap_AAS_ActorRoute( -1, ent->r.currentOrigin, goal,
 			ent->r.mins, ent->r.maxs, TFL_WALK | TFL_CROUCH | TFL_AIR, &st->route );
 		st->routeNextTime = level.time + ( st->routeValid ? 200 : 500 );
 		VectorCopy( goal, st->routeGoal );
@@ -1935,19 +2223,19 @@ static int G_RtcwAiRouteDirection( gentity_t *ent, svRtcwAiState_t *st,
 		VectorCopy( ent->r.maxs, st->routeMaxs );
 		debugKey = ( st->route.world + 2 ) ^ ( st->route.startArea * 3 )
 			^ ( st->route.goalArea * 7 ) ^ ( st->route.reachability * 11 )
-			^ ( st->route.presenceType << 24 ) ^ ( st->routeValid << 28 );
+			^ ( st->route.presenceType << 24 ) ^ ( st->routeValid << 28 ) ^ ( st->routeLocal << 29 );
 		if ( level.time >= st->routeDebugTime && debugKey != st->routeDebugKey
 			&& trap_Cvar_VariableIntegerValue( "g_debugAAS" ) ) {
-			G_Printf( "RTCW AAS %s: world %d area %d -> %d reach %d type %d time %d status %d presence %d crouchZ %.0f at %.0f %.0f %.0f\n",
+			G_Printf( "RTCW AAS %s: world %d area %d -> %d reach %d type %d time %d status %d presence %d crouchZ %.0f at %.0f %.0f %.0f local %d\n",
 				ent->aiName ? ent->aiName : ent->classname, st->route.world, st->route.startArea,
 				st->route.goalArea, st->route.reachability, st->route.travelType, st->route.travelTime,
 				st->routeValid, st->route.presenceType, st->route.crouchMaxZ,
-				ent->r.currentOrigin[0], ent->r.currentOrigin[1], ent->r.currentOrigin[2] );
+				ent->r.currentOrigin[0], ent->r.currentOrigin[1], ent->r.currentOrigin[2], st->routeLocal );
 			st->routeDebugKey = debugKey;
 			st->routeDebugTime = level.time + 1000;
 		}
 	}
-	if ( st->route.world < 0 ) return -1;
+	if ( st->route.world < 0 && !st->routeLocal ) return -1;
 	if ( !st->routeValid ) {
 		VectorClear( direction );
 		*distance = 0.0f;
@@ -1956,10 +2244,12 @@ static int G_RtcwAiRouteDirection( gentity_t *ent, svRtcwAiState_t *st,
 	VectorSubtract( st->route.waypoint, ent->r.currentOrigin, direction );
 	direction[2] = 0.0f;
 	*distance = VectorNormalize( direction );
-	if ( st->route.presenceType == PRESENCE_CROUCH ) {
+	if ( st->routeLocal ) {
+		st->routeCrouchTime = 0;
+	} else if ( st->route.presenceType == PRESENCE_CROUCH ) {
 		st->routeCrouchTime = level.time;
 	}
-	return 1;
+	return st->routeLocal ? RTCW_ROUTE_LOCAL : 1;
 }
 
 /* Distance alone can report arrival through a wall or on another floor. Keep
@@ -3794,19 +4084,49 @@ static gentity_t *G_RtcwAiMovementFireTarget( gentity_t *ent, svRtcwAiState_t *s
 	return NULL;
 }
 
+static void G_RtcwAiCheckRelaxedSight( gentity_t *ent, svRtcwAiState_t *st, const svRtcwCharCache_t *cc ) {
+	int foundEnemy;
+
+	/* Perception precedes both temporary yielding and scripted movement, so a
+	 * newly seen enemy or its script can immediately cancel either activity. */
+	if ( st->brainState == AI_BRAIN_RELAXED && level.time >= st->nosightEndTime ) {
+		foundEnemy = G_RtcwAiFindBestEnemy( ent, st, 1350.0f );
+		if ( foundEnemy >= 0 ) G_RtcwAiWakeToCombat( ent, st, cc, foundEnemy, qtrue );
+	}
+}
+
+static qboolean G_RtcwAiRunYield( gentity_t *ent, svRtcwAiState_t *st,
+	const rtcwAiCharDef_t *def, const svRtcwCharCache_t *cc, float dt ) {
+	vec3_t direction;
+	float distance, speed;
+
+	if ( st->crowdYieldUntil <= level.time || !G_RtcwAiCanYield( ent, st ) ) {
+		st->crowdYieldUntil = 0;
+		return qfalse;
+	}
+	VectorSubtract( st->crowdYieldGoal, ent->r.currentOrigin, direction );
+	direction[2] = 0.0f;
+	distance = VectorNormalize( direction );
+	if ( distance < 4.0f || ( level.time >= st->crowdNextTime
+		&& !G_RtcwAiCrowdStepClear( ent, st->crowdYieldGoal ) ) ) {
+		st->crowdYieldUntil = 0;
+		return qfalse;
+	}
+	if ( level.time >= st->crowdNextTime ) st->crowdNextTime = level.time + 200;
+	if ( cc ) G_RtcwAiApplyLocomotionAnim( ent, st, cc, st->aiState, RTCW_AMOVE_WALK, 0 );
+	speed = G_RtcwAiGetActiveWalkSpeed( st, def, cc );
+	if ( dt > 0.001f && speed * dt > distance ) speed = distance / dt;
+	st->velocity[0] = direction[0] * speed;
+	st->velocity[1] = direction[1] * speed;
+	st->idealYaw = vectoyaw( direction );
+	G_RtcwAiTurnTowardYaw( ent, st->idealYaw, def->yawSpeed, dt );
+	return qtrue;
+}
+
 static qboolean G_RtcwRunScriptedOverride( gentity_t *ent, svRtcwAiState_t *st,
 	const rtcwAiCharDef_t *def, const svRtcwCharCache_t *cc, float dt )
 {
 	qboolean onGround = ( ent->s.groundEntityNum != ENTITYNUM_NONE );
-	int foundEnemy;
-
-	/* Allow relaxed scripted characters to spot or hear B.J. unless nosight is active */
-	if ( st->brainState == AI_BRAIN_RELAXED && level.time >= st->nosightEndTime ) {
-		foundEnemy = G_RtcwAiFindBestEnemy( ent, st, 1350.0f );
-		if ( foundEnemy >= 0 ) {
-			G_RtcwAiWakeToCombat( ent, st, cc, foundEnemy, qtrue );
-		}
-	}
 
 	/* 1. Active scripted marker locomotion (walktomarker / runtomarker / gotomarker) */
 	if ( ent->scriptStatus.scriptEventIndex >= 0
@@ -3834,6 +4154,11 @@ static qboolean G_RtcwRunScriptedOverride( gentity_t *ent, svRtcwAiState_t *st,
 			stopDistance = st->scriptGoalCast ? 64.0f : 0.0f;
 			if ( routeStatus > 0 && ( dist2d > 128.0f
 				|| !G_RtcwAiNearbyGoalClear( ent, st, goalOrigin, goal ) ) ) stopDistance = 0.0f;
+			if ( routeStatus > 0 && routeStatus != RTCW_ROUTE_EXPLICIT
+				&& onGround && !st->scriptGoalCast && goal->classname
+				&& !Q_stricmp( goal->classname, "ai_marker" ) ) {
+				G_RtcwAiAvoidMarkerBodies( ent, st, flatDir, &routeDistance );
+			}
 
 			if ( ( routeStatus < 0 && dist2d > 2.0f ) || ( routeStatus > 0 && routeDistance > 0.1f ) ) {
 				VectorCopy( flatDir, steer );
@@ -4030,18 +4355,25 @@ void G_RunRtcwAiCharacter( gentity_t *ent ) {
 		if ( level.time < st->knockbackEndTime ) {
 			ent->s.eFlags &= ~EF_FIRING;
 		}
+		if ( st->mountedGunEnt >= 0 || level.time < st->knockbackEndTime ) {
+			st->crowdYieldUntil = 0;
+			st->crowdAvoidUntil = 0;
+		}
 		if ( !( st->mountedGunEnt >= 0 && G_RtcwRunMountedGunBrain( ent, st, def, cc, dt ) )
-			&& level.time >= st->knockbackEndTime
-			&& !G_RtcwRunScriptedOverride( ent, st, def, cc, dt ) ) {
-			if ( st->charId == RTCW_AICHAR_LOPER && cc ) {
-				G_RtcwRunLoperBrain( ent, st, def, cc, dt );
-			} else if ( ( st->charId == RTCW_AICHAR_HELGA || st->charId == RTCW_AICHAR_HEINRICH ) && cc ) {
-				G_RtcwRunBossBrain( ent, st, def, cc, dt );
-			} else if ( ( st->charId == RTCW_AICHAR_ZOMBIE || st->charId == RTCW_AICHAR_WARZOMBIE
-				|| st->charId == RTCW_AICHAR_DARKKNIGHT || st->charId == RTCW_AICHAR_FEMZOMBIE ) && cc ) {
-				G_RtcwRunZombieBrain( ent, st, def, cc, dt );
-			} else if ( cc ) {
-				G_RtcwRunHumanBrain( ent, st, def, cc, dt );
+			&& level.time >= st->knockbackEndTime ) {
+			G_RtcwAiCheckRelaxedSight( ent, st, cc );
+			if ( !G_RtcwAiRunYield( ent, st, def, cc, dt )
+				&& !G_RtcwRunScriptedOverride( ent, st, def, cc, dt ) ) {
+				if ( st->charId == RTCW_AICHAR_LOPER && cc ) {
+					G_RtcwRunLoperBrain( ent, st, def, cc, dt );
+				} else if ( ( st->charId == RTCW_AICHAR_HELGA || st->charId == RTCW_AICHAR_HEINRICH ) && cc ) {
+					G_RtcwRunBossBrain( ent, st, def, cc, dt );
+				} else if ( ( st->charId == RTCW_AICHAR_ZOMBIE || st->charId == RTCW_AICHAR_WARZOMBIE
+					|| st->charId == RTCW_AICHAR_DARKKNIGHT || st->charId == RTCW_AICHAR_FEMZOMBIE ) && cc ) {
+					G_RtcwRunZombieBrain( ent, st, def, cc, dt );
+				} else if ( cc ) {
+					G_RtcwRunHumanBrain( ent, st, def, cc, dt );
+				}
 			}
 		}
 
@@ -4895,6 +5227,7 @@ static qboolean G_RtcwAiScriptMoveTo( gentity_t *ent, char *params, int moveMode
 		st->scriptGoalStepKey = stepKey;
 		st->scriptGoalEnt = goal->s.number;
 		st->routeNextTime = 0;
+		st->crowdAvoidUntil = 0;
 		st->scriptGoalProgressTime = level.time;
 		st->scriptGoalWarningTime = level.time;
 		VectorCopy( ent->r.currentOrigin, st->scriptGoalProgressOrigin );
@@ -4927,6 +5260,17 @@ static qboolean G_RtcwAiScriptMoveTo( gentity_t *ent, char *params, int moveMode
 	dz = (float)fabs( goal->r.currentOrigin[2] - ent->r.currentOrigin[2] );
 	dist2d = (float)sqrt( dx * dx + dy * dy );
 	reachDist = isCast ? 64.0f : ( noStop ? 32.0f : 8.0f );
+	/* Two 16u hulls stop 32.125u apart. A through-marker occupied by another
+	 * cast can be reached within that collision epsilon; wall/floor checks below
+	 * still apply, and precise stop markers keep their original 8u threshold. */
+	if ( !isCast && noStop && dist2d > reachDist && dist2d <= reachDist + 0.25f ) {
+		trace_t occupied;
+		trap_Trace( &occupied, goal->r.currentOrigin, ent->r.mins, ent->r.maxs,
+			goal->r.currentOrigin, ent->s.number, CONTENTS_BODY );
+		if ( occupied.entityNum >= 0 && occupied.entityNum < ENTITYNUM_WORLD
+			&& g_entities[occupied.entityNum].s.eType == ET_AI_CHARACTER
+			&& g_entities[occupied.entityNum].health > 0 ) reachDist += 0.25f;
+	}
 	routeStatus = G_RtcwAiRouteDirection( ent, st, goal->r.currentOrigin, routeDirection, &routeDistance, goal );
 	VectorSubtract( ent->r.currentOrigin, st->scriptGoalProgressOrigin, progress );
 	if ( VectorLengthSquared( progress ) >= 1024.0f ) {
@@ -4935,8 +5279,8 @@ static qboolean G_RtcwAiScriptMoveTo( gentity_t *ent, char *params, int moveMode
 	}
 
 	/* Detours can legitimately take much longer than 18 seconds. A stalled AAS
-	 * goal stays pending (doors or blockers can change); only the old no-AAS
-	 * marker fallback may abandon a goal after 18 seconds without movement. */
+	 * or validated local goal stays pending (doors or blockers can change).
+	 * Only the old no-AAS marker fallback may abandon a goal without movement. */
 	if ( !isCast && level.time - st->scriptGoalProgressTime > 18000
 		&& level.time - st->scriptGoalWarningTime > 18000 ) {
 		G_Printf( "RTCW AI %s: stalled reaching marker '%s' at %.0f %.0f %.0f, goal %.0f %.0f %.0f (%s)\n",
@@ -4944,7 +5288,8 @@ static qboolean G_RtcwAiScriptMoveTo( gentity_t *ent, char *params, int moveMode
 			ent->r.currentOrigin[0], ent->r.currentOrigin[1], ent->r.currentOrigin[2],
 			goal->r.currentOrigin[0], goal->r.currentOrigin[1], goal->r.currentOrigin[2],
 			routeStatus < 0 ? "no AAS fallback" :
-			( routeStatus == RTCW_ROUTE_EXPLICIT ? "explicit marker remains pending" : "AAS goal remains pending" ) );
+			( routeStatus == RTCW_ROUTE_EXPLICIT ? "explicit marker remains pending" :
+			( routeStatus == RTCW_ROUTE_LOCAL ? "local path remains pending" : "AAS goal remains pending" ) ) );
 		st->scriptGoalWarningTime = level.time;
 		if ( routeStatus < 0 ) {
 			st->scriptGoalEnt = -1;
