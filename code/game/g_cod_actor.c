@@ -15,9 +15,9 @@ static void G_CodActorMessage( gentity_t *player, const char *message ) {
 		va( "print \"/spawn cod_moody: %s\n\"", message ) );
 }
 
-/* The renderer owns the full xmodel parser. Reject missing/foreign headers
+/* The renderer owns the full xmodel/xanim parsers. Reject missing/foreign headers
  * here without publishing a model index or allocating an entity. */
-static qboolean G_CodActorHasModel( const char *path ) {
+static qboolean G_CodActorHasAsset( const char *path ) {
 	fileHandle_t file = 0;
 	byte version[2];
 	int length = trap_FS_FOpenFile( path, &file, FS_READ );
@@ -119,22 +119,28 @@ qboolean G_CodActorSpawnCommand( gentity_t *player, const char *name ) {
 	}
 	if ( trap_Argc() < 2 || trap_Argc() > 3
 		|| ( trap_Argc() == 3 && Q_stricmp( stage, "bare" ) && Q_stricmp( stage, "head" )
-			&& Q_stricmp( stage, "equipped" ) ) ) {
-		G_CodActorMessage( player, "usage: /spawn cod_moody [bare|head|equipped]" );
+			&& Q_stricmp( stage, "equipped" ) && Q_stricmp( stage, "idle" ) ) ) {
+		G_CodActorMessage( player, "usage: /spawn cod_moody [bare|head|equipped|idle]" );
 		return qtrue;
 	}
 	if ( !Q_stricmp( stage, "head" ) ) {
 		appearance = COD_ACTOR_HEAD;
 	} else if ( !Q_stricmp( stage, "equipped" ) ) {
 		appearance = COD_ACTOR_EQUIPPED;
+	} else if ( !Q_stricmp( stage, "idle" ) ) {
+		appearance = COD_ACTOR_IDLE;
 	}
 	modelCount = appearance == COD_ACTOR_BARE ? 1 : ( appearance == COD_ACTOR_HEAD ? 2 : 4 );
 	for ( i = 0; i < modelCount; i++ ) {
-		if ( !G_CodActorHasModel( codActorModels[i] ) ) {
+		if ( !G_CodActorHasAsset( codActorModels[i] ) ) {
 			G_CodActorMessage( player, va( "CoD v14 model '%s' is missing or unsupported in the mounted files.",
 				codActorModels[i] ) );
 			return qtrue;
 		}
+	}
+	if ( appearance == COD_ACTOR_IDLE && !G_CodActorHasAsset( COD_ACTOR_IDLE_CLIP ) ) {
+		G_CodActorMessage( player, "CoD v14 Training breathing idle clip is missing or unsupported in the mounted files." );
+		return qtrue;
 	}
 	if ( !G_CodActorPlacement( player, origin, angles ) ) {
 		return qtrue;
@@ -170,8 +176,9 @@ qboolean G_CodActorSpawnCommand( gentity_t *player, const char *name ) {
 	G_SetOrigin( actor, origin );
 	G_SetAngle( actor, angles );
 	trap_LinkEntity( actor );
-	G_CodActorMessage( player, va( "spawned %s in bind pose at (%.1f %.1f %.1f); no AI or campaign scripts.",
-		appearance == COD_ACTOR_EQUIPPED ? "equipped body and head" :
-		( appearance == COD_ACTOR_HEAD ? "body and head" : "bare body" ), origin[0], origin[1], origin[2] ) );
+	G_CodActorMessage( player, va( "spawned %s %s at (%.1f %.1f %.1f); no AI or campaign scripts.",
+		appearance >= COD_ACTOR_EQUIPPED ? "equipped body and head" :
+		( appearance == COD_ACTOR_HEAD ? "body and head" : "bare body" ),
+		appearance == COD_ACTOR_IDLE ? "with Training breathing idle" : "in bind pose", origin[0], origin[1], origin[2] ) );
 	return qtrue;
 }
