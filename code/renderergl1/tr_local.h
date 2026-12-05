@@ -1436,6 +1436,8 @@ void RB_MDRSurfaceAnim( mdrSurface_t *surface );
 void R_MDSAddAnimSurfaces( trRefEntity_t *ent );
 void RB_MDSSurfaceAnim( mdsSurface_t *surface );
 void R_XModelAddSurfaces( trRefEntity_t *ent );
+qhandle_t RE_RegisterModelAnimation( qhandle_t baseHandle, const char *clipName, refAnimationInfo_t *info );
+void R_XModelEntityBounds( const xmodel_t *model, const refEntity_t *entity, vec3_t mins, vec3_t maxs, float *radius );
 void RB_XModelSurface( xmodelRenderSurface_t *surface );
 qboolean R_LoadIQM (model_t *mod, void *buffer, int filesize, const char *name );
 void R_AddIQMSurfaces( trRefEntity_t *ent );

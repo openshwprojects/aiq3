@@ -457,6 +457,9 @@ typedef struct {
 static consoleCommand_t	commands[] = {
 	{ "testgun", CG_TestGun_f },
 	{ "testmodel", CG_TestModel_f },
+	{ "viewmodel", CG_TestModel_f },
+	{ "testanim", CG_TestAnim_f },
+	{ "viewanim", CG_TestAnim_f },
 	{ "codmodelstats", CG_CoDModelStats_f },
 	{ "nextframe", CG_TestModelNextFrame_f },
 	{ "prevframe", CG_TestModelPrevFrame_f },

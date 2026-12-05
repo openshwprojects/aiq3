@@ -1,13 +1,14 @@
 /*
  * CoD1 v14 native XModel reader shared by GL1 and GL2.
  * Format fields verified against installed retail assets and documented in
- * media/part069 and part072. Hierarchy and vertex influences are retained;
- * the current renderer uses cached bind geometry. XAnim and model collision
- * are separate formats and are not imported here.
+ * media/part069, part072 and part074. Hierarchy and vertex influences are
+ * retained for bind-pose rendering and native XAnim instance skinning.
+ * Model collision remains separate and is not imported here.
  */
 #include "tr_common.h"
 #include "../qcommon/qfiles.h"
 #include "tr_xmodel.h"
+#include "tr_xanim.h"
 #include <float.h>
 
 typedef struct {
@@ -407,6 +408,8 @@ qboolean R_XModelSkinSurface( const xmodel_t *model,
 		const xmodelVertex_t *bind = &surface->verts[i];
 		const xmodelVertexWeights_t *range = &surface->vertexWeights[i];
 		vec3_t xyz = { 0, 0, 0 }, normal = { 0, 0, 0 }, tangent = { 0, 0, 0 };
+		vec3_t dominantNormal = { 0, 0, 0 }, dominantTangent = { 0, 0, 0 };
+		float dominantWeight = -1, length;
 		if ( range->firstWeight < 0 || range->numWeights < 1 || range->numWeights > XMODEL_MAX_INFLUENCES ||
 			range->firstWeight > surface->numWeights - range->numWeights ) return qfalse;
 		for ( j = 0; j < range->numWeights; j++ ) {
@@ -423,12 +426,34 @@ qboolean R_XModelSkinSurface( const xmodel_t *model,
 			 * each secondary bone's local normal and GL2 tangent. */
 			for ( k = 0; k < 3; k++ ) local[k] = DotProduct( bind->normal, rest->axis[k] );
 			XModel_Rotate( pose, local, world ); VectorMA( normal, w->weight, world, normal );
+			if ( w->weight > dominantWeight ) VectorCopy( world, dominantNormal );
 			for ( k = 0; k < 3; k++ ) local[k] = DotProduct( bind->tangent, rest->axis[k] );
 			XModel_Rotate( pose, local, world ); VectorMA( tangent, w->weight, world, tangent );
+			if ( w->weight > dominantWeight ) {
+				VectorCopy( world, dominantTangent );
+				dominantWeight = w->weight;
+			}
 		}
-		if ( !XModel_PositionValid( xyz ) || VectorNormalize( normal ) < 0.000001f ) return qfalse;
+		if ( !XModel_PositionValid( xyz ) ) return qfalse;
+		length = VectorNormalize( normal );
+		if ( !XModel_Finite( length ) ) return qfalse;
+		if ( length < 0.000001f ) {
+			/* Opposing valid influences can cancel a direction, while their
+			 * animated position remains valid. Keep it inside the posed bounds. */
+			VectorCopy( dominantNormal, normal );
+			length = VectorNormalize( normal );
+			if ( dominantWeight <= 0 || !XModel_Finite( length ) || length < 0.000001f ) return qfalse;
+		}
 		VectorMA( tangent, -DotProduct( tangent, normal ), normal, tangent );
-		VectorNormalize( tangent );
+		length = VectorNormalize( tangent );
+		if ( !XModel_Finite( length ) ) return qfalse;
+		if ( length < 0.000001f ) {
+			VectorCopy( dominantTangent, tangent );
+			VectorMA( tangent, -DotProduct( tangent, normal ), normal, tangent );
+			length = VectorNormalize( tangent );
+			if ( !XModel_Finite( length ) ) return qfalse;
+			if ( length < 0.000001f ) PerpendicularVector( tangent, normal );
+		}
 		out[i] = *bind;
 		VectorCopy( xyz, out[i].xyz ); VectorCopy( normal, out[i].normal );
 		VectorCopy( tangent, out[i].tangent );
@@ -436,29 +461,36 @@ qboolean R_XModelSkinSurface( const xmodel_t *model,
 	return qtrue;
 }
 
-int R_XModelGetBoneTag( orientation_t *outTag, const xmodel_t *model,
-	int startIndex, const char *name ) {
+int R_XModelGetPoseBoneTag( orientation_t *outTag, const xmodel_t *model,
+	const orientation_t *pose, int startIndex, const char *name ) {
 	int i;
 	if ( !outTag ) return -1;
 	VectorClear( outTag->origin ); AxisClear( outTag->axis );
 	if ( !model || !model->bones || !name || !name[0] || startIndex < 0 ) return -1;
 	for ( i = startIndex; i < model->numBones; i++ ) {
 		if ( !Q_stricmp( model->bones[i].name, name ) ) {
-			*outTag = model->bones[i].bindPose;
+			if ( pose && !XModel_PoseValid( &pose[i] ) ) return -1;
+			*outTag = pose ? pose[i] : model->bones[i].bindPose;
 			return i;
 		}
 	}
 	return -1;
 }
 
-int R_XModelBuildBoneLines( const xmodel_t *model, vec3_t *points, int capacity ) {
+int R_XModelGetBoneTag( orientation_t *outTag, const xmodel_t *model,
+	int startIndex, const char *name ) {
+	return R_XModelGetPoseBoneTag( outTag, model, NULL, startIndex, name );
+}
+
+int R_XModelBuildPoseBoneLines( const xmodel_t *model, const orientation_t *pose,
+	vec3_t *points, int capacity ) {
 	int i, count = 0;
 	if ( !model || !model->bones || !points || capacity < 0 ||
 		model->numBones < 1 || model->numBones > XMODEL_MAX_BONES ) return 0;
 	for ( i = 0; i < model->numBones; i++ ) {
 		const xmodelBone_t *bone = &model->bones[i];
 		if ( bone->parent < -1 || bone->parent >= i ||
-			!XModel_PositionValid( bone->bindPose.origin ) ) return 0;
+			!XModel_PositionValid( pose ? pose[i].origin : bone->bindPose.origin ) ) return 0;
 		if ( bone->parent >= 0 ) count += 2;
 	}
 	if ( capacity < count ) return 0;
@@ -466,12 +498,141 @@ int R_XModelBuildBoneLines( const xmodel_t *model, vec3_t *points, int capacity 
 	for ( i = 0; i < model->numBones; i++ ) {
 		const xmodelBone_t *bone = &model->bones[i];
 		if ( bone->parent < 0 ) continue;
-		VectorCopy( model->bones[bone->parent].bindPose.origin, points[count] );
+		VectorCopy( pose ? pose[bone->parent].origin : model->bones[bone->parent].bindPose.origin, points[count] );
 		count++;
-		VectorCopy( bone->bindPose.origin, points[count] );
+		VectorCopy( pose ? pose[i].origin : bone->bindPose.origin, points[count] );
 		count++;
 	}
 	return count;
+}
+
+int R_XModelBuildBoneLines( const xmodel_t *model, vec3_t *points, int capacity ) {
+	return R_XModelBuildPoseBoneLines( model, NULL, points, capacity );
+}
+
+qboolean R_XModelPoseBounds( const xmodel_t *model, const orientation_t *pose,
+	int numPoses, vec3_t mins, vec3_t maxs, float *radius ) {
+	vec3_t low, high;
+	float radiusSquared = 0;
+	int s, i, j;
+	if ( !model || !mins || !maxs || !radius || !model->surfaces ||
+		model->numSurfaces < 1 || model->numSurfaces > XMODEL_MAX_SURFACES ) return qfalse;
+	if ( !pose ) {
+		VectorCopy( model->bounds[0], mins ); VectorCopy( model->bounds[1], maxs );
+		*radius = model->radius;
+		return qtrue;
+	}
+	if ( !model->bones || model->numBones < 1 || model->numBones > XMODEL_MAX_BONES ||
+		numPoses < model->numBones ) return qfalse;
+	for ( i = 0; i < model->numBones; i++ ) if ( !XModel_PoseValid( &pose[i] ) ) return qfalse;
+	ClearBounds( low, high );
+	for ( s = 0; s < model->numSurfaces; s++ ) {
+		const xmodelRenderSurface_t *surface = &model->surfaces[s];
+		if ( surface->numVerts < 1 || surface->numVerts >= SHADER_MAX_VERTEXES ||
+			!surface->vertexWeights || !surface->influences ) return qfalse;
+		for ( i = 0; i < surface->numVerts; i++ ) {
+			const xmodelVertexWeights_t *range = &surface->vertexWeights[i];
+			vec3_t position = { 0, 0, 0 };
+			float squared;
+			if ( range->numWeights < 1 || range->numWeights > XMODEL_MAX_INFLUENCES ||
+				range->firstWeight < 0 || range->firstWeight > surface->numWeights - range->numWeights ) return qfalse;
+			for ( j = 0; j < range->numWeights; j++ ) {
+				const xmodelInfluence_t *weight = &surface->influences[range->firstWeight + j];
+				vec3_t point;
+				if ( weight->boneIndex < 0 || weight->boneIndex >= model->numBones ||
+					!XModel_Finite( weight->weight ) || weight->weight < 0 || weight->weight > 1 ) return qfalse;
+				XModel_Transform( &pose[weight->boneIndex], weight->offset, point );
+				VectorMA( position, weight->weight, point, position );
+			}
+			if ( !XModel_PositionValid( position ) ) return qfalse;
+			AddPointToBounds( position, low, high );
+			squared = DotProduct( position, position );
+			if ( squared > radiusSquared ) radiusSquared = squared;
+		}
+	}
+	VectorCopy( low, mins ); VectorCopy( high, maxs );
+	*radius = sqrtf( radiusSquared );
+	return qtrue;
+}
+
+qboolean R_XModelAnimationInfo( const xmodel_t *model, refAnimationInfo_t *info ) {
+	if ( !info ) return qfalse;
+	memset( info, 0, sizeof( *info ) );
+	if ( !model || !model->animation ) return qfalse;
+	*info = model->animation->info;
+	return qtrue;
+}
+
+qboolean R_XModelAnimationMatches( const xmodel_t *model, const xmodel_t *base,
+	const char *clip ) {
+	char name[MAX_QPATH];
+	if ( !model || !model->animation || !base || !R_XAnimNormalizeName( clip, name ) ) return qfalse;
+	if ( base->baseModel ) base = base->baseModel;
+	return model->baseModel == base && !Q_stricmp( model->animationName, name );
+}
+
+xmodel_t *R_XModelBindAnimation( const xmodel_t *base, const char *clip,
+	refAnimationInfo_t *info ) {
+	char name[MAX_QPATH];
+	int mapping[XMODEL_MAX_BONES], i, matched = 0;
+	xanim_t *animation;
+	xmodel_t *model;
+	if ( info ) memset( info, 0, sizeof( *info ) );
+	if ( !base || !info || !R_XAnimNormalizeName( clip, name ) ) return NULL;
+	if ( base->baseModel ) base = base->baseModel;
+	if ( !base->bones || base->numBones < 1 || base->numBones > XMODEL_MAX_BONES ) return NULL;
+	animation = R_LoadXAnim( name );
+	if ( !animation ) return NULL;
+	for ( i = 0; i < base->numBones; i++ ) {
+		mapping[i] = R_XAnimFindBone( animation, base->bones[i].name );
+		if ( mapping[i] >= 0 ) matched++;
+	}
+	if ( !matched ) {
+		ri.Printf( PRINT_WARNING, "XModel: animation '%s' has no matching model bones\n", name );
+		R_FreeXAnim( animation );
+		return NULL;
+	}
+	/* Clip parsing and binding are complete before committing permanent hunk
+	 * memory. The variant owns only its binding, never another geometry copy. */
+	model = ri.Hunk_Alloc( sizeof( *model ) + base->numBones * sizeof( int ), h_low );
+	*model = *base;
+	model->baseModel = base;
+	model->animation = R_XAnimRetain( animation );
+	model->animationBoneMap = (int *)( model + 1 );
+	memcpy( model->animationBoneMap, mapping, base->numBones * sizeof( int ) );
+	Q_strncpyz( model->animationName, name, sizeof( model->animationName ) );
+	model->dataSize = sizeof( *model ) + base->numBones * sizeof( int ) + animation->dataSize;
+	*info = animation->info;
+	R_FreeXAnim( animation );
+	return model;
+}
+
+qboolean R_XModelSamplePose( const xmodel_t *model, int frame, int oldframe,
+	float backlerp, orientation_t *out, int capacity ) {
+	orientation_t sampled[XMODEL_MAX_BONES];
+	int i, j;
+	if ( !model || !model->bones || !out || model->numBones < 1 ||
+		model->numBones > XMODEL_MAX_BONES || capacity < model->numBones ||
+		!XModel_Finite( backlerp ) ) return qfalse;
+	if ( model->animation && !model->animationBoneMap ) return qfalse;
+	backlerp = Com_Clamp( 0, 1, backlerp );
+	for ( i = 0; i < model->numBones; i++ ) {
+		const xmodelBone_t *bone = &model->bones[i];
+		orientation_t local = bone->localPose;
+		if ( bone->parent < -1 || bone->parent >= i ) return qfalse;
+		if ( model->animation && model->animationBoneMap[i] >= 0 &&
+			!R_XAnimSampleLocal( model->animation, model->animationBoneMap[i],
+				frame, oldframe, backlerp, &local ) ) return qfalse;
+		if ( bone->parent < 0 ) sampled[i] = local;
+		else {
+			const orientation_t *parent = &sampled[bone->parent];
+			XModel_Transform( parent, local.origin, sampled[i].origin );
+			for ( j = 0; j < 3; j++ ) XModel_Rotate( parent, local.axis[j], sampled[i].axis[j] );
+		}
+		if ( !XModel_PoseValid( &sampled[i] ) ) return qfalse;
+	}
+	memcpy( out, sampled, model->numBones * sizeof( *out ) );
+	return qtrue;
 }
 
 xmodel_t *R_LoadXModel( const char *name, int surfaceType,

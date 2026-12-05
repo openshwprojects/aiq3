@@ -537,6 +537,8 @@ intptr_t CL_CgameSystemCalls( intptr_t *args ) {
 		return 0; 
 	case CG_R_REGISTERMODEL:
 		return re.RegisterModel( VMA(1) );
+	case CG_R_REGISTERMODELANIMATION:
+		return re.RegisterModelAnimation( args[1], VMA(2), VMA(3) );
 	case CG_R_REGISTERSKIN:
 		return re.RegisterSkin( VMA(1) );
 	case CG_R_REGISTERSHADER:
@@ -1083,6 +1085,5 @@ void CL_SetCGameTime( void ) {
 	}
 
 }
-
 
 

@@ -242,6 +242,11 @@ qhandle_t trap_R_RegisterModel( const char *name ) {
 	return syscall( CG_R_REGISTERMODEL, name );
 }
 
+qhandle_t trap_R_RegisterModelAnimation( qhandle_t baseModel, const char *clip,
+	refAnimationInfo_t *info ) {
+	return syscall( CG_R_REGISTERMODELANIMATION, baseModel, clip, info );
+}
+
 qhandle_t trap_R_RegisterSkin( const char *name ) {
 	return syscall( CG_R_REGISTERSKIN, name );
 }

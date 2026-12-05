@@ -931,6 +931,7 @@ static void RB_ShowXModelBones( const drawSurfsCommand_t *cmd ) {
 		const drawSurf_t *surface = &cmd->drawSurfs[i];
 		trRefEntity_t *entity;
 		model_t *model;
+		orientation_t pose[XMODEL_MAX_BONES];
 		orientationr_t orientation;
 		viewParms_t projection;
 		if ( *surface->surface != SF_XMODEL ) continue;
@@ -943,7 +944,13 @@ static void RB_ShowXModelBones( const drawSurfsCommand_t *cmd ) {
 		entity = &backEnd.refdef.entities[entityNum];
 		model = R_GetModelByHandle( entity->e.hModel );
 		if ( model->type != MOD_XMODEL ) continue;
-		count = R_XModelBuildBoneLines( model->modelData, points, ARRAY_LEN( points ) );
+		if ( ((const xmodel_t *)model->modelData)->animation &&
+			R_XModelSamplePose( model->modelData, entity->e.frame, entity->e.oldframe,
+				entity->e.backlerp, pose, ARRAY_LEN( pose ) ) ) {
+			count = R_XModelBuildPoseBoneLines( model->modelData, pose, points, ARRAY_LEN( points ) );
+		} else {
+			count = R_XModelBuildBoneLines( model->modelData, points, ARRAY_LEN( points ) );
+		}
 		if ( !count ) continue;
 		if ( !drawing ) {
 			/* Immediate lines use no texture/client arrays; retain their state. */

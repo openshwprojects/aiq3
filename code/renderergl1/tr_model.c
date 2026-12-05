@@ -299,6 +299,44 @@ optimization to prevent disk rescanning if they are
 asked for again.
 ====================
 */
+qhandle_t RE_RegisterModelAnimation( qhandle_t baseHandle, const char *clipName, refAnimationInfo_t *info ) {
+	model_t *base, *mod;
+	xmodel_t *animated;
+	int i;
+
+	if ( info ) memset( info, 0, sizeof( *info ) );
+	if ( !info || !clipName || !clipName[0] || baseHandle < 1 || baseHandle >= tr.numModels ) return 0;
+	base = R_GetModelByHandle( baseHandle );
+	if ( !base || base->type != MOD_XMODEL || !base->modelData ) return 0;
+	for ( i = 1; i < tr.numModels; i++ ) {
+		mod = tr.models[i];
+		if ( mod->type == MOD_XMODEL &&
+			R_XModelAnimationMatches( mod->modelData, base->modelData, clipName ) ) {
+			R_XModelAnimationInfo( mod->modelData, info );
+			return mod->index;
+		}
+	}
+	if ( tr.numModels >= MAX_MOD_KNOWN ) return 0;
+	R_IssuePendingRenderCommands();
+	animated = R_XModelBindAnimation( base->modelData, clipName, info );
+	if ( !animated ) {
+		if ( info ) memset( info, 0, sizeof( *info ) );
+		return 0;
+	}
+	mod = R_AllocModel();
+	if ( !mod ) {
+		if ( info ) memset( info, 0, sizeof( *info ) );
+		return 0;
+	}
+	/* Diagnostic only: ordinary name registration excludes animation variants. */
+	Com_sprintf( mod->name, sizeof( mod->name ), "%s@%s", base->name, animated->animationName );
+	mod->type = MOD_XMODEL;
+	mod->modelData = animated;
+	mod->dataSize = animated->dataSize;
+	mod->numLods = 1;
+	return mod->index;
+}
+
 qhandle_t RE_RegisterModel( const char *name ) {
 	model_t		*mod;
 	qhandle_t	hModel;
@@ -324,6 +362,7 @@ qhandle_t RE_RegisterModel( const char *name ) {
 	//
 	for ( hModel = 1 ; hModel < tr.numModels; hModel++ ) {
 		mod = tr.models[hModel];
+		if ( mod->type == MOD_XMODEL && ((const xmodel_t *)mod->modelData)->animation ) continue;
 		if ( !strcmp( mod->name, name ) ) {
 			if( mod->type == MOD_BAD ) {
 				return 0;
@@ -1097,9 +1136,13 @@ int R_LerpTag( orientation_t *tag, qhandle_t handle, int startFrame, int endFram
 					startFrame, endFrame, frac, tagName );
 		}
 		else if( model->type == MOD_XMODEL ) {
-			/* XModel currently exposes its retained bind pose, not XAnim frames. */
-			return R_XModelGetBoneTag( tag, (const xmodel_t *)model->modelData,
-					0, tagName ) >= 0 ? qtrue : qfalse;
+			const xmodel_t *xmodel = model->modelData;
+			orientation_t pose[XMODEL_MAX_BONES];
+			if ( xmodel->animation && R_XModelSamplePose( xmodel, endFrame, startFrame,
+				1.0f - frac, pose, ARRAY_LEN( pose ) ) ) {
+				return R_XModelGetPoseBoneTag( tag, xmodel, pose, 0, tagName ) >= 0 ? qtrue : qfalse;
+			}
+			return R_XModelGetBoneTag( tag, xmodel, 0, tagName ) >= 0 ? qtrue : qfalse;
 		}
 		else if( model->type == MOD_IQM ) {
 			return R_IQMLerpTag( tag, model->modelData,
@@ -1149,8 +1192,13 @@ int R_LerpTagEntity( orientation_t *tag, const refEntity_t *refent,
 			startIndex, refent, tagName );
 	}
 	if ( model && model->type == MOD_XMODEL ) {
-		return R_XModelGetBoneTag( tag, (const xmodel_t *)model->modelData,
-			startIndex, tagName );
+		const xmodel_t *xmodel = model->modelData;
+		orientation_t pose[XMODEL_MAX_BONES];
+		if ( xmodel->animation && R_XModelSamplePose( xmodel, refent->frame, refent->oldframe,
+			refent->backlerp, pose, ARRAY_LEN( pose ) ) ) {
+			return R_XModelGetPoseBoneTag( tag, xmodel, pose, startIndex, tagName );
+		}
+		return R_XModelGetBoneTag( tag, xmodel, startIndex, tagName );
 	}
 	return R_LerpTag( tag, refent->hModel, refent->oldframe, refent->frame,
 		1.0f - refent->backlerp, tagName ) ? 0 : -1;
@@ -1196,6 +1244,13 @@ void R_ModelBounds( qhandle_t handle, vec3_t mins, vec3_t maxs ) {
 		return;
 	} else if (model->type == MOD_XMODEL) {
 		const xmodel_t *xmodel = model->modelData;
+		if ( xmodel->animation ) {
+			refEntity_t firstFrame;
+			float radius;
+			memset( &firstFrame, 0, sizeof( firstFrame ) );
+			R_XModelEntityBounds( xmodel, &firstFrame, mins, maxs, &radius );
+			return;
+		}
 		VectorCopy( xmodel->bounds[0], mins );
 		VectorCopy( xmodel->bounds[1], maxs );
 		return;

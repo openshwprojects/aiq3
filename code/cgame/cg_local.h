@@ -541,6 +541,16 @@ typedef struct {
 	vec3_t		src;
 	float		radius;
 } cameraShake_t;
+
+typedef struct {
+	char clip[MAX_QPATH];
+	qhandle_t baseModel, model;
+	refAnimationInfo_t info;
+	float sample, speed;
+	int lastTime;
+	int loopMode; /* -1 follows the clip, 0 once, 1 loop. */
+	qboolean paused;
+} cgTestAnimation_t;
  
 typedef struct {
 	int			clientFrame;		// incremented each frame
@@ -759,6 +769,7 @@ typedef struct {
 	refEntity_t		testModelEntity;
 	char			testModelName[MAX_QPATH];
 	qboolean		testGun;
+	cgTestAnimation_t testAnimation;
 
 } cg_t;
 
@@ -1422,6 +1433,7 @@ void CG_BuildSpectatorString( void );
 //
 void CG_TestModel_f (void);
 void CG_TestGun_f (void);
+void CG_TestAnim_f( void );
 void CG_TestModelNextFrame_f (void);
 void CG_TestModelPrevFrame_f (void);
 void CG_TestModelNextSkin_f (void);
@@ -1803,6 +1815,8 @@ void		trap_R_LoadWorldMap( const char *mapname );
 // all media should be registered during level startup to prevent
 // hitches during gameplay
 qhandle_t	trap_R_RegisterModel( const char *name );			// returns rgb axis if not found
+qhandle_t trap_R_RegisterModelAnimation( qhandle_t baseModel, const char *clip,
+	refAnimationInfo_t *info );
 qhandle_t	trap_R_RegisterSkin( const char *name );			// returns all white if not found
 qhandle_t	trap_R_RegisterShader( const char *name );			// returns all white if not found
 qhandle_t	trap_R_RegisterShaderNoMip( const char *name );			// returns all white if not found
@@ -1927,5 +1941,4 @@ void	CG_ParticleMisc (qhandle_t pshader, vec3_t origin, int size, int duration, 
 void	CG_ParticleExplosion (char *animStr, vec3_t origin, vec3_t vel, int duration, int sizeStart, int sizeEnd);
 extern qboolean		initparticles;
 int CG_NewParticleArea ( int num );
-
 

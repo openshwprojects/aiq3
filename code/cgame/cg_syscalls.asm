@@ -93,6 +93,7 @@ equ trap_FS_Seek			-90
 equ trap_FS_GetOriginPath	-91
 equ trap_R_LerpTagEntity	-92
 equ trap_S_GetVoiceAmplitude	-93
+equ trap_R_RegisterModelAnimation	-94
 
 equ	memset						-101
 equ	memcpy						-102
@@ -106,4 +107,3 @@ equ	ceil						-109
 equ	testPrintInt				-110
 equ	testPrintFloat				-111
 equ acos						-112
-

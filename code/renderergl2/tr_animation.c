@@ -749,10 +749,21 @@ void RB_MDSSurfaceAnim( mdsSurface_t *surface ) {
 }
 
 
-/* CoD rigid models own float geometry, independent of MD3/MDS animation. */
-static int R_XModelFogNum( const xmodel_t *model, trRefEntity_t *ent ) {
+/* A pose belongs to the submitted instance, never to the shared source mesh. */
+void R_XModelEntityBounds( const xmodel_t *model, const refEntity_t *entity,
+	vec3_t mins, vec3_t maxs, float *radius ) {
+	orientation_t pose[XMODEL_MAX_BONES];
+	if ( model->animation &&
+		R_XModelSamplePose( model, entity->frame, entity->oldframe, entity->backlerp, pose, ARRAY_LEN( pose ) ) &&
+		R_XModelPoseBounds( model, pose, model->numBones, mins, maxs, radius ) ) return;
+	VectorCopy( model->bounds[0], mins );
+	VectorCopy( model->bounds[1], maxs );
+	*radius = model->radius;
+}
+
+/* Static models retain cached float geometry; animated variants share it. */
+static int R_XModelFogNum( float radius, trRefEntity_t *ent ) {
 	int i, j;
-	float radius = model->radius;
 	if ( tr.refdef.rdflags & RDF_NOWORLDMODEL ) return 0;
 	if ( ent->e.nonNormalizedAxes ) {
 		float scale = 0;
@@ -778,13 +789,21 @@ static int R_XModelFogNum( const xmodel_t *model, trRefEntity_t *ent ) {
 
 void R_XModelAddSurfaces( trRefEntity_t *ent ) {
 	xmodel_t *model = tr.currentModel->modelData;
+	vec3_t mins, maxs;
+	float radius;
 	qboolean personalModel;
 	int i, fogNum;
 	int cubemapIndex;
-	if ( !model || R_CullLocalBox( model->bounds ) == CULL_OUT ) return;
+	if ( !model ) return;
+	R_XModelEntityBounds( model, &ent->e, mins, maxs, &radius );
+	{
+		vec3_t bounds[2];
+		VectorCopy( mins, bounds[0] ); VectorCopy( maxs, bounds[1] );
+		if ( R_CullLocalBox( bounds ) == CULL_OUT ) return;
+	}
 	personalModel = ( ent->e.renderfx & RF_THIRD_PERSON ) && !( tr.viewParms.isPortal || ( tr.viewParms.flags & ( VPF_SHADOWMAP | VPF_DEPTHSHADOW ) ) );
 	if ( !personalModel || r_shadows->integer > 1 ) R_SetupEntityLighting( &tr.refdef, ent );
-	fogNum = R_XModelFogNum( model, ent );
+	fogNum = R_XModelFogNum( radius, ent );
 	cubemapIndex = R_CubemapForPoint( ent->e.origin );
 	for ( i = 0; i < model->numSurfaces; i++ ) {
 		xmodelRenderSurface_t *surface = &model->surfaces[i];
@@ -806,7 +825,19 @@ void R_XModelAddSurfaces( trRefEntity_t *ent ) {
 }
 
 void RB_XModelSurface( xmodelRenderSurface_t *surface ) {
+	/* Backend-only scratch; queued surfaces and base-model vertices stay immutable. */
+	static orientation_t pose[XMODEL_MAX_BONES];
+	static xmodelVertex_t skinned[SHADER_MAX_VERTEXES];
+	const xmodelVertex_t *vertices = surface->verts;
+	model_t *registered = R_GetModelByHandle( backEnd.currentEntity->e.hModel );
+	const xmodel_t *model = registered->type == MOD_XMODEL ? registered->modelData : NULL;
 	int i, baseVertex;
+	if ( model && model->animation &&
+		R_XModelSamplePose( model, backEnd.currentEntity->e.frame, backEnd.currentEntity->e.oldframe,
+			backEnd.currentEntity->e.backlerp, pose, ARRAY_LEN( pose ) ) &&
+		R_XModelSkinSurface( model, surface, pose, model->numBones, skinned, ARRAY_LEN( skinned ) ) ) {
+		vertices = skinned;
+	}
 	RB_CheckVao( tess.vao );
 	RB_CHECKOVERFLOW( surface->numVerts, surface->numIndexes );
 	baseVertex = tess.numVertexes;
@@ -814,17 +845,21 @@ void RB_XModelSurface( xmodelRenderSurface_t *surface ) {
 		tess.indexes[tess.numIndexes + i] = baseVertex + surface->indexes[i];
 	}
 	for ( i = 0; i < surface->numVerts; i++ ) {
-		xmodelVertex_t *v = &surface->verts[i];
+		const xmodelVertex_t *v = &vertices[i];
+		vec3_t normal;
+		vec4_t tangent;
+		VectorCopy( v->normal, normal );
+		Vector4Copy( v->tangent, tangent );
 		VectorCopy( v->xyz, tess.xyz[baseVertex + i] );
 		tess.xyz[baseVertex + i][3] = 1;
-		R_VaoPackNormal( tess.normal[baseVertex + i], v->normal );
-		R_VaoPackTangent( tess.tangent[baseVertex + i], v->tangent );
+		R_VaoPackNormal( tess.normal[baseVertex + i], normal );
+		R_VaoPackTangent( tess.tangent[baseVertex + i], tangent );
 		tess.texCoords[baseVertex + i][0] = v->st[0];
 		tess.texCoords[baseVertex + i][1] = v->st[1];
 		tess.lightCoords[baseVertex + i][0] = tess.lightCoords[baseVertex + i][1] = 0;
 		tess.color[baseVertex + i][0] = tess.color[baseVertex + i][1] =
 			tess.color[baseVertex + i][2] = tess.color[baseVertex + i][3] = 65535;
-		R_VaoPackNormal( tess.lightdir[baseVertex + i], v->normal );
+		R_VaoPackNormal( tess.lightdir[baseVertex + i], normal );
 	}
 	tess.numVertexes += surface->numVerts;
 	tess.numIndexes += surface->numIndexes;

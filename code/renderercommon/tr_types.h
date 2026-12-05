@@ -85,6 +85,15 @@ typedef enum {
 	RT_MAX_REF_ENTITY_TYPE
 } refEntityType_t;
 
+/* Explicit model/clip registration metadata; refEntity_t remains unchanged.
+ * numFrames counts valid samples, loopFrames counts intervals in a loop (zero
+ * for a one-shot). A loop may have a duplicate endpoint at loopFrames. */
+typedef struct {
+	int numFrames;
+	float frameRate;
+	int loopFrames;
+} refAnimationInfo_t;
+
 typedef struct {
 	refEntityType_t	reType;
 	int			renderfx;

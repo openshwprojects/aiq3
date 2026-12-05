@@ -1915,7 +1915,17 @@ void R_RenderPshadowMaps(const refdef_t *fd)
 				}
 				break;
 				case MOD_XMODEL:
-					radius = ((const xmodel_t *)model->modelData)->radius * scale;
+				{
+					vec3_t mins, maxs;
+					R_XModelEntityBounds( model->modelData, &ent->e, mins, maxs, &radius );
+					if ( ent->e.nonNormalizedAxes ) {
+						for ( j = 1; j < 3; j++ ) {
+							float axisScale = VectorLength( ent->e.axis[j] );
+							if ( axisScale > scale ) scale = axisScale;
+						}
+					}
+					radius *= scale;
+				}
 					break;
 				case MOD_MDS:
 				{

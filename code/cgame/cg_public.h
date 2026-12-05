@@ -168,6 +168,7 @@ typedef enum {
 	CG_R_LERPTAG_ENT,
 	// Appended extension; preserve all original Quake III syscall numbers.
 	CG_S_GETVOICEAMPLITUDE,
+	CG_R_REGISTERMODELANIMATION,
 
 /*
 	CG_LOADCAMERA,

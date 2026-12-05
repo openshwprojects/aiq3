@@ -61,6 +61,179 @@ console doesn't pause the game.
 =============================================================================
 */
 
+static void CG_TestAnimClear( void ) {
+	memset( &cg.testAnimation, 0, sizeof( cg.testAnimation ) );
+	cg.testAnimation.speed = 1;
+	cg.testAnimation.loopMode = -1;
+}
+
+static qboolean CG_TestAnimInfoValid( const refAnimationInfo_t *info ) {
+	return info->numFrames > 0 && info->numFrames <= 65536 &&
+		info->frameRate > 0 && info->frameRate <= 65535 &&
+		info->loopFrames >= 0 && info->loopFrames <= info->numFrames;
+}
+
+static int CG_TestAnimCycle( const cgTestAnimation_t *anim ) {
+	if ( anim->loopMode == 0 || ( anim->loopMode < 0 && !anim->info.loopFrames ) ) return 0;
+	return anim->info.loopFrames ? anim->info.loopFrames : anim->info.numFrames;
+}
+
+/* Bound the floating sample before any integer conversion. This also handles
+ * long demo seeks and clock rewind without signed time-subtraction overflow. */
+static void CG_TestAnimUpdate( void ) {
+	cgTestAnimation_t *anim = &cg.testAnimation;
+	int cycle, low, high;
+	float fraction;
+	if ( !anim->model ) return;
+	if ( cg.time < anim->lastTime ) anim->sample = 0;
+	else if ( !anim->paused ) {
+		unsigned elapsed = (unsigned)cg.time - (unsigned)anim->lastTime;
+		anim->sample += (float)elapsed * 0.001f * anim->info.frameRate * anim->speed;
+	}
+	anim->lastTime = cg.time;
+	cycle = CG_TestAnimCycle( anim );
+	if ( cycle && !anim->paused ) {
+		anim->sample -= cycle * floor( anim->sample / cycle );
+		/* Large elapsed values can lose a fractional remainder in float math. */
+		if ( !( anim->sample >= 0 && anim->sample < cycle ) ) anim->sample = 0;
+	} else if ( !cycle && anim->sample >= anim->info.numFrames - 1 ) {
+		anim->sample = anim->info.numFrames - 1;
+		anim->paused = qtrue;
+	}
+	low = (int)anim->sample;
+	fraction = anim->sample - low;
+	high = low + 1;
+	if ( high >= anim->info.numFrames ) high = cycle ? 0 : low;
+	cg.testModelEntity.hModel = anim->model;
+	cg.testModelEntity.oldframe = low;
+	cg.testModelEntity.frame = fraction > 0 ? high : low;
+	cg.testModelEntity.backlerp = fraction > 0 ? 1 - fraction : 0;
+}
+
+/* Decimal-only parsing avoids native/QVM atof differences and rejects junk,
+ * infinities and unbounded numbers before they reach playback arithmetic. */
+static qboolean CG_TestAnimNumber( const char *text, qboolean integer, float *out ) {
+	float value = 0, scale = 0.1f;
+	int digits = 0, decimals = 0, sign = 1;
+	if ( *text == '-' || *text == '+' ) { if ( *text == '-' ) sign = -1; text++; }
+	while ( *text ) {
+		if ( *text == '.' && !integer && !decimals ) { decimals = 1; text++; continue; }
+		if ( *text < '0' || *text > '9' || value > 1000000 ) return qfalse;
+		if ( decimals ) { value += ( *text - '0' ) * scale; scale *= 0.1f; }
+		else value = value * 10 + ( *text - '0' );
+		digits++; text++;
+	}
+	if ( !digits ) return qfalse;
+	*out = sign * value;
+	return qtrue;
+}
+
+static qboolean CG_TestAnimMode( int argc, int index, int *mode ) {
+	const char *arg;
+	if ( argc == index ) return qtrue;
+	if ( argc != index + 1 ) return qfalse;
+	arg = CG_Argv( index );
+	if ( !Q_stricmp( arg, "loop" ) ) *mode = 1;
+	else if ( !Q_stricmp( arg, "once" ) ) *mode = 0;
+	else return qfalse;
+	return qtrue;
+}
+
+static qboolean CG_TestAnimName( const char *arg, char *out ) {
+	const char *p = arg;
+	if ( !Q_stricmpn( p, "xanim/", 6 ) ) p += 6;
+	if ( !*p || *p == '/' || strlen( p ) + 6 >= MAX_QPATH || strstr( p, ".." ) ) return qfalse;
+	for ( arg = p; *arg; arg++ ) {
+		if ( (unsigned char)*arg <= 32 || (unsigned char)*arg >= 127 || *arg == '\\' || *arg == ':' ) return qfalse;
+	}
+	Com_sprintf( out, MAX_QPATH, "xanim/%s", p );
+	return qtrue;
+}
+
+static void CG_TestAnimSetFrame( int frame ) {
+	cgTestAnimation_t *anim = &cg.testAnimation;
+	if ( frame < 0 ) frame = 0;
+	if ( frame >= anim->info.numFrames ) frame = anim->info.numFrames - 1;
+	anim->sample = frame;
+	anim->paused = qtrue;
+	anim->lastTime = cg.time;
+	/* Manual stepping may select the duplicate endpoint of a looping clip. */
+	cg.testModelEntity.hModel = anim->model;
+	cg.testModelEntity.frame = cg.testModelEntity.oldframe = frame;
+	cg.testModelEntity.backlerp = 0;
+	CG_Printf( "animation frame %i/%i\n", frame, anim->info.numFrames - 1 );
+}
+
+void CG_TestAnim_f( void ) {
+	cgTestAnimation_t *anim = &cg.testAnimation;
+	char command[MAX_QPATH], clip[MAX_QPATH];
+	int argc = trap_Argc(), mode;
+	float value;
+	qhandle_t base, model;
+	refAnimationInfo_t info;
+	if ( argc < 2 ) goto usage;
+	if ( strlen( CG_Argv( 1 ) ) >= sizeof( command ) ) goto usage;
+	Q_strncpyz( command, CG_Argv( 1 ), sizeof( command ) );
+	if ( !Q_stricmp( command, "stop" ) ) {
+		if ( argc != 2 ) goto usage;
+		base = cg.testModelName[0] ? trap_R_RegisterModel( cg.testModelName ) : 0;
+		CG_TestAnimClear();
+		cg.testModelEntity.hModel = base;
+		cg.testModelEntity.frame = cg.testModelEntity.oldframe = 0;
+		cg.testModelEntity.backlerp = 0;
+		return;
+	}
+	if ( !Q_stricmp( command, "pause" ) || !Q_stricmp( command, "resume" ) ||
+		!Q_stricmp( command, "play" ) || !Q_stricmp( command, "frame" ) ||
+		!Q_stricmp( command, "speed" ) ) {
+		if ( !anim->model ) { CG_Printf( "Select a clip with testanim <clip> first\n" ); return; }
+		mode = anim->loopMode;
+		if ( !Q_stricmp( command, "frame" ) || !Q_stricmp( command, "speed" ) ) {
+			qboolean frame = !Q_stricmp( command, "frame" );
+			if ( argc != 3 || !CG_TestAnimNumber( CG_Argv( 2 ), frame, &value ) ||
+				( !frame && ( value < 0.01f || value > 16 ) ) ) goto usage;
+			CG_TestAnimUpdate();
+			if ( frame ) CG_TestAnimSetFrame( (int)value );
+			else anim->speed = value;
+			return;
+		}
+		if ( !Q_stricmp( command, "pause" ) ) {
+			if ( argc != 2 ) goto usage;
+			CG_TestAnimUpdate(); anim->paused = qtrue;
+			return;
+		}
+		if ( !CG_TestAnimMode( argc, 2, &mode ) ) goto usage;
+		CG_TestAnimUpdate();
+		anim->loopMode = mode; anim->paused = qfalse;
+		if ( !Q_stricmp( command, "play" ) ) anim->sample = 0;
+		CG_TestAnimUpdate();
+		return;
+	}
+	mode = -1;
+	if ( !CG_TestAnimMode( argc, 2, &mode ) || !CG_TestAnimName( command, clip ) ) goto usage;
+	if ( !cg.testModelName[0] || !cg.testModelEntity.hModel ) {
+		CG_Printf( "Select a model with testmodel <model> first\n" ); return;
+	}
+	base = trap_R_RegisterModel( cg.testModelName );
+	memset( &info, 0, sizeof( info ) );
+	model = base ? trap_R_RegisterModelAnimation( base, clip, &info ) : 0;
+	if ( !model || !CG_TestAnimInfoValid( &info ) ) {
+		CG_Printf( "Can't register animation %s for %s\n", clip, cg.testModelName );
+		return;
+	}
+	/* Commit only after successful registration; a bad clip leaves the current
+ * preview and its playback state intact. */
+	CG_TestAnimClear();
+	Q_strncpyz( anim->clip, clip, sizeof( anim->clip ) );
+	anim->baseModel = base; anim->model = model; anim->info = info;
+	anim->lastTime = cg.time; anim->loopMode = mode;
+	CG_TestAnimUpdate();
+	CG_Printf( "Animation %s: %i samples at %.3f fps\n", clip, info.numFrames, info.frameRate );
+	return;
+usage:
+	CG_Printf( "testanim <clip> [loop|once] | play [loop|once] | pause | resume [loop|once] | stop | frame <N> | speed <0.01..16>\n" );
+}
+
 /*
 =================
 CG_TestModel_f
@@ -73,6 +246,8 @@ void CG_TestModel_f (void) {
 	vec3_t		angles;
 
 	cg.testGun = qfalse;
+	CG_TestAnimClear();
+	cg.testModelName[0] = '\0';
 	memset( &cg.testModelEntity, 0, sizeof(cg.testModelEntity) );
 	if ( trap_Argc() < 2 ) {
 		return;
@@ -120,11 +295,21 @@ void CG_TestGun_f (void) {
 
 
 void CG_TestModelNextFrame_f (void) {
+	if ( cg.testAnimation.model ) {
+		CG_TestAnimUpdate();
+		CG_TestAnimSetFrame( (int)cg.testAnimation.sample + 1 );
+		return;
+	}
 	cg.testModelEntity.frame++;
 	CG_Printf( "frame %i\n", cg.testModelEntity.frame );
 }
 
 void CG_TestModelPrevFrame_f (void) {
+	if ( cg.testAnimation.model ) {
+		CG_TestAnimUpdate();
+		CG_TestAnimSetFrame( (int)cg.testAnimation.sample - 1 );
+		return;
+	}
 	cg.testModelEntity.frame--;
 	if ( cg.testModelEntity.frame < 0 ) {
 		cg.testModelEntity.frame = 0;
@@ -147,12 +332,33 @@ void CG_TestModelPrevSkin_f (void) {
 
 static void CG_AddTestModel (void) {
 	int		i;
+	qhandle_t base;
 
 	// re-register the model, because the level may have changed
-	cg.testModelEntity.hModel = trap_R_RegisterModel( cg.testModelName );
-	if (! cg.testModelEntity.hModel ) {
+	base = trap_R_RegisterModel( cg.testModelName );
+	if ( !base ) {
 		CG_Printf ("Can't register model\n");
 		return;
+	}
+	cg.testModelEntity.hModel = base;
+	if ( cg.testAnimation.model ) {
+		cgTestAnimation_t *anim = &cg.testAnimation;
+		if ( base != anim->baseModel ) {
+			refAnimationInfo_t info;
+			qhandle_t model;
+			memset( &info, 0, sizeof( info ) );
+			model = trap_R_RegisterModelAnimation( base, anim->clip, &info );
+			if ( model && CG_TestAnimInfoValid( &info ) ) {
+				anim->baseModel = base; anim->model = model; anim->info = info;
+				anim->sample = 0; anim->lastTime = cg.time;
+			} else {
+				CG_Printf( "Animation unavailable after model reload: %s\n", anim->clip );
+				CG_TestAnimClear();
+				cg.testModelEntity.frame = cg.testModelEntity.oldframe = 0;
+				cg.testModelEntity.backlerp = 0;
+			}
+		}
+		CG_TestAnimUpdate();
 	}
 
 	// if testing a gun, set the origin relative to the view origin

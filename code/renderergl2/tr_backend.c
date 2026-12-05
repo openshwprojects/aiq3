@@ -927,6 +927,7 @@ static void RB_DrawXModelBones( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 		trRefEntity_t *ent;
 		model_t *model;
 		shader_t *shader;
+		orientation_t pose[XMODEL_MAX_BONES];
 		orientationr_t orientation;
 		int entityNum, fogNum, dlighted, pshadowed, count, j;
 
@@ -939,7 +940,13 @@ static void RB_DrawXModelBones( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 		ent = &backEnd.refdef.entities[entityNum];
 		model = R_GetModelByHandle( ent->e.hModel );
 		if ( !model || model->type != MOD_XMODEL ) continue;
-		count = R_XModelBuildBoneLines( model->modelData, points, ARRAY_LEN( points ) );
+		if ( ((const xmodel_t *)model->modelData)->animation &&
+			R_XModelSamplePose( model->modelData, ent->e.frame, ent->e.oldframe,
+				ent->e.backlerp, pose, ARRAY_LEN( pose ) ) ) {
+			count = R_XModelBuildPoseBoneLines( model->modelData, pose, points, ARRAY_LEN( points ) );
+		} else {
+			count = R_XModelBuildBoneLines( model->modelData, points, ARRAY_LEN( points ) );
+		}
 		if ( count <= 0 ) continue;
 
 		if ( !drawing ) {

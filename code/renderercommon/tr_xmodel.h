@@ -2,6 +2,7 @@
 #define TR_XMODEL_H
 
 #include "../qcommon/q_shared.h"
+#include "tr_types.h"
 
 #define XMODEL_MAX_SURFACES 32
 #define XMODEL_MAX_BONES 256
@@ -44,18 +45,23 @@ typedef struct {
 	xmodelInfluence_t *influences;
 } xmodelRenderSurface_t;
 
-typedef struct {
+typedef struct xmodel_s {
 	int numSurfaces, dataSize;
 	vec3_t bounds[2];
 	float radius;
 	xmodelRenderSurface_t *surfaces;
 	int numBones;
 	xmodelBone_t *bones;
+	/* Optional immutable clip binding. Variants share the base's geometry. */
+	const struct xmodel_s *baseModel;
+	const struct xanim_s *animation;
+	char animationName[MAX_QPATH];
+	int *animationBoneMap;
 } xmodel_t;
 
 /* CoD1 v14 LOD0, retained hierarchy and authored bone-local influences.
- * verts contains cached bind-pose geometry for current renderer submission.
- * Nothing is translated to another disk model format; XAnim is separate. */
+ * verts contains immutable cached bind-pose geometry; animated instances skin
+ * into separate output. Nothing is translated to another disk model format. */
 xmodel_t *R_LoadXModel( const char *name, int surfaceType,
 	int ( *findShader )( const char *name ) );
 
@@ -74,5 +80,17 @@ int R_XModelGetBoneTag( orientation_t *outTag, const xmodel_t *model,
  * Returns an even vertex count, or zero for no links/invalid input/short output.
  * Invalid input and insufficient capacity leave the output untouched. */
 int R_XModelBuildBoneLines( const xmodel_t *model, vec3_t *points, int capacity );
+
+xmodel_t *R_XModelBindAnimation( const xmodel_t *base, const char *clip, refAnimationInfo_t *info );
+qboolean R_XModelAnimationMatches( const xmodel_t *model, const xmodel_t *base, const char *clip );
+qboolean R_XModelAnimationInfo( const xmodel_t *model, refAnimationInfo_t *info );
+qboolean R_XModelSamplePose( const xmodel_t *model, int frame, int oldframe,
+	float backlerp, orientation_t *out, int capacity );
+qboolean R_XModelPoseBounds( const xmodel_t *model, const orientation_t *pose,
+	int numPoses, vec3_t mins, vec3_t maxs, float *radius );
+int R_XModelBuildPoseBoneLines( const xmodel_t *model, const orientation_t *pose,
+	vec3_t *points, int capacity );
+int R_XModelGetPoseBoneTag( orientation_t *out, const xmodel_t *model,
+	const orientation_t *pose, int startIndex, const char *name );
 
 #endif
