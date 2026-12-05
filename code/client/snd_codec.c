@@ -124,6 +124,10 @@ void S_CodecInit(void)
 {
 	codecs = NULL;
 
+#ifdef USE_CODEC_MAD
+	S_CodecRegister(&mp3_codec);
+#endif
+
 #ifdef USE_CODEC_OPUS
 	S_CodecRegister(&opus_codec);
 #endif

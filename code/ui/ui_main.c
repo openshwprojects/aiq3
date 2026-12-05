@@ -234,19 +234,19 @@ static void UI_CodExecuteText( int when, const char *text ) {
 	trap_Cmd_ExecuteText( when, text );
 }
 
+static qboolean ui_codMenuMusicPlaying;
+
 static void UI_CodPlayMenuSound( const char *alias ) {
 	const char *path = UI_CodSoundPath( alias );
-	static qboolean warnedMusic;
-	if ( !path ) {
-		return;
-	}
-	if ( !Q_stricmp( COM_GetExtension( path ), "mp3" ) ) {
-		// The retail menu music is MP3; the engine currently has no MP3 codec.
-		// Keep it silent instead of playing the missing-sound placeholder.
-		if ( !warnedMusic ) {
-			Com_Printf( "CoD menu music requires MP3 decoding: %s\n", path );
-			warnedMusic = qtrue;
-		}
+	uiClientState_t state;
+	if ( !path ) return;
+	if ( !Q_stricmp( alias, "music_mainmenu" ) ) {
+		// Use the streaming music channel; returning from an options page
+		// must not restart the track or replace music on a running map.
+		trap_GetClientState( &state );
+		if ( state.connState != CA_DISCONNECTED || ui_codMenuMusicPlaying ) return;
+		trap_S_StartBackgroundTrack( path, path );
+		ui_codMenuMusicPlaying = qtrue;
 		return;
 	}
 	trap_S_StartLocalSound( trap_S_RegisterSound( path, qfalse ), CHAN_LOCAL_SOUND );
@@ -5225,6 +5225,7 @@ void _UI_Init( qboolean inGameLoad ) {
 	UI_RegisterCvars();
 	UI_InitMemory();
 	uiInfo.uiDC.codMenus = (int)trap_Cvar_VariableValue( "ui_assetGame" ) == ASSET_GAME_COD;
+	ui_codMenuMusicPlaying = qfalse;
 	if ( uiInfo.uiDC.codMenus ) {
 		UI_CodInit();
 		trap_Cvar_Set( "ui_multiplayer", "0" );
@@ -5489,6 +5490,7 @@ void _UI_SetActiveMenu( uiMenuCommand_t menu ) {
 
 		  return;
 	  case UIMENU_MAIN:
+			ui_codMenuMusicPlaying = qfalse;
 			trap_Cvar_Set( "sv_killserver", "1" );
 			trap_Key_SetCatcher( KEYCATCH_UI );
 			//trap_S_StartLocalSound( trap_S_RegisterSound("sound/misc/menu_background.wav", qfalse) , CHAN_LOCAL_SOUND );
@@ -5534,6 +5536,7 @@ void _UI_SetActiveMenu( uiMenuCommand_t menu ) {
 		  //UI_ConfirmMenu( "Bad CD Key", NULL, NeedCDKeyAction );
 		  return;
 	  case UIMENU_INGAME:
+			ui_codMenuMusicPlaying = qfalse;
 		  trap_Cvar_Set( "cl_paused", "1" );
 			trap_Key_SetCatcher( KEYCATCH_UI );
 			UI_BuildPlayerList();

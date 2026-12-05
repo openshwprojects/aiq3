@@ -50,7 +50,7 @@ static const codDefaultCvar_t codSystemCvars[] = {
 	{ "r_texturebits", "0" }, { "ui_r_texturebits", "0" },
 	{ "r_texturemode", "GL_LINEAR_MIPMAP_LINEAR" },
 	{ "ui_r_texturemode", "GL_LINEAR_MIPMAP_LINEAR" },
-	{ "r_gamma", "1" }, { "s_volume", "0.8" },
+	{ "r_gamma", "1" }, { "s_volume", "0.8" }, { "s_musicvolume", "0.25" },
 	{ "cg_marks", "1" }, { "cg_brassTime", "2500" }, { "com_blood", "1" },
 	{ "r_dynamiclight", "1" }, { "r_swapinterval", "0" }
 };
@@ -192,6 +192,28 @@ static void Cod_ResolutionList(itemDef_t *item) {
 	multi->count++;
 }
 
+static qboolean Cod_MusicVolume(menuDef_t *menu, itemDef_t *item) {
+	editFieldDef_t *edit;
+	if (!Cod_MenuName(menu, "options_sound") || item->type != ITEM_TYPE_MULTI ||
+		!Cod_ItemCvar(item, "ui_mss_3d_provider")) return qfalse;
+	// The retail Miles provider list has no engine counterpart. Reuse its
+	// authored row for music gain, with new slider data rather than treating
+	// the original multiDef_t allocation as an editFieldDef_t.
+	edit = (editFieldDef_t *)UI_Alloc(sizeof(*edit));
+	if (!edit) return qfalse;
+	memset(edit, 0, sizeof(*edit));
+	edit->minVal = 0.0f;
+	edit->maxVal = 1.0f;
+	edit->defVal = 0.25f;
+	item->type = ITEM_TYPE_SLIDER;
+	item->typeData = edit;
+	item->cvar = String_Alloc("s_musicvolume");
+	item->text = String_Alloc("Music volume");
+	item->textRect.w = item->textRect.h = 0;
+	item->action = item->onAccept = NULL;
+	return qtrue;
+}
+
 void UI_CodConfigureMenu(menuDef_t *menu) {
 	int i;
 	qboolean mainMenu = Cod_MenuName(menu, "main");
@@ -264,6 +286,8 @@ void UI_CodConfigureMenu(menuDef_t *menu) {
 
 		if (Cod_ItemCvar(item, "mss_volume")) {
 			item->cvar = String_Alloc("s_volume");
+		} else if (Cod_MusicVolume(menu, item)) {
+			// Music gain takes effect immediately, without restarting audio.
 		} else if (Cod_ItemCvar(item, "cg_blood")) {
 			item->cvar = String_Alloc("com_blood");
 		} else if (item->type == ITEM_TYPE_MULTI && Cod_ItemCvar(item, "cg_brass")) {
