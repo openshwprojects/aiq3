@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // tr_models.c -- model loading and caching
 
 #include "tr_local.h"
+#include <float.h>
 #include "../renderercommon/tr_mdc_decompress.h"
 #include "../renderercommon/tr_mds.h"
 
@@ -196,6 +197,64 @@ static int R_MdsFindShaderIndexGL2( const char *shaderName ) {
 	return ( sh && !sh->defaultShader ) ? sh->index : 0;
 }
 
+/* CoD keeps its own float geometry; initialize the same tangent attribute
+ * expected by GL2's generic model shaders without using an MD3/MDV mesh. */
+static qboolean R_XModelNormalizeDirection( vec3_t v ) {
+	double length = 0;
+	int i;
+	for ( i = 0; i < 3; i++ ) {
+		if ( !( v[i] >= -FLT_MAX && v[i] <= FLT_MAX ) ) {
+			VectorClear( v );
+			return qfalse;
+		}
+		length += (double)v[i] * v[i];
+	}
+	if ( length < 1e-20 ) {
+		VectorClear( v );
+		return qfalse;
+	}
+	length = 1.0 / sqrt( length );
+	for ( i = 0; i < 3; i++ ) v[i] = (float)( v[i] * length );
+	return qtrue;
+}
+
+static void R_XModelInitTangents( xmodel_t *model ) {
+	int i, j, k;
+	for ( i = 0; i < model->numSurfaces; i++ ) {
+		xmodelRenderSurface_t *s = &model->surfaces[i];
+		vec3_t *directions = ri.Malloc( 2 * s->numVerts * sizeof( vec3_t ) );
+		vec3_t *sdirs = directions, *tdirs = directions + s->numVerts;
+		memset( directions, 0, 2 * s->numVerts * sizeof( vec3_t ) );
+		for ( j = 0; j < s->numIndexes; j += 3 ) {
+			const xmodelVertex_t *v0 = &s->verts[s->indexes[j]];
+			const xmodelVertex_t *v1 = &s->verts[s->indexes[j + 1]];
+			const xmodelVertex_t *v2 = &s->verts[s->indexes[j + 2]];
+			vec3_t sdir, tdir;
+			R_CalcTexDirs( sdir, tdir, v0->xyz, v1->xyz, v2->xyz, v0->st, v1->st, v2->st );
+			/* Degenerate UVs have no tangent basis. Normalize finite directions
+			 * before accumulation so extreme but finite UVs cannot overflow it. */
+			R_XModelNormalizeDirection( sdir );
+			R_XModelNormalizeDirection( tdir );
+			for ( k = 0; k < 3; k++ ) {
+				int index = s->indexes[j + k];
+				VectorAdd( sdirs[index], sdir, sdirs[index] );
+				VectorAdd( tdirs[index], tdir, tdirs[index] );
+			}
+		}
+		for ( j = 0; j < s->numVerts; j++ ) {
+			xmodelVertex_t *v = &s->verts[j];
+			R_XModelNormalizeDirection( sdirs[j] );
+			R_XModelNormalizeDirection( tdirs[j] );
+			v->tangent[3] = R_CalcTangentSpace( v->tangent, NULL, v->normal, sdirs[j], tdirs[j] );
+			if ( !R_XModelNormalizeDirection( v->tangent ) ) {
+				PerpendicularVector( v->tangent, v->normal );
+				v->tangent[3] = 1;
+			}
+		}
+		ri.Free( directions );
+	}
+}
+
 /*
 ====================
 R_RegisterMDS
@@ -348,6 +407,20 @@ qhandle_t RE_RegisterModel( const char *name ) {
 
 	mod->type = MOD_BAD;
 	mod->numLods = 0;
+
+	/* CoD assets have extensionless authored names and their own native mesh. */
+	if ( !Q_stricmpn( name, "xmodel/", 7 ) && !*COM_GetExtension( name ) ) {
+		xmodel_t *xmodel = R_LoadXModel( name, SF_XMODEL, R_MdsFindShaderIndexGL2 );
+		if ( xmodel ) {
+			R_XModelInitTangents( xmodel );
+			mod->type = MOD_XMODEL;
+			mod->modelData = xmodel;
+			mod->dataSize = xmodel->dataSize;
+			mod->numLods = 1;
+			return mod->index;
+		}
+		/* Preserve ordinary Q3 format probing for names in this directory. */
+	}
 
 	//
 	// load the files
@@ -1387,6 +1460,11 @@ int R_LerpTag( orientation_t *tag, qhandle_t handle, int startFrame, int endFram
 			return R_MdsLerpTagSimple( tag, (const mdsHeader_t *)model->modelData,
 					startFrame, endFrame, frac, tagName );
 		}
+		else if( model->type == MOD_XMODEL ) {
+			/* XModel currently exposes its retained bind pose, not XAnim frames. */
+			return R_XModelGetBoneTag( tag, (const xmodel_t *)model->modelData,
+					0, tagName ) >= 0 ? qtrue : qfalse;
+		}
 		else if( model->type == MOD_IQM ) {
 			return R_IQMLerpTag( tag, model->modelData,
 					startFrame, endFrame,
@@ -1434,6 +1512,10 @@ int R_LerpTagEntity( orientation_t *tag, const refEntity_t *refent,
 		return R_MdsGetBoneTag( tag, (const mdsHeader_t *)model->modelData,
 			startIndex, refent, tagName );
 	}
+	if ( model && model->type == MOD_XMODEL ) {
+		return R_XModelGetBoneTag( tag, (const xmodel_t *)model->modelData,
+			startIndex, tagName );
+	}
 	return R_LerpTag( tag, refent->hModel, refent->oldframe, refent->frame,
 		1.0f - refent->backlerp, tagName ) ? 0 : -1;
 }
@@ -1475,6 +1557,11 @@ void R_ModelBounds( qhandle_t handle, vec3_t mins, vec3_t maxs ) {
 		VectorCopy( frame->bounds[0], mins );
 		VectorCopy( frame->bounds[1], maxs );
 		
+		return;
+	} else if (model->type == MOD_XMODEL) {
+		const xmodel_t *xmodel = model->modelData;
+		VectorCopy( xmodel->bounds[0], mins );
+		VectorCopy( xmodel->bounds[1], maxs );
 		return;
 	} else if (model->type == MOD_MDS) {
 		const mdsHeader_t *header = (const mdsHeader_t *)model->modelData;

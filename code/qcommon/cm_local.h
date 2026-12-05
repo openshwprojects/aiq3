@@ -24,9 +24,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "qcommon.h"
 #include "cm_polylib.h"
 
-#define	MAX_SUBMODELS			256
-#define	BOX_MODEL_HANDLE		255
-#define CAPSULE_MODEL_HANDLE	254
+#define	MAX_SUBMODELS			512
+// Temporary handles are opaque to callers and must never alias inline models.
+#define	BOX_MODEL_HANDLE		MAX_SUBMODELS
+#define CAPSULE_MODEL_HANDLE	( MAX_SUBMODELS + 1 )
 
 
 typedef struct {

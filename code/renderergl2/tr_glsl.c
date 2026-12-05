@@ -721,6 +721,9 @@ void GLSL_InitUniforms(shaderProgram_t *program)
 	}
 
 	program->uniformBuffer = ri.Malloc(size);
+	// Renderer allocations are not cleared. Match newly linked uniforms'
+	// zero defaults so stale cache values cannot suppress their first upload.
+	Com_Memset(program->uniformBuffer, 0, size);
 }
 
 void GLSL_FinishGPUShader(shaderProgram_t *program)
@@ -990,6 +993,9 @@ void GLSL_InitGPUShaders(void)
 
 		attribs = ATTR_POSITION | ATTR_TEXCOORD | ATTR_LIGHTCOORD | ATTR_NORMAL | ATTR_COLOR;
 		extradefines[0] = '\0';
+
+		if (i & GENERICDEF_USE_LIGHTMAP)
+			Q_strcat(extradefines, 1024, "#define USE_LIGHTMAP\n");
 
 		if (i & GENERICDEF_USE_DEFORM_VERTEXES)
 			Q_strcat(extradefines, 1024, "#define USE_DEFORM_VERTEXES\n");
@@ -1617,6 +1623,11 @@ shaderProgram_t *GLSL_GetGenericShaderProgram(int stage)
 {
 	shaderStage_t *pStage = tess.xstages[stage];
 	int shaderAttribs = 0;
+
+	if (pStage->bundle[TB_LIGHTMAP].isLightmap)
+	{
+		shaderAttribs |= GENERICDEF_USE_LIGHTMAP;
+	}
 
 	if (tess.fogNum && pStage->adjustColorsForFog)
 	{

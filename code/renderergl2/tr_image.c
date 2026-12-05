@@ -425,7 +425,7 @@ static void YCoCgAtoRGBA(const byte *in, byte *out, int width, int height)
 
 
 // uses a sobel filter to change a texture to a normal map
-static void RGBAtoNormal(const byte *in, byte *out, int width, int height, qboolean clampToEdge)
+static void RGBAtoNormal(const byte *in, byte *out, int width, int height, int clampAxes)
 {
 	int x, y, max;
 
@@ -485,7 +485,7 @@ static void RGBAtoNormal(const byte *in, byte *out, int width, int height, qbool
 			{
 				int src_y = y + y2;
 
-				if (clampToEdge)
+				if (clampAxes & 2)
 				{
 					src_y = CLAMP(src_y, 0, height - 1);
 				}
@@ -499,7 +499,7 @@ static void RGBAtoNormal(const byte *in, byte *out, int width, int height, qbool
 				{
 					int src_x = x + x2;
 
-					if (clampToEdge)
+					if (clampAxes & 1)
 					{
 						src_x = CLAMP(src_x, 0, width - 1);
 					}
@@ -1132,7 +1132,7 @@ static void FillInNormalizedZ(const byte *in, byte *out, int width, int height)
 #define WORKBLOCK_REALSIZE (WORKBLOCK_SIZE + WORKBLOCK_BORDER * 2)
 
 // assumes that data has already been expanded into a 2x2 grid
-static void FCBIByBlock(byte *data, int width, int height, qboolean clampToEdge, qboolean normalized)
+static void FCBIByBlock(byte *data, int width, int height, int clampAxes, qboolean normalized)
 {
 	byte workdata[WORKBLOCK_REALSIZE * WORKBLOCK_REALSIZE * 4];
 	byte outdata[WORKBLOCK_REALSIZE * WORKBLOCK_REALSIZE * 4];
@@ -1162,7 +1162,7 @@ static void FCBIByBlock(byte *data, int width, int height, qboolean clampToEdge,
 			{
 				srcy = y + y2 - WORKBLOCK_BORDER;
 
-				if (clampToEdge)
+				if (clampAxes & 2)
 				{
 					srcy = CLAMP(srcy, 0, height - 2);
 				}
@@ -1178,7 +1178,7 @@ static void FCBIByBlock(byte *data, int width, int height, qboolean clampToEdge,
 				{
 					srcx = x + x2 - WORKBLOCK_BORDER;
 
-					if (clampToEdge)
+					if (clampAxes & 1)
 					{
 						srcx = CLAMP(srcx, 0, width - 2);
 					}
@@ -1585,7 +1585,7 @@ static qboolean RawImage_ScaleToPower2( byte **data, int *inout_width, int *inou
 	int scaled_height;
 	qboolean picmip = !!(flags & IMGFLAG_PICMIP);
 	qboolean mipmap = !!(flags & IMGFLAG_MIPMAP);
-	qboolean clampToEdge = !!(flags & IMGFLAG_CLAMPTOEDGE);
+	int clampAxes = R_ImageClampAxes( flags );
 	qboolean scaled;
 
 	//
@@ -1645,7 +1645,7 @@ static qboolean RawImage_ScaleToPower2( byte **data, int *inout_width, int *inou
 			scaled_width <<= 1;
 			scaled_height <<= 1;
 
-			FCBIByBlock(*resampledBuffer, scaled_width, scaled_height, clampToEdge, (type == IMGTYPE_NORMAL || type == IMGTYPE_NORMALHEIGHT));
+			FCBIByBlock(*resampledBuffer, scaled_width, scaled_height, clampAxes, (type == IMGTYPE_NORMAL || type == IMGTYPE_NORMALHEIGHT));
 		}
 
 		if (type == IMGTYPE_COLORALPHA)
@@ -2309,8 +2309,8 @@ image_t *R_CreateImage2( const char *name, byte *pic, int width, int height, GLe
 		ri.Hunk_FreeTempMemory(resampledBuffer);
 
 	// Set all necessary texture parameters.
-	qglTextureParameterfEXT(image->texnum, textureTarget, GL_TEXTURE_WRAP_S, glWrapClampMode);
-	qglTextureParameterfEXT(image->texnum, textureTarget, GL_TEXTURE_WRAP_T, glWrapClampMode);
+	qglTextureParameterfEXT(image->texnum, textureTarget, GL_TEXTURE_WRAP_S, R_ImageClampAxes( flags ) & 1 ? GL_CLAMP_TO_EDGE : GL_REPEAT);
+	qglTextureParameterfEXT(image->texnum, textureTarget, GL_TEXTURE_WRAP_T, R_ImageClampAxes( flags ) & 2 ? GL_CLAMP_TO_EDGE : GL_REPEAT);
 
 	if (cubemap)
 		qglTextureParameteriEXT(image->texnum, textureTarget, GL_TEXTURE_WRAP_R, glWrapClampMode);
@@ -2407,7 +2407,7 @@ Loads any of the supported image types into a canonical
 32 bit format.
 =================
 */
-void R_LoadImage( const char *name, byte **pic, int *width, int *height, GLenum *picFormat, int *numMips )
+static void R_LoadImageWithSource( const char *name, byte **pic, int *width, int *height, GLenum *picFormat, int *numMips, assetGame_t *sourceGame )
 {
 	qboolean orgNameFailed = qfalse;
 	int orgLoader = -1;
@@ -2418,6 +2418,7 @@ void R_LoadImage( const char *name, byte **pic, int *width, int *height, GLenum 
 	const char *ext;
 	char *altName;
 
+	if ( sourceGame ) *sourceGame = ASSET_GAME_UNKNOWN;
 	*pic = NULL;
 	*width = 0;
 	*height = 0;
@@ -2435,14 +2436,20 @@ void R_LoadImage( const char *name, byte **pic, int *width, int *height, GLenum 
 	if (r_ext_compressed_textures->integer) {
 		// Try DDS first
 		R_LoadDDS(ddsName, pic, width, height, picFormat, numMips);
-		if (*pic) return;
+		if (*pic) {
+			if ( sourceGame ) *sourceGame = R_ImageSourceGame( ddsName );
+			return;
+		}
 
 		// Then try explicitly requested extension (if not DDS)
 		if (ext && *ext && Q_stricmp(ext, "dds")) {
 			for (i = 0; i < numImageLoaders; i++) {
 				if (!Q_stricmp(ext, imageLoaders[i].ext)) {
 					imageLoaders[i].ImageLoader(localName, pic, width, height);
-					if (*pic) return;
+					if (*pic) {
+						if ( sourceGame ) *sourceGame = R_ImageSourceGame( localName );
+						return;
+					}
 					orgNameFailed = qtrue;
 					orgLoader = i;
 					break;
@@ -2458,6 +2465,7 @@ void R_LoadImage( const char *name, byte **pic, int *width, int *height, GLenum 
 			altName = va("%s.%s", localName, imageLoaders[i].ext);
 			imageLoaders[i].ImageLoader(altName, pic, width, height);
 			if (*pic) {
+				if ( sourceGame ) *sourceGame = R_ImageSourceGame( altName );
 				if (orgNameFailed)
 					ri.Printf(PRINT_DEVELOPER, "WARNING: %s not present, using %s instead\n", name, altName);
 				return;
@@ -2472,7 +2480,10 @@ void R_LoadImage( const char *name, byte **pic, int *width, int *height, GLenum 
 		for (i = 0; i < numImageLoaders; i++) {
 			if (!Q_stricmp(ext, imageLoaders[i].ext)) {
 				imageLoaders[i].ImageLoader(localName, pic, width, height);
-				if (*pic) return;
+				if (*pic) {
+					if ( sourceGame ) *sourceGame = R_ImageSourceGame( localName );
+					return;
+				}
 				orgNameFailed = qtrue;
 				orgLoader = i;
 				break;
@@ -2490,6 +2501,7 @@ void R_LoadImage( const char *name, byte **pic, int *width, int *height, GLenum 
 		altName = va("%s.%s", localName, imageLoaders[i].ext);
 		imageLoaders[i].ImageLoader(altName, pic, width, height);
 		if (*pic) {
+			if ( sourceGame ) *sourceGame = R_ImageSourceGame( altName );
 			if (orgNameFailed)
 				ri.Printf(PRINT_DEVELOPER, "WARNING: %s not present, using %s instead\n", name, altName);
 			return;
@@ -2499,10 +2511,17 @@ void R_LoadImage( const char *name, byte **pic, int *width, int *height, GLenum 
 	// Finally, allow DDS fallback even when compressed textures are off
 	if (!*pic) {
 		R_LoadDDS(ddsName, pic, width, height, picFormat, numMips);
-		if (*pic) ri.Printf(PRINT_DEVELOPER, "WARNING: falling back to compressed texture %s when r_ext_compressed_textures=0\n", ddsName);
+		if (*pic) {
+			if ( sourceGame ) *sourceGame = R_ImageSourceGame( ddsName );
+			ri.Printf(PRINT_DEVELOPER, "WARNING: falling back to compressed texture %s when r_ext_compressed_textures=0\n", ddsName);
+		}
 	}
 }
 
+
+void R_LoadImage( const char *name, byte **pic, int *width, int *height, GLenum *picFormat, int *numMips ) {
+	R_LoadImageWithSource( name, pic, width, height, picFormat, numMips, NULL );
+}
 
 /*
 ===============
@@ -2523,6 +2542,8 @@ image_t	*R_FindImageFile( const char *name, imgType_t type, imgFlags_t flags )
 	imgFlags_t checkFlagsTrue, checkFlagsFalse;
 	char	normName[MAX_QPATH];
 	char	altPath[MAX_QPATH];
+	assetGame_t sourceGame;
+	imgFlags_t requestedFlags;
 
 	if (!name) {
 		return NULL;
@@ -2536,10 +2557,14 @@ image_t	*R_FindImageFile( const char *name, imgType_t type, imgFlags_t flags )
 	//
 	for (image=hashTable[hash]; image; image=image->next) {
 		if ( !strcmp( normName, image->imgName ) ) {
+			requestedFlags = R_ResolveCoDImplicitImageFlags( normName, flags, image->sourceGame );
+			// Different wrap modes need distinct texture objects, in either load order.
+			if ( strcmp( normName, "*white" ) &&
+				R_ImageClampAxes( image->flags ) != R_ImageClampAxes( requestedFlags ) ) continue;
 			// the white image can be used with any set of parms, but other mismatches are errors
 			if ( strcmp( normName, "*white" ) ) {
-				if ( image->flags != flags ) {
-					ri.Printf( PRINT_DEVELOPER, "WARNING: reused image %s with mixed flags (%i vs %i)\n", normName, image->flags, flags );
+				if ( image->flags != requestedFlags ) {
+					ri.Printf( PRINT_DEVELOPER, "WARNING: reused image %s with mixed flags (%i vs %i)\n", normName, image->flags, requestedFlags );
 				}
 			}
 			return image;
@@ -2549,13 +2574,15 @@ image_t	*R_FindImageFile( const char *name, imgType_t type, imgFlags_t flags )
 	//
 	// load the pic from disk
 	//
-	R_LoadImage( normName, &pic, &width, &height, &picFormat, &picNumMips );
+	R_LoadImageWithSource( normName, &pic, &width, &height, &picFormat, &picNumMips, &sourceGame );
 	if ( pic == NULL && R_ResolveRtcwFallbackImagePath( normName, altPath, sizeof( altPath ) ) ) {
-		R_LoadImage( altPath, &pic, &width, &height, &picFormat, &picNumMips );
+		R_LoadImageWithSource( altPath, &pic, &width, &height, &picFormat, &picNumMips, &sourceGame );
 	}
 	if ( pic == NULL ) {
 		return NULL;
 	}
+
+	flags = R_ResolveCoDImplicitImageFlags( normName, flags, sourceGame );
 
 	checkFlagsTrue = IMGFLAG_PICMIP | IMGFLAG_MIPMAP | IMGFLAG_GENNORMALMAP;
 	checkFlagsFalse = IMGFLAG_CUBEMAP;
@@ -2584,7 +2611,7 @@ image_t	*R_FindImageFile( const char *name, imgType_t type, imgFlags_t flags )
 			normalWidth = width;
 			normalHeight = height;
 			normalPic = ri.Malloc(width * height * 4);
-			RGBAtoNormal(pic, normalPic, width, height, flags & IMGFLAG_CLAMPTOEDGE);
+			RGBAtoNormal(pic, normalPic, width, height, R_ImageClampAxes( flags ));
 
 #if 1
 			// Brighten up the original image to work with the normal map
@@ -2678,6 +2705,7 @@ image_t	*R_FindImageFile( const char *name, imgType_t type, imgFlags_t flags )
 	}
 
 	image = R_CreateImage2( normName, pic, width, height, picFormat, picNumMips, type, flags, 0 );
+	image->sourceGame = sourceGame;
 	ri.Free( pic );
 	return image;
 }

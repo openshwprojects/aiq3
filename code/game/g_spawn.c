@@ -516,6 +516,173 @@ void G_ParseField( const char *key, const char *value, gentity_t *ent ) {
 		trap_AdjustAreaPortalState(ent, qtrue); \
 	}
 
+/* CoD mortar terrain is removed from the world BSP and supplied as paired
+ * script_brushmodels.  Until GSC is supported, preserve only the initial
+ * terrain explicitly referenced by a mortar, not arbitrary scripted walls,
+ * blockers or replacement craters.  Collect after the normal spawn filters;
+ * unsupported candidates never retain a gentity slot. */
+typedef struct codTerrainBrush_s {
+	struct codTerrainBrush_s *next;
+	char *name, *model;
+	int modelNum;
+	vec3_t origin, angles;
+	qboolean hidden, spawned;
+} codTerrainBrush_t;
+
+typedef struct codTerrainMortar_s {
+	struct codTerrainMortar_s *next;
+	char *initial, *replacement;
+} codTerrainMortar_t;
+
+#define MAX_COD_TERRAIN_BRUSHES 512
+#define MAX_COD_TERRAIN_MORTARS 128
+static codTerrainBrush_t *codTerrainBrushes;
+static codTerrainMortar_t *codTerrainMortars;
+static int codTerrainBrushCount, codTerrainMortarCount, codTerrainModelCount;
+static qboolean codTerrainCollecting;
+
+static unsigned int G_CoDTerrainReadInt( const byte *p ) {
+	return (unsigned int)p[0] | ( (unsigned int)p[1] << 8 ) |
+		( (unsigned int)p[2] << 16 ) | ( (unsigned int)p[3] << 24 );
+}
+
+static void G_CoDTerrainInit( void ) {
+	char mapName[MAX_QPATH], path[MAX_QPATH + 16];
+	byte header[8 + 33 * 8];
+	fileHandle_t file;
+	int length;
+	unsigned int modelBytes, modelOffset;
+
+	codTerrainBrushes = NULL;
+	codTerrainMortars = NULL;
+	codTerrainBrushCount = codTerrainMortarCount = codTerrainModelCount = 0;
+	codTerrainCollecting = qfalse;
+	if ( G_DetectActiveVfsGame() != ASSET_GAME_COD ) return;
+
+	/* Validate against the actual map's CoD v59 model lump, not the mounted
+	 * game's default.cfg.  Model indices are still eight bits on the wire. */
+	trap_Cvar_VariableStringBuffer( "mapname", mapName, sizeof( mapName ) );
+	Com_sprintf( path, sizeof( path ), "maps/%s.bsp", mapName );
+	length = trap_FS_FOpenFile( path, &file, FS_READ );
+	if ( !file ) return;
+	if ( length < (int)sizeof( header ) ) {
+		trap_FS_FCloseFile( file );
+		return;
+	}
+	trap_FS_Read( header, sizeof( header ), file );
+	trap_FS_FCloseFile( file );
+	if ( header[0] != 'I' || header[1] != 'B' || header[2] != 'S' || header[3] != 'P' ||
+		G_CoDTerrainReadInt( header + 4 ) != 59 ) return;
+	/* CoD lump 27: length then offset; each inline model is 48 bytes. */
+	modelBytes = G_CoDTerrainReadInt( header + 8 + 27 * 8 );
+	modelOffset = G_CoDTerrainReadInt( header + 12 + 27 * 8 );
+	if ( modelOffset > (unsigned int)length || modelBytes > (unsigned int)length - modelOffset ||
+		modelBytes % 48 || modelBytes / 48 < 2 ) return;
+	codTerrainModelCount = modelBytes / 48;
+	codTerrainCollecting = qtrue;
+}
+
+static int G_CoDTerrainModelNum( const char *model ) {
+	int number = 0;
+	if ( !model || *model++ != '*' || !*model ) return 0;
+	for ( ; *model; model++ ) {
+		if ( *model < '0' || *model > '9' ) return 0;
+		number = number * 10 + *model - '0';
+		if ( number >= MAX_MODELS ) return 0;
+	}
+	return number > 0 && number < codTerrainModelCount ? number : 0;
+}
+
+static void G_CoDTerrainCollect( gentity_t *ent ) {
+	char *hidden;
+	codTerrainBrush_t *brush;
+	codTerrainMortar_t *mortar;
+	int modelNum;
+
+	if ( !codTerrainCollecting || !ent->classname ) return;
+	if ( !Q_stricmp( ent->classname, "script_brushmodel" ) ) {
+		modelNum = G_CoDTerrainModelNum( ent->model );
+		if ( !modelNum || !ent->targetname || !ent->targetname[0] || ent->spawnflags ) return;
+		if ( codTerrainBrushCount == MAX_COD_TERRAIN_BRUSHES ) goto overflow;
+		brush = G_Alloc( sizeof( *brush ) );
+		memset( brush, 0, sizeof( *brush ) );
+		brush->name = ent->targetname;
+		brush->model = ent->model;
+		brush->modelNum = modelNum;
+		VectorCopy( ent->s.origin, brush->origin );
+		VectorCopy( ent->s.angles, brush->angles );
+		brush->next = codTerrainBrushes;
+		codTerrainBrushes = brush;
+		codTerrainBrushCount++;
+	} else if ( !Q_stricmp( ent->classname, "script_origin" ) && ent->targetname &&
+		!Q_stricmp( ent->targetname, "mortar" ) && ent->target && ent->target[0] ) {
+		if ( !G_SpawnString( "script_hidden", "", &hidden ) || !hidden[0] ||
+			!Q_stricmp( ent->target, hidden ) ) return;
+		if ( codTerrainMortarCount == MAX_COD_TERRAIN_MORTARS ) goto overflow;
+		mortar = G_Alloc( sizeof( *mortar ) );
+		mortar->initial = ent->target;
+		mortar->replacement = G_NewString( hidden );
+		mortar->next = codTerrainMortars;
+		codTerrainMortars = mortar;
+		codTerrainMortarCount++;
+	}
+	return;
+overflow:
+	/* Never restore a partial set when its exclusion records were truncated. */
+	G_Printf( "CoD terrain: too many candidate records; skipping static fallback\n" );
+	codTerrainCollecting = qfalse;
+}
+
+static void G_CoDTerrainFinish( void ) {
+	codTerrainBrush_t *brush, *other;
+	codTerrainMortar_t *mortar;
+	gentity_t *ent;
+	qboolean replacementFound, excluded;
+	int restored = 0;
+
+	if ( !codTerrainCollecting ) return;
+	codTerrainCollecting = qfalse;
+	/* A brush designated as a replacement must never become initial terrain,
+	 * even through another mortar reference or an alias of its model number. */
+	for ( mortar = codTerrainMortars; mortar; mortar = mortar->next ) {
+		for ( brush = codTerrainBrushes; brush; brush = brush->next ) {
+			if ( !Q_stricmp( brush->name, mortar->replacement ) ) brush->hidden = qtrue;
+		}
+	}
+	level.numSpawnVars = level.numSpawnVarChars = 0;
+	for ( mortar = codTerrainMortars; mortar; mortar = mortar->next ) {
+		replacementFound = qfalse;
+		for ( brush = codTerrainBrushes; brush; brush = brush->next ) {
+			if ( !Q_stricmp( brush->name, mortar->replacement ) ) replacementFound = qtrue;
+		}
+		if ( !replacementFound ) continue;
+		for ( brush = codTerrainBrushes; brush; brush = brush->next ) {
+			if ( Q_stricmp( brush->name, mortar->initial ) ) continue;
+			excluded = qfalse;
+			for ( other = codTerrainBrushes; other; other = other->next ) {
+				if ( other->modelNum == brush->modelNum && ( other->hidden || other->spawned ) ) excluded = qtrue;
+			}
+			if ( excluded ) continue;
+			ent = G_Spawn();
+			ent->classname = "script_brushmodel";
+			ent->targetname = brush->name;
+			ent->model = brush->model;
+			VectorCopy( brush->origin, ent->s.origin );
+			VectorCopy( brush->origin, ent->pos1 );
+			VectorCopy( brush->origin, ent->pos2 );
+			VectorCopy( brush->angles, ent->s.angles );
+			G_SetAngle( ent, brush->angles );
+			SP_func_static( ent );
+			ent->use = NULL;
+			ent->reached = NULL;
+			trap_LinkEntity( ent );
+			brush->spawned = qtrue;
+			restored++;
+		}
+	}
+	if ( restored ) G_Printf( "CoD terrain: restored %i initial mortar terrain models (static fallback)\n", restored );
+}
+
 /*
 ===================
 G_SpawnGEntityFromSpawnVars
@@ -595,6 +762,8 @@ void G_SpawnGEntityFromSpawnVars( void ) {
 	// move editor origin to pos
 	VectorCopy( ent->s.origin, ent->s.pos.trBase );
 	VectorCopy( ent->s.origin, ent->r.currentOrigin );
+
+	G_CoDTerrainCollect( ent );
 
 	// if we didn't get a classname, don't bother spawning anything
 	if ( !G_CallSpawn( ent ) ) {
@@ -754,6 +923,7 @@ void G_SpawnEntitiesFromString( void ) {
 	// allow calls to G_Spawn*()
 	level.spawning = qtrue;
 	level.numSpawnVars = 0;
+	G_CoDTerrainInit();
 
 	// the worldspawn is not an actual entity, but it still
 	// has a "spawn" function to perform any global setup
@@ -767,10 +937,10 @@ void G_SpawnEntitiesFromString( void ) {
 	while( G_ParseSpawnVars() ) {
 		G_SpawnGEntityFromSpawnVars();
 	}	
+	G_CoDTerrainFinish();
 
 	// Initialize synthetic player script controller from maps/<mapname>.ai if present
 	G_PlayerScript_Init();
 
 	level.spawning = qfalse;			// any future calls to G_Spawn*() will be errors
 }
-

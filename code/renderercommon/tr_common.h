@@ -44,10 +44,14 @@ typedef enum
 	IMGFLAG_NOLIGHTSCALE   = 0x0020,
 	IMGFLAG_CLAMPTOEDGE    = 0x0040,
 	IMGFLAG_GENNORMALMAP   = 0x0080,
+	IMGFLAG_CLAMP_S        = 0x0100,
+	IMGFLAG_CLAMP_T        = 0x0200,
+	IMGFLAG_COD_IMPLICIT   = 0x0400, // request only; resolved from actual image provenance
 } imgFlags_t;
 
 typedef struct image_s {
 	char		imgName[MAX_QPATH];		// game path, including extension
+	assetGame_t sourceGame;			// actual loaded file origin, not the requested alias
 	int			width, height;				// source image
 	int			uploadWidth, uploadHeight;	// after power of two and picmip but not including clamp to MAX_TEXTURE_SIZE
 	GLuint		texnum;					// gl texture binding

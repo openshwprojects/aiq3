@@ -866,10 +866,7 @@ image_t *R_CreateImage( const char *name, byte *pic, int width, int height,
 
 	image->width = width;
 	image->height = height;
-	if (flags & IMGFLAG_CLAMPTOEDGE)
-		glWrapClampMode = haveClampToEdge ? GL_CLAMP_TO_EDGE : GL_CLAMP;
-	else
-		glWrapClampMode = GL_REPEAT;
+	glWrapClampMode = haveClampToEdge ? GL_CLAMP_TO_EDGE : GL_CLAMP;
 
 	// lightmaps are always allocated on TMU 1
 	if ( qglActiveTextureARB && isLightmap ) {
@@ -893,8 +890,8 @@ image_t *R_CreateImage( const char *name, byte *pic, int width, int height,
 								&image->uploadWidth,
 								&image->uploadHeight );
 
-	qglTexParameterf( GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, glWrapClampMode );
-	qglTexParameterf( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, glWrapClampMode );
+	qglTexParameterf( GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, R_ImageClampAxes( flags ) & 1 ? glWrapClampMode : GL_REPEAT );
+	qglTexParameterf( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, R_ImageClampAxes( flags ) & 2 ? glWrapClampMode : GL_REPEAT );
 
 	glState.currenttextures[glState.currenttmu] = 0;
 	qglBindTexture( GL_TEXTURE_2D, 0 );
@@ -942,7 +939,7 @@ Loads any of the supported image types into a canonical
 32 bit format.
 =================
 */
-void R_LoadImage( const char *name, byte **pic, int *width, int *height )
+static void R_LoadImageWithSource( const char *name, byte **pic, int *width, int *height, assetGame_t *sourceGame )
 {
 	qboolean orgNameFailed = qfalse;
 	int orgLoader = -1;
@@ -951,6 +948,7 @@ void R_LoadImage( const char *name, byte **pic, int *width, int *height )
 	const char *ext;
 	char *altName;
 
+	if ( sourceGame ) *sourceGame = ASSET_GAME_UNKNOWN;
 	*pic = NULL;
 	*width = 0;
 	*height = 0;
@@ -986,6 +984,7 @@ void R_LoadImage( const char *name, byte **pic, int *width, int *height )
 			else
 			{
 				// Something loaded
+				if ( sourceGame ) *sourceGame = R_ImageSourceGame( localName );
 				return;
 			}
 		}
@@ -1005,6 +1004,7 @@ void R_LoadImage( const char *name, byte **pic, int *width, int *height )
 
 		if( *pic )
 		{
+			if ( sourceGame ) *sourceGame = R_ImageSourceGame( altName );
 			if( orgNameFailed )
 			{
 				ri.Printf( PRINT_DEVELOPER, "WARNING: %s not present, using %s instead\n",
@@ -1016,6 +1016,10 @@ void R_LoadImage( const char *name, byte **pic, int *width, int *height )
 	}
 }
 
+
+void R_LoadImage( const char *name, byte **pic, int *width, int *height ) {
+	R_LoadImageWithSource( name, pic, width, height, NULL );
+}
 
 /*
 ===============
@@ -1033,6 +1037,8 @@ image_t	*R_FindImageFile( const char *name, imgType_t type, imgFlags_t flags )
 	long	hash;
 	char	normName[MAX_QPATH];
 	char	altPath[MAX_QPATH];
+	assetGame_t sourceGame;
+	imgFlags_t requestedFlags;
 
 	if (!name) {
 		return NULL;
@@ -1046,10 +1052,14 @@ image_t	*R_FindImageFile( const char *name, imgType_t type, imgFlags_t flags )
 	//
 	for (image=hashTable[hash]; image; image=image->next) {
 		if ( !strcmp( normName, image->imgName ) ) {
+			requestedFlags = R_ResolveCoDImplicitImageFlags( normName, flags, image->sourceGame );
+			// Different wrap modes need distinct texture objects, in either load order.
+			if ( strcmp( normName, "*white" ) &&
+				R_ImageClampAxes( image->flags ) != R_ImageClampAxes( requestedFlags ) ) continue;
 			// the white image can be used with any set of parms, but other mismatches are errors
 			if ( strcmp( normName, "*white" ) ) {
-				if ( image->flags != flags ) {
-					ri.Printf( PRINT_DEVELOPER, "WARNING: reused image %s with mixed flags (%i vs %i)\n", normName, image->flags, flags );
+				if ( image->flags != requestedFlags ) {
+					ri.Printf( PRINT_DEVELOPER, "WARNING: reused image %s with mixed flags (%i vs %i)\n", normName, image->flags, requestedFlags );
 				}
 			}
 			return image;
@@ -1059,15 +1069,18 @@ image_t	*R_FindImageFile( const char *name, imgType_t type, imgFlags_t flags )
 	//
 	// load the pic from disk
 	//
-	R_LoadImage( normName, &pic, &width, &height );
+	R_LoadImageWithSource( normName, &pic, &width, &height, &sourceGame );
 	if ( pic == NULL && R_ResolveRtcwFallbackImagePath( normName, altPath, sizeof( altPath ) ) ) {
-		R_LoadImage( altPath, &pic, &width, &height );
+		R_LoadImageWithSource( altPath, &pic, &width, &height, &sourceGame );
 	}
 	if ( pic == NULL ) {
 		return NULL;
 	}
 
+	flags = R_ResolveCoDImplicitImageFlags( normName, flags, sourceGame );
+
 	image = R_CreateImage( normName, pic, width, height, type, flags, 0 );
+	image->sourceGame = sourceGame;
 	ri.Free( pic );
 	return image;
 }

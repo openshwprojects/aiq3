@@ -12,6 +12,7 @@ set(RENDERER_COMMON_SOURCES
     ${SOURCE_DIR}/renderercommon/tr_noise.c
     ${SOURCE_DIR}/renderercommon/tr_mdc_decompress.c
     ${SOURCE_DIR}/renderercommon/tr_mds.c
+    ${SOURCE_DIR}/renderercommon/tr_xmodel.c
     ${SOURCE_DIR}/renderercommon/tr_shader_compat.c
     ${SOURCE_DIR}/renderercommon/puff.c
 )

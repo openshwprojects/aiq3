@@ -913,6 +913,97 @@ const void *RB_StretchPic ( const void *data ) {
 }
 
 
+/* Draw once per visible XModel, after all materials, shadows and flares.
+ * Rewalking the submitted surfaces preserves front-end visibility/culling. */
+static void RB_ShowXModelBones( const drawSurfsCommand_t *cmd ) {
+	byte seen[MAX_REFENTITIES] = { 0 };
+	vec3_t points[2 * XMODEL_MAX_BONES];
+	GLboolean textureEnabled[2] = { GL_FALSE, GL_FALSE }, fogEnabled = GL_FALSE, stencilEnabled = GL_FALSE;
+	GLfloat color[4] = { 1, 1, 1, 1 }, lineWidth = 1, lineWidths[2] = { 1, 1 };
+	GLint matrixMode = GL_MODELVIEW;
+	unsigned long stateBits = glState.glStateBits;
+	int savedTmu = glState.currenttmu;
+	int i, j, count, entityNum, fogNum, dlighted;
+	qboolean drawing = qfalse;
+	shader_t *shader;
+	if ( !r_showBones->integer || ( backEnd.refdef.rdflags & RDF_HYPERSPACE ) ) return;
+	for ( i = 0; i < cmd->numDrawSurfs; i++ ) {
+		const drawSurf_t *surface = &cmd->drawSurfs[i];
+		trRefEntity_t *entity;
+		model_t *model;
+		orientationr_t orientation;
+		viewParms_t projection;
+		if ( *surface->surface != SF_XMODEL ) continue;
+		R_DecomposeSort( surface->sort, &entityNum, &shader, &fogNum, &dlighted );
+		if ( entityNum < 0 || entityNum >= backEnd.refdef.num_entities ||
+			entityNum >= MAX_REFENTITIES || entityNum == REFENTITYNUM_WORLD ||
+			shader == tr.shadowShader || shader == tr.projectionShadowShader || seen[entityNum] ||
+			( r_debugSort->integer && shader && r_debugSort->integer < shader->sort ) ) continue;
+		seen[entityNum] = 1;
+		entity = &backEnd.refdef.entities[entityNum];
+		model = R_GetModelByHandle( entity->e.hModel );
+		if ( model->type != MOD_XMODEL ) continue;
+		count = R_XModelBuildBoneLines( model->modelData, points, ARRAY_LEN( points ) );
+		if ( !count ) continue;
+		if ( !drawing ) {
+			/* Immediate lines use no texture/client arrays; retain their state. */
+			qglGetFloatv( GL_CURRENT_COLOR, color );
+			qglGetFloatv( GL_LINE_WIDTH, &lineWidth );
+			qglGetIntegerv( GL_MATRIX_MODE, &matrixMode );
+			qglGetBooleanv( GL_FOG, &fogEnabled );
+			qglGetBooleanv( GL_STENCIL_TEST, &stencilEnabled );
+			if ( qglActiveTextureARB ) {
+				GL_SelectTexture( 1 );
+				qglGetBooleanv( GL_TEXTURE_2D, &textureEnabled[1] );
+				qglDisable( GL_TEXTURE_2D );
+			}
+			GL_SelectTexture( 0 );
+			qglGetBooleanv( GL_TEXTURE_2D, &textureEnabled[0] );
+			qglDisable( GL_TEXTURE_2D );
+			qglDisable( GL_FOG );
+			qglDisable( GL_STENCIL_TEST );
+			GL_State( GLS_DEPTHTEST_DISABLE ); /* Overlay, never writes depth. */
+			qglColor4f( 0, 1, 1, 1 );
+			qglGetFloatv( GL_ALIASED_LINE_WIDTH_RANGE, lineWidths );
+			qglLineWidth( Com_Clamp( lineWidths[0], lineWidths[1], 2 ) );
+			qglMatrixMode( GL_PROJECTION );
+			qglPushMatrix();
+			qglMatrixMode( GL_MODELVIEW );
+			qglPushMatrix();
+			drawing = qtrue;
+		}
+		projection = backEnd.viewParms;
+		if ( ( entity->e.renderfx & RF_DEPTHHACK ) && !( entity->e.renderfx & RF_CROSSHAIR ) &&
+			projection.stereoFrame != STEREO_CENTER ) {
+			R_SetupProjection( &projection, r_znear->value, qfalse );
+		}
+		qglMatrixMode( GL_PROJECTION );
+		qglLoadMatrixf( projection.projectionMatrix );
+		qglMatrixMode( GL_MODELVIEW );
+		R_RotateForEntity( entity, &backEnd.viewParms, &orientation );
+		qglLoadMatrixf( orientation.modelMatrix );
+		qglBegin( GL_LINES );
+		for ( j = 0; j < count; j++ ) qglVertex3fv( points[j] );
+		qglEnd();
+	}
+	if ( !drawing ) return;
+	qglPopMatrix();
+	qglMatrixMode( GL_PROJECTION );
+	qglPopMatrix();
+	qglMatrixMode( matrixMode );
+	qglColor4f( color[0], color[1], color[2], color[3] );
+	qglLineWidth( lineWidth );
+	GL_State( stateBits );
+	if ( fogEnabled ) qglEnable( GL_FOG );
+	if ( stencilEnabled ) qglEnable( GL_STENCIL_TEST );
+	if ( textureEnabled[0] ) qglEnable( GL_TEXTURE_2D );
+	if ( qglActiveTextureARB ) {
+		GL_SelectTexture( 1 );
+		if ( textureEnabled[1] ) qglEnable( GL_TEXTURE_2D );
+	}
+	GL_SelectTexture( savedTmu );
+}
+
 /*
 =============
 RB_DrawSurfs
@@ -933,6 +1024,7 @@ const void	*RB_DrawSurfs( const void *data ) {
 	backEnd.viewParms = cmd->viewParms;
 
 	RB_RenderDrawSurfList( cmd->drawSurfs, cmd->numDrawSurfs );
+	RB_ShowXModelBones( cmd );
 
 	return (const void *)(cmd + 1);
 }

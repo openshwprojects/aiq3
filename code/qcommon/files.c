@@ -2061,6 +2061,34 @@ qboolean FS_GetFileOriginPath(const char *qpath, char *outPath, int outSize)
 	return qfalse;
 }
 
+/* Resolve an image's readable source using the same pure-pack and loose-file
+ * eligibility as FS_ReadFile.  The legacy existence query above intentionally
+ * remains unchanged for its other callers. */
+qboolean FS_GetReadFileOriginPath(const char *qpath, char *outPath, int outSize)
+{
+	searchpath_t *search;
+	fileHandle_t handle;
+
+	if ( outPath && outSize > 0 ) outPath[0] = '\0';
+	if ( !fs_searchpaths || !qpath || !qpath[0] ) return qfalse;
+	if ( qpath[0] == '/' || qpath[0] == '\\' ) qpath++;
+
+	for ( search = fs_searchpaths; search; search = search->next ) {
+		// These two files have a special loose-file-only rule in FS_ReadFile.
+		if ( search->pack && ( !strcmp( qpath, "autoexec.cfg" ) || !strcmp( qpath, Q3CONFIG_CFG ) ) ) continue;
+		handle = 0;
+		if ( FS_FOpenFileReadDir( qpath, search, &handle, qfalse, qfalse ) >= 0 && handle ) {
+			FS_FCloseFile( handle );
+			if ( outPath && outSize > 0 ) {
+				if ( search->pack ) Q_strncpyz( outPath, search->pack->pakFilename, outSize );
+				else if ( search->dir ) Q_strncpyz( outPath, search->dir->fullpath, outSize );
+			}
+			return qtrue;
+		}
+	}
+	return qfalse;
+}
+
 /*
 =============
 FS_FreeFile

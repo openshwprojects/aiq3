@@ -40,8 +40,8 @@ equ	trap_R_LoadWorldMap					-37
 equ	trap_R_RegisterModel				-38
 equ	trap_R_RegisterSkin					-39
 equ	trap_R_RegisterShader				-40
-equ	trap_R_ClearScene					-41
-equ	trap_R_AddRefEntityToScene			-42
+equ	trap_R_ClearSceneRaw					-41
+equ	trap_R_AddRefEntityToSceneRaw			-42
 equ	trap_R_AddPolyToScene				-43
 equ	trap_R_AddLightToScene				-44
 equ	trap_R_RenderScene					-45

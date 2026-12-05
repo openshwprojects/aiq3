@@ -258,11 +258,11 @@ void trap_R_RegisterFont(const char *fontName, int pointSize, fontInfo_t *font) 
 	syscall(CG_R_REGISTERFONT, fontName, pointSize, font );
 }
 
-void	trap_R_ClearScene( void ) {
+void	trap_R_ClearSceneRaw( void ) {
 	syscall( CG_R_CLEARSCENE );
 }
 
-void	trap_R_AddRefEntityToScene( const refEntity_t *re ) {
+void	trap_R_AddRefEntityToSceneRaw( const refEntity_t *re ) {
 	syscall( CG_R_ADDREFENTITYTOSCENE, re );
 }
 

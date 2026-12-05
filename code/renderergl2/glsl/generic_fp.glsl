@@ -1,4 +1,8 @@
 uniform sampler2D u_DiffuseMap;
+#if defined(USE_LIGHTMAP)
+uniform sampler2D u_LightMap;
+varying vec2      var_LightmapTex;
+#endif
 
 uniform int       u_AlphaTest;
 
@@ -28,6 +32,15 @@ void main()
 			discard;
 	}
 	
+#if defined(USE_LIGHTMAP)
+	// Lighting modulates source RGB before framebuffer blending.  It must
+	// not attenuate source alpha or the background beneath alpha terrain.
+	vec4 lightmap = texture2D(u_LightMap, var_LightmapTex);
+  #if defined(RGBM_LIGHTMAP)
+	lightmap.rgb *= lightmap.a;
+  #endif
+	color.rgb *= lightmap.rgb;
+#endif
 	gl_FragColor.rgb = color.rgb * var_Color.rgb;
 	gl_FragColor.a = alpha;
 }

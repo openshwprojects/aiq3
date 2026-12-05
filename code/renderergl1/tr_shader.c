@@ -626,7 +626,13 @@ static qboolean ParseStage( shaderStage_t *stage, char **text )
 				( glConfig.textureCompression != TC_NONE && r_ext_compressed_textures->integer != 0 ) );
 			if ( mapRes == RTCW_STGMAP_SKIP_STAGE_LINE ) {
 				continue;
-			} else if ( mapRes == RTCW_STGMAP_END_STAGE ) {
+			} else if ( mapRes == RTCW_STGMAP_NEXT_BUNDLE ) {
+				if ( R_ParseCoDLightmapBundle( text ) && shader.lightmapIndex >= 0 && tr.lightmaps && qglActiveTextureARB ) {
+					stage->bundle[1].isLightmap = qtrue;
+					stage->bundle[1].tcGen = TCGEN_LIGHTMAP;
+					stage->bundle[1].image[0] = tr.lightmaps[shader.lightmapIndex];
+					shader.multitextureEnv = GL_MODULATE;
+				}
 				break;
 			} else if ( mapRes == RTCW_STGMAP_USE_MAP ) {
 				token = "map";
@@ -640,10 +646,10 @@ static qboolean ParseStage( shaderStage_t *stage, char **text )
 		//
 		if ( !Q_stricmp( token, "map" ) )
 		{
-			qboolean codClampMap;
+			imgFlags_t codClampFlags;
 
 			token = COM_ParseExt( text, qfalse );
-			codClampMap = R_ParseCoDMapClampModifier( &token, text );
+			codClampFlags = R_ParseCoDMapClampModifier( &token, text );
 			if ( !token[0] )
 			{
 				ri.Printf( PRINT_WARNING, "WARNING: missing parameter for 'map' keyword in shader '%s'\n", shader.name );
@@ -681,8 +687,7 @@ static qboolean ParseStage( shaderStage_t *stage, char **text )
 				if (!shader.noPicMip)
 					flags |= IMGFLAG_PICMIP;
 
-				if ( codClampMap )
-					flags |= IMGFLAG_CLAMPTOEDGE;
+				flags |= codClampFlags;
 
 				stage->bundle[0].image[0] = R_FindImageFile( token, type, flags );
 
@@ -905,6 +910,20 @@ static qboolean ParseStage( shaderStage_t *stage, char **text )
 			{
 				ParseWaveForm( text, &stage->rgbWave );
 				stage->rgbGen = CGEN_WAVEFORM;
+			}
+			else if ( !Q_stricmp( token, "constant" ) )
+			{
+				if ( !R_ParseCoDConstantRgb( shader.name, text, stage->constantColor ) ) {
+					return qfalse;
+				}
+				stage->rgbGen = CGEN_CONST;
+			}
+			else if ( !Q_stricmp( token, "constLighting" ) )
+			{
+				if ( !R_ParseCoDConstLighting( shader.name, text, tr.identityLight, stage->constantColor ) ) {
+					return qfalse;
+				}
+				stage->rgbGen = CGEN_CONST;
 			}
 			else if ( !Q_stricmp( token, "const" ) )
 			{
@@ -1540,6 +1559,10 @@ static qboolean ParseShader( char **text )
 		// stage definition
 		else if ( token[0] == '{' )
 		{
+			if ( R_SkipUnsupportedCoDStage( text ) ) {
+				continue;
+			}
+
 			if ( s >= MAX_SHADER_STAGES ) {
 				ri.Printf( PRINT_WARNING, "WARNING: too many stages in shader %s (max is %i)\n", shader.name, MAX_SHADER_STAGES );
 				return qfalse;
@@ -1854,7 +1877,9 @@ static void ComputeStageIteratorFunc( void )
 	//
 	if ( shader.numUnfoggedPasses == 1 )
 	{
-		if ( ( stages[0].rgbGen == CGEN_IDENTITY ) && ( stages[0].alphaGen == AGEN_IDENTITY ) )
+		// The lightmapped fast path hard-codes GLS_DEFAULT and cannot alpha test.
+		if ( ( stages[0].rgbGen == CGEN_IDENTITY ) && ( stages[0].alphaGen == AGEN_IDENTITY ) &&
+			 !( stages[0].stateBits & GLS_ATEST_BITS ) )
 		{
 			if ( stages[0].bundle[0].tcGen == TCGEN_TEXTURE && 
 				stages[0].bundle[1].tcGen == TCGEN_LIGHTMAP )
@@ -1928,6 +1953,12 @@ static qboolean CollapseMultitexture( void ) {
 
 	if ( !qglActiveTextureARB ) {
 		return qfalse;
+	}
+
+	// Authored CoD bundles already use both units.  The shader-wide texture
+	// environment must remain modulation for all of these stages.
+	for ( i = 0; i < MAX_SHADER_STAGES; i++ ) {
+		if ( stages[i].active && stages[i].bundle[1].image[0] ) return qfalse;
 	}
 
 	// make sure both stages are active
@@ -2397,6 +2428,10 @@ static shader_t *FinishShader( void ) {
 		}
 
 
+		if ( pStage->bundle[1].isLightmap ) {
+			hasLightmapStage = qtrue;
+		}
+
     // not a true lightmap but we want to leave existing 
     // behaviour in place and not print out a warning
     //if (pStage->rgbGen == CGEN_VERTEX) {
@@ -2466,6 +2501,7 @@ static shader_t *FinishShader( void ) {
 	//
 	if ( stage > 1 && ( (r_vertexLight->integer && !r_uiFullScreen->integer) || glConfig.hardwareType == GLHW_PERMEDIA2 ) ) {
 		VertexLightingCollapse();
+		Com_Memset( &stages[0].bundle[1], 0, sizeof( stages[0].bundle[1] ) );
 		stage = 1;
 		hasLightmapStage = qfalse;
 	}
@@ -2626,6 +2662,47 @@ most world construction surfaces.
 
 ===============
 */
+static qboolean R_CreateCoDImplicitShader( image_t *image ) {
+	shaderStage_t *stage = &stages[0];
+	qboolean decal = R_IsCoDImplicitDecal( shader.name, image );
+	qboolean glass = R_IsCoDImplicitGlassBlend( shader.name, image );
+	qboolean foliageSkin = R_IsCoDImplicitFoliageSkin( shader.name, image );
+
+	if ( shader.lightmapIndex == LIGHTMAP_2D ||
+		( !decal && !glass && !foliageSkin && !R_IsCoDImplicitMasked( shader.name, image ) ) ) {
+		return qfalse;
+	}
+
+	if ( decal ) {
+		shader.polygonOffset = qtrue;
+		shader.sort = SS_DECAL;
+	} else if ( glass ) {
+		shader.sort = SS_BLEND0;
+	}
+	stage->active = qtrue;
+	stage->bundle[0].image[0] = image;
+	stage->bundle[0].tcGen = TCGEN_TEXTURE;
+	stage->alphaGen = decal ? AGEN_VERTEX : AGEN_IDENTITY;
+	stage->stateBits = ( decal || glass ) ? GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA
+		: ( foliageSkin ? GLS_ATEST_LT_80 : GLS_ATEST_GE_80 ) | GLS_DEPTHMASK_TRUE;
+
+	if ( shader.lightmapIndex >= 0 && tr.lightmaps && qglActiveTextureARB ) {
+		// Keep lighting in this draw so transparent texels never write lightmap depth.
+		stage->rgbGen = CGEN_IDENTITY;
+		stage->bundle[1].image[0] = tr.lightmaps[shader.lightmapIndex];
+		stage->bundle[1].isLightmap = qtrue;
+		stage->bundle[1].tcGen = TCGEN_LIGHTMAP;
+		shader.multitextureEnv = GL_MODULATE;
+	} else if ( shader.lightmapIndex == LIGHTMAP_NONE ) {
+		stage->rgbGen = CGEN_LIGHTING_DIFFUSE;
+	} else if ( shader.lightmapIndex == LIGHTMAP_WHITEIMAGE ) {
+		stage->rgbGen = CGEN_IDENTITY_LIGHTING;
+	} else {
+		stage->rgbGen = CGEN_EXACT_VERTEX;
+	}
+	return qtrue;
+}
+
 shader_t *R_FindShader( const char *name, int lightmapIndex, qboolean mipRawImage ) {
 	char		normName[MAX_QPATH];
 	char		strippedName[MAX_QPATH];
@@ -2714,6 +2791,7 @@ shader_t *R_FindShader( const char *name, int lightmapIndex, qboolean mipRawImag
 			flags |= IMGFLAG_CLAMPTOEDGE;
 		}
 
+		if ( shader.lightmapIndex != LIGHTMAP_2D ) flags |= IMGFLAG_COD_IMPLICIT;
 		image = R_FindImageFile( name, IMGTYPE_COLORALPHA, flags );
 		if ( !image ) {
 			ri.Printf( PRINT_DEVELOPER, "Couldn't find image file for shader %s\n", name );
@@ -2725,6 +2803,10 @@ shader_t *R_FindShader( const char *name, int lightmapIndex, qboolean mipRawImag
 	//
 	// create the default shading commands
 	//
+	if ( R_CreateCoDImplicitShader( image ) ) {
+		return FinishShader();
+	}
+
 	if ( shader.lightmapIndex == LIGHTMAP_NONE ) {
 		// dynamic colors at vertexes
 		stages[0].bundle[0].image[0] = image;

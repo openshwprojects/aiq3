@@ -12,7 +12,7 @@ attribute vec4 attr_BoneWeights;
 attribute vec4 attr_Color;
 attribute vec4 attr_TexCoord0;
 
-#if defined(USE_TCGEN)
+#if defined(USE_TCGEN) || defined(USE_LIGHTMAP)
 attribute vec4 attr_TexCoord1;
 #endif
 
@@ -70,6 +70,9 @@ uniform mat4 u_BoneMatrix[MAX_GLSL_BONES];
 #endif
 
 varying vec2   var_DiffuseTex;
+#if defined(USE_LIGHTMAP)
+varying vec2   var_LightmapTex;
+#endif
 varying vec4   var_Color;
 
 #if defined(USE_DEFORM_VERTEXES)
@@ -245,6 +248,9 @@ void main()
 #endif
 
 	gl_Position = u_ModelViewProjectionMatrix * vec4(position, 1.0);
+#if defined(USE_LIGHTMAP)
+	var_LightmapTex = attr_TexCoord1.st;
+#endif
 
 #if defined(USE_TCGEN)
 	vec2 tex = GenTexCoords(u_TCGen0, position, normal, u_TCGen0Vector0, u_TCGen0Vector1);

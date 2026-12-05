@@ -1243,6 +1243,9 @@ void R_AddEntitySurfaces (void) {
 				case MOD_MDS:
 					R_MDSAddAnimSurfaces( ent );
 					break;
+				case MOD_XMODEL:
+					R_XModelAddSurfaces( ent );
+					break;
 				case MOD_IQM:
 					R_AddIQMSurfaces( ent );
 					break;

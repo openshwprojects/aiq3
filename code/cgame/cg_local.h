@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../renderercommon/tr_types.h"
 #include "../game/bg_public.h"
 #include "cg_public.h"
+#include "cg_cod_models.h"
 
 
 // The entire cgame module is unloaded and reloaded on each level change,
@@ -1809,7 +1810,9 @@ qhandle_t	trap_R_RegisterShaderNoMip( const char *name );			// returns all white
 // a scene is built up by calls to R_ClearScene and the various R_Add functions.
 // Nothing is drawn until R_RenderScene is called.
 void		trap_R_ClearScene( void );
+void		trap_R_ClearSceneRaw( void );
 void		trap_R_AddRefEntityToScene( const refEntity_t *re );
+void		trap_R_AddRefEntityToSceneRaw( const refEntity_t *re );
 
 // polys are intended for simple wall marks, not really for doing
 // significant construction

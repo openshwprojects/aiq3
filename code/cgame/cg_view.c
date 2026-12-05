@@ -1144,6 +1144,7 @@ Generates and draws a game scene and status information at the given time.
 void CG_DrawActiveFrame( int serverTime, stereoFrame_t stereoView, qboolean demoPlayback ) {
 	int		inwater;
 
+	CG_CoDModelsBeginFrame( stereoView );
 	cg.time = serverTime;
 	cg.demoPlayback = demoPlayback;
 
@@ -1227,6 +1228,9 @@ void CG_DrawActiveFrame( int serverTime, stereoFrame_t stereoView, qboolean demo
 	if ( cg.testModelEntity.hModel ) {
 		CG_AddTestModel();
 	}
+	if ( !cg.hyperspace ) {
+		CG_CoDModelsAdd( CG_FrameRefEntityCount() );
+	}
 	cg.refdef.time = cg.time;
 	memcpy( cg.refdef.areamask, cg.snap->areamask, sizeof( cg.refdef.areamask ) );
 
@@ -1270,4 +1274,3 @@ void CG_DrawActiveFrame( int serverTime, stereoFrame_t stereoView, qboolean demo
 
 
 }
-

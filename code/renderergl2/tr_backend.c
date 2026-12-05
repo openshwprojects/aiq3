@@ -907,6 +907,123 @@ RB_DrawSurfs
 
 =============
 */
+static void RB_DrawXModelBones( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+	byte seen[MAX_REFENTITIES] = { 0 };
+	vec3_t points[2 * XMODEL_MAX_BONES];
+	mat4_t savedModelview = { 0 }, savedProjection = { 0 };
+	vao_t *savedVao = NULL;
+	uint32_t savedState = 0, savedAttribs = 0;
+	float savedInterpolation = 0, savedLineWidth = 1, lineWidths[2] = { 1, 1 };
+	qboolean savedVertexAnimation = qfalse, drawing = qfalse;
+	GLint savedProgram = 0, savedActiveTexture = GL_TEXTURE0, savedTexture = 0, savedActiveBinding = 0;
+	GLint savedArrayBuffer = 0, savedIndexBuffer = 0;
+	int i;
+
+	if ( !r_showBones->integer || backEnd.depthFill ||
+		 ( backEnd.viewParms.flags & ( VPF_SHADOWMAP | VPF_DEPTHSHADOW ) ) ||
+		 ( tr.renderCubeFbo && backEnd.viewParms.targetFbo == tr.renderCubeFbo ) ) return;
+
+	for ( i = 0; i < numDrawSurfs; i++ ) {
+		trRefEntity_t *ent;
+		model_t *model;
+		shader_t *shader;
+		orientationr_t orientation;
+		int entityNum, fogNum, dlighted, pshadowed, count, j;
+
+		if ( *drawSurfs[i].surface != SF_XMODEL ) continue;
+		R_DecomposeSort( drawSurfs[i].sort, &entityNum, &shader, &fogNum, &dlighted, &pshadowed );
+		if ( entityNum < 0 || entityNum >= backEnd.refdef.num_entities || entityNum >= MAX_REFENTITIES ||
+			 seen[entityNum] || shader == tr.shadowShader || shader == tr.projectionShadowShader ||
+			 ( r_debugSort->integer && shader && r_debugSort->integer < shader->sort ) ) continue;
+		seen[entityNum] = 1;
+		ent = &backEnd.refdef.entities[entityNum];
+		model = R_GetModelByHandle( ent->e.hModel );
+		if ( !model || model->type != MOD_XMODEL ) continue;
+		count = R_XModelBuildBoneLines( model->modelData, points, ARRAY_LEN( points ) );
+		if ( count <= 0 ) continue;
+
+		if ( !drawing ) {
+			drawing = qtrue;
+			Mat4Copy( glState.modelview, savedModelview );
+			Mat4Copy( glState.projection, savedProjection );
+			savedState = glState.glStateBits;
+			savedVao = glState.currentVao;
+			savedAttribs = glState.vertexAttribsEnabled;
+			savedInterpolation = glState.vertexAttribsInterpolation;
+			savedVertexAnimation = glState.vertexAnimation;
+			qglGetIntegerv( GL_CURRENT_PROGRAM, &savedProgram );
+			qglGetIntegerv( GL_ARRAY_BUFFER_BINDING, &savedArrayBuffer );
+			qglGetIntegerv( GL_ELEMENT_ARRAY_BUFFER_BINDING, &savedIndexBuffer );
+			qglGetIntegerv( GL_ACTIVE_TEXTURE, &savedActiveTexture );
+			qglGetIntegerv( GL_TEXTURE_BINDING_2D, &savedActiveBinding );
+			/* Query unit zero without disturbing the DSA wrapper's active-unit cache. */
+			qglActiveTexture( GL_TEXTURE0 );
+			qglGetIntegerv( GL_TEXTURE_BINDING_2D, &savedTexture );
+			qglActiveTexture( savedActiveTexture );
+			qglGetFloatv( GL_LINE_WIDTH, &savedLineWidth );
+			qglGetFloatv( GL_ALIASED_LINE_WIDTH_RANGE, lineWidths );
+			qglLineWidth( Com_Clamp( lineWidths[0], lineWidths[1], 2 ) );
+			GL_BindToTMU( tr.whiteImage, TB_COLORMAP );
+			GL_State( GLS_DEPTHTEST_DISABLE ); /* Overlay only; never change scene depth. */
+			GLSL_BindProgram( &tr.textureColorShader );
+			{
+				const vec4_t color = { 0, 1, 1, 1 };
+				GLSL_SetUniformVec4( &tr.textureColorShader, UNIFORM_COLOR, color );
+			}
+		}
+
+		/* Use the same scaled entity transform and stereo weapon projection as its mesh. */
+		R_RotateForEntity( ent, &backEnd.viewParms, &orientation );
+		GL_SetModelviewMatrix( orientation.modelMatrix );
+		if ( ( ent->e.renderfx & RF_DEPTHHACK ) && !( ent->e.renderfx & RF_CROSSHAIR ) &&
+			 backEnd.viewParms.stereoFrame != STEREO_CENTER ) {
+			viewParms_t weaponView = backEnd.viewParms;
+			R_SetupProjection( &weaponView, r_znear->value, 0, qfalse );
+			GL_SetProjectionMatrix( weaponView.projectionMatrix );
+		} else {
+			GL_SetProjectionMatrix( backEnd.viewParms.projectionMatrix );
+		}
+		GLSL_SetUniformMat4( &tr.textureColorShader, UNIFORM_MODELVIEWPROJECTIONMATRIX, glState.modelviewProjection );
+		tess.numVertexes = tess.numIndexes = count;
+		tess.firstIndex = 0;
+		for ( j = 0; j < count; j++ ) {
+			VectorCopy( points[j], tess.xyz[j] );
+			tess.xyz[j][3] = 1;
+			VectorSet2( tess.texCoords[j], 0, 0 );
+			tess.indexes[j] = j;
+		}
+		RB_UpdateTessVao( ATTR_POSITION | ATTR_TEXCOORD );
+		qglDrawArrays( GL_LINES, 0, count );
+		tess.numVertexes = tess.numIndexes = tess.firstIndex = 0;
+	}
+
+	if ( drawing ) {
+		/* RB_UpdateTessVao changes the tess VAO's enabled attributes, even with real VAOs. */
+		for ( i = 0; i < ATTR_INDEX_COUNT; i++ ) {
+			uint32_t bit = 1u << i;
+			if ( ( savedAttribs ^ glState.vertexAttribsEnabled ) & bit ) {
+				if ( savedAttribs & bit ) qglEnableVertexAttribArray( i );
+				else qglDisableVertexAttribArray( i );
+			}
+		}
+		glState.vertexAttribsEnabled = savedAttribs;
+		if ( savedVao ) R_BindVao( savedVao );
+		else R_BindNullVao();
+		qglBindBuffer( GL_ARRAY_BUFFER, savedArrayBuffer );
+		qglBindBuffer( GL_ELEMENT_ARRAY_BUFFER, savedIndexBuffer );
+		glState.vertexAttribsInterpolation = savedInterpolation;
+		glState.vertexAnimation = savedVertexAnimation;
+		GL_BindMultiTexture( GL_TEXTURE0, GL_TEXTURE_2D, savedTexture );
+		/* This also restores the fallback DSA implementation's active-unit cache. */
+		GLDSA_BindMultiTextureEXT( savedActiveTexture, GL_TEXTURE_2D, savedActiveBinding );
+		GL_UseProgram( savedProgram );
+		GL_State( savedState );
+		qglLineWidth( savedLineWidth );
+		GL_SetModelviewMatrix( savedModelview );
+		GL_SetProjectionMatrix( savedProjection );
+	}
+}
+
 const void	*RB_DrawSurfs( const void *data ) {
 	const drawSurfsCommand_t	*cmd;
 	qboolean isShadowView;
@@ -1200,6 +1317,7 @@ const void	*RB_DrawSurfs( const void *data ) {
 
 		// add light flares on lights that aren't obscured
 		RB_RenderFlares();
+		RB_DrawXModelBones( cmd->drawSurfs, cmd->numDrawSurfs );
 	}
 
 	if (glRefConfig.framebufferObject && tr.renderCubeFbo && backEnd.viewParms.targetFbo == tr.renderCubeFbo)

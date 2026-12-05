@@ -1302,6 +1302,12 @@ static void RB_IterateStagesGeneric( shaderCommands_t *input )
 			vec4_t vertColor;
 
 			ComputeShaderColors(pStage, baseColor, vertColor, pStage->stateBits);
+			if (r_lightmap->integer && pStage->glslShaderGroup != tr.lightallShader && pStage->bundle[1].isLightmap)
+			{
+				VectorSet4(baseColor, 1.0f, 1.0f, 1.0f, 1.0f);
+				VectorSet4(vertColor, 0.0f, 0.0f, 0.0f, 0.0f);
+			}
+
 
 			GLSL_SetUniformVec4(sp, UNIFORM_BASECOLOR, baseColor);
 			GLSL_SetUniformVec4(sp, UNIFORM_VERTCOLOR, vertColor);
@@ -1514,7 +1520,10 @@ static void RB_IterateStagesGeneric( shaderCommands_t *input )
 		}
 		else if ( pStage->bundle[1].image[0] != 0 )
 		{
-			R_BindAnimatedImageToTMU( &pStage->bundle[0], 0 );
+			if (r_lightmap->integer && pStage->bundle[1].isLightmap)
+				GL_BindToTMU( tr.whiteImage, 0 );
+			else
+				R_BindAnimatedImageToTMU( &pStage->bundle[0], 0 );
 			R_BindAnimatedImageToTMU( &pStage->bundle[1], 1 );
 		}
 		else 

@@ -27,7 +27,7 @@ typedef enum {
 	RTCW_STGMAP_USE_MAP,
 	RTCW_STGMAP_USE_ANIMMAP,
 	RTCW_STGMAP_SKIP_STAGE_LINE,
-	RTCW_STGMAP_END_STAGE		// the stage's closing '}' was already consumed
+	RTCW_STGMAP_NEXT_BUNDLE		// renderer must consume the remaining stage
 } rtcwStageMapResult_t;
 
 typedef struct {
@@ -36,6 +36,19 @@ typedef struct {
 	float depthForOpaque;
 	qboolean clearScreen;
 } rtcwFogVars_t;
+
+assetGame_t R_ImageSourceGame( const char *imagePath );
+imgFlags_t R_ResolveCoDImplicitImageFlags( const char *imageName, imgFlags_t flags, assetGame_t sourceGame );
+int R_ImageClampAxes( imgFlags_t flags );
+qboolean R_IsCoDImplicitDecal( const char *shaderName, const image_t *image );
+qboolean R_IsCoDImplicitMasked( const char *shaderName, const image_t *image );
+qboolean R_IsCoDImplicitFoliageSkin( const char *shaderName, const image_t *image );
+qboolean R_IsCoDImplicitGlassBlend( const char *shaderName, const image_t *image );
+
+qboolean R_SkipUnsupportedCoDStage( char **text );
+qboolean R_ParseCoDLightmapBundle( char **text );
+qboolean R_ParseCoDConstantRgb( const char *shaderName, char **text, byte outColor[4] );
+qboolean R_ParseCoDConstLighting( const char *shaderName, char **text, float identityLight, byte outColor[4] );
 
 int R_SanitizeShaderText( const char *filename, const char *src, char *dst, int dstSize );
 
@@ -65,7 +78,7 @@ qboolean R_ParseRtcwAlphaGenNormalZFade(
 const char *R_NormalizeRtcwRgbGenToken( const char *token );
 qboolean R_IsRtcwAdditiveBlendAlias( const char *token );
 qboolean R_IsRtcwDepthFuncDisable( const char *token );
-qboolean R_ParseCoDMapClampModifier( char **token, char **text );
+imgFlags_t R_ParseCoDMapClampModifier( char **token, char **text );
 
 void R_NormalizeShaderPath( const char *in, char *out, int outSize );
 qboolean R_ResolveRtcwFallbackImagePath( const char *normalizedPath, char *outFallback, int outSize );

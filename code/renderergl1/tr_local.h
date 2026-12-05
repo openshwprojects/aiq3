@@ -29,6 +29,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../qcommon/qcommon.h"
 #include "../renderercommon/tr_public.h"
 #include "../renderercommon/tr_common.h"
+#include "../renderercommon/tr_xmodel.h"
 #include "../renderercommon/iqm.h"
 #include "../renderercommon/qgl.h"
 
@@ -499,6 +500,7 @@ typedef enum {
 	SF_MD3,
 	SF_MDR,
 	SF_MDS,
+	SF_XMODEL,
 	SF_IQM,
 	SF_FLARE,
 	SF_ENTITY,				// beams, rails, lightning, etc that can be determined by entity
@@ -768,7 +770,8 @@ typedef enum {
 	MOD_MESH,
 	MOD_MDR,
 	MOD_MDS,
-	MOD_IQM
+	MOD_IQM,
+	MOD_XMODEL
 } modtype_t;
 
 typedef struct model_s {
@@ -1064,6 +1067,7 @@ extern	cvar_t	*r_logFile;						// number of frames to emit GL logs
 extern	cvar_t	*r_showtris;					// enables wireframe rendering of the world
 extern	cvar_t	*r_showsky;						// forces sky in front of all surfaces
 extern	cvar_t	*r_shownormals;					// draws wireframe normals
+extern	cvar_t	*r_showBones;					// overlays native XModel bone links
 extern	cvar_t	*r_clear;						// force screen clear every frame
 
 extern	cvar_t	*r_shadows;						// controls shadows: 0 = none, 1 = blur, 2 = stencil, 3 = black planar projection
@@ -1431,6 +1435,8 @@ void R_MDRAddAnimSurfaces( trRefEntity_t *ent );
 void RB_MDRSurfaceAnim( mdrSurface_t *surface );
 void R_MDSAddAnimSurfaces( trRefEntity_t *ent );
 void RB_MDSSurfaceAnim( mdsSurface_t *surface );
+void R_XModelAddSurfaces( trRefEntity_t *ent );
+void RB_XModelSurface( xmodelRenderSurface_t *surface );
 qboolean R_LoadIQM (model_t *mod, void *buffer, int filesize, const char *name );
 void R_AddIQMSurfaces( trRefEntity_t *ent );
 void RB_IQMSurfaceAnim( surfaceType_t *surface );

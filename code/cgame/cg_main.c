@@ -1027,6 +1027,7 @@ static void CG_RegisterGraphics( void ) {
 	CG_LoadingString( cgs.mapname );
 
 	trap_R_LoadWorldMap( cgs.mapname );
+	CG_CoDModelsLoad();
 
 	// precache status bar pics
 	CG_LoadingString( "game media" );
@@ -2139,6 +2140,7 @@ void CG_Init( int serverMessageNum, int serverCommandSequence, int clientNum ) {
 	// clear everything
 	memset( &cgs, 0, sizeof( cgs ) );
 	memset( &cg, 0, sizeof( cg ) );
+	CG_CoDModelsReset();
 	memset( cg_entities, 0, sizeof(cg_entities) );
 	memset( cg_weapons, 0, sizeof(cg_weapons) );
 	memset( cg_items, 0, sizeof(cg_items) );
@@ -2266,6 +2268,7 @@ Called before every level change or subsystem restart
 =================
 */
 void CG_Shutdown( void ) {
+	CG_CoDModelsReset();
 	// some mods may need to do cleanup work here,
 	// like closing files or archiving session data
 }

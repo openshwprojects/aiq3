@@ -729,3 +729,84 @@ void RB_MDSSurfaceAnim( mdsSurface_t *surface ) {
 
 	tess.numVertexes += addedVerts;
 }
+
+
+/* CoD rigid models own float geometry, independent of MD3/MDS animation. */
+static int R_XModelFogNum( const xmodel_t *model, trRefEntity_t *ent ) {
+	int i, j;
+	float radius = model->radius;
+	if ( tr.refdef.rdflags & RDF_NOWORLDMODEL ) return 0;
+	if ( ent->e.nonNormalizedAxes ) {
+		float scale = 0;
+		for ( i = 0; i < 3; i++ ) {
+			float length = VectorLength( ent->e.axis[i] );
+			if ( length > scale ) scale = length;
+		}
+		radius *= scale;
+	}
+	for ( i = 1; i < tr.world->numfogs; i++ ) {
+		const fog_t *fog = &tr.world->fogs[i];
+		if ( i == tr.world->globalFogIndex ) continue;
+		for ( j = 0; j < 3; j++ ) {
+			if ( ent->e.origin[j] - radius >= fog->bounds[1][j] ||
+				 ent->e.origin[j] + radius <= fog->bounds[0][j] ) break;
+		}
+		if ( j == 3 ) return i;
+	}
+	if ( tr.world->globalFogIndex > 0 && !( ent->e.renderfx & RF_DEPTHHACK ) )
+		return tr.world->globalFogIndex;
+	return 0;
+}
+
+void R_XModelAddSurfaces( trRefEntity_t *ent ) {
+	xmodel_t *model = tr.currentModel->modelData;
+	qboolean personalModel;
+	int i, fogNum;
+
+	if ( !model || R_CullLocalBox( model->bounds ) == CULL_OUT ) return;
+	personalModel = ( ent->e.renderfx & RF_THIRD_PERSON ) && !tr.viewParms.isPortal;
+	if ( !personalModel || r_shadows->integer > 1 ) R_SetupEntityLighting( &tr.refdef, ent );
+	fogNum = R_XModelFogNum( model, ent );
+
+	for ( i = 0; i < model->numSurfaces; i++ ) {
+		xmodelRenderSurface_t *surface = &model->surfaces[i];
+		shader_t *shader;
+		if ( ent->e.customShader ) shader = R_GetShaderByHandle( ent->e.customShader );
+		else shader = surface->shaderIndex > 0 ? R_GetShaderByHandle( surface->shaderIndex ) : tr.defaultShader;
+		if ( !personalModel && r_shadows->integer == 2 && fogNum == 0 &&
+			 !( ent->e.renderfx & ( RF_NOSHADOW | RF_DEPTHHACK ) ) && shader->sort == SS_OPAQUE ) {
+			R_AddDrawSurf( (void *)surface, tr.shadowShader, 0, qfalse );
+		}
+		if ( r_shadows->integer == 3 && fogNum == 0 &&
+			 ( ent->e.renderfx & RF_SHADOW_PLANE ) && shader->sort == SS_OPAQUE ) {
+			R_AddDrawSurf( (void *)surface, tr.projectionShadowShader, 0, qfalse );
+		}
+		if ( !personalModel ) {
+			R_AddDrawSurf( (void *)surface, shader, fogNum, qfalse );
+		}
+	}
+}
+
+void RB_XModelSurface( xmodelRenderSurface_t *surface ) {
+	int i, baseVertex;
+	RB_CHECKOVERFLOW( surface->numVerts, surface->numIndexes );
+	baseVertex = tess.numVertexes;
+	for ( i = 0; i < surface->numIndexes; i++ ) {
+		tess.indexes[tess.numIndexes + i] = baseVertex + surface->indexes[i];
+	}
+	for ( i = 0; i < surface->numVerts; i++ ) {
+		xmodelVertex_t *v = &surface->verts[i];
+		VectorCopy( v->xyz, tess.xyz[baseVertex + i] );
+		tess.xyz[baseVertex + i][3] = 1;
+		VectorCopy( v->normal, tess.normal[baseVertex + i] );
+		tess.normal[baseVertex + i][3] = 0;
+		tess.texCoords[baseVertex + i][0][0] = v->st[0];
+		tess.texCoords[baseVertex + i][0][1] = v->st[1];
+		tess.texCoords[baseVertex + i][1][0] = tess.texCoords[baseVertex + i][1][1] = 0;
+		tess.vertexColors[baseVertex + i][0] = tess.vertexColors[baseVertex + i][1] =
+			tess.vertexColors[baseVertex + i][2] = tess.vertexColors[baseVertex + i][3] = 255;
+		tess.vertexDlightBits[baseVertex + i] = 0;
+	}
+	tess.numVertexes += surface->numVerts;
+	tess.numIndexes += surface->numIndexes;
+}

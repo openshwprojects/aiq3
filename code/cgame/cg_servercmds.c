@@ -516,6 +516,7 @@ require a reload of all the media
 ===============
 */
 static void CG_MapRestart( void ) {
+	CG_CoDModelsMapRestart();
 	if ( cg_showmiss.integer ) {
 		CG_Printf( "CG_MapRestart\n" );
 	}

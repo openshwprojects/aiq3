@@ -51,6 +51,13 @@ void SP_info_player_deathmatch( gentity_t *ent ) {
 equivalent to info_player_deathmatch
 */
 void SP_info_player_start(gentity_t *ent) {
+	// CoD starts describe the player's feet; Q3 origins sit above the hull's
+	// lower bound. Convert the authored start before selection/telefrag tests
+	// so the normal +9 spawn clearance cannot embed the player in terrain.
+	if ( G_DetectActiveVfsGame() == ASSET_GAME_COD ) {
+		ent->s.origin[2] -= playerMins[2];
+		G_SetOrigin( ent, ent->s.origin );
+	}
 	ent->classname = "info_player_deathmatch";
 	SP_info_player_deathmatch( ent );
 }

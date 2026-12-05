@@ -667,6 +667,7 @@ long	FS_ReadFileDir(const char *qpath, void *searchPath, qboolean unpure, void *
 long	FS_ReadFile(const char *qpath, void **buffer);
 long	FS_ReadMergedShaderFile(const char *qpath, void **buffer);
 qboolean FS_GetFileOriginPath(const char *qpath, char *outPath, int outSize);
+qboolean FS_GetReadFileOriginPath(const char *qpath, char *outPath, int outSize);
 // returns the length of the file
 // a null buffer will just return the file length without loading
 // as a quick check for existence. -1 length == not present

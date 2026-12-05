@@ -101,9 +101,23 @@ void SP_trigger_multiple( gentity_t *ent ) {
 		G_Printf( "trigger_multiple has random >= wait\n" );
 	}
 
-	ent->touch = Touch_Multi;
 	ent->use = Use_Multi;
 
+	// CoD ship has a named, script-only trigger_once with no brush model.
+	// Keep its target identity and explicit-use behavior without inventing a
+	// touch volume. Ordinary Q3/RTCW triggers still require a brush model.
+	if ( ( !ent->model || !ent->model[0] ) && G_DetectActiveVfsGame() == ASSET_GAME_COD ) {
+		ent->touch = NULL;
+		ent->r.contents = 0;
+		ent->r.svFlags |= SVF_NOCLIENT;
+		ent->s.eType = ET_INVISIBLE;
+		G_SetOrigin( ent, ent->s.origin );
+		G_Printf( "CoD point trigger '%s': no touch volume\n",
+			ent->targetname ? ent->targetname : "unnamed" );
+		return;
+	}
+
+	ent->touch = Touch_Multi;
 	InitTrigger( ent );
 	trap_LinkEntity (ent);
 }

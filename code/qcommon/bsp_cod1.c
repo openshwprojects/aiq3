@@ -531,6 +531,27 @@ void *CoD1Bsp_ConvertToQ3( const void *data, int length, cod1BspPurpose_t purpos
 	if ( purpose == COD1BSP_FOR_COLLISION ) {
 		numOutPlanes = src.numPlanes + src.numBrushes * 6;	// synthesized axial planes
 		numOutSurfaces = src.numCollisions;
+		// CoD inline models reference an arbitrary list of collision surfaces.
+		// Q3 models require a contiguous range, so append surface records for
+		// those references while retaining the world's original surface indexes.
+		for ( i = 1; i < src.numModels; i++ ) {
+			int first = LittleLong( src.models[i].firstLeafCollision );
+			int count = LittleLong( src.models[i].numLeafCollisions );
+			if ( first < 0 || count < 0 || count > src.numLeafCollisions ||
+				first > src.numLeafCollisions - count ||
+				count > 0x7fffffff / (int)sizeof( dsurface_t ) - numOutSurfaces ) {
+				Com_sprintf( error, errorSize, "model %i has invalid collision references", i );
+				return NULL;
+			}
+			for ( j = 0; j < count; j++ ) {
+				int collision = LittleLong( src.leafCollisions[first + j] );
+				if ( collision < 0 || collision >= src.numCollisions ) {
+					Com_sprintf( error, errorSize, "model %i has bad collision surface %i", i, collision );
+					return NULL;
+				}
+			}
+			numOutSurfaces += count;
+		}
 		numOutVerts = src.numCollisionVerts;
 		numOutIndexes = src.numCollisionIndexes;
 		numOutLeafSurfaces = src.numLeafCollisions;
@@ -566,7 +587,20 @@ void *CoD1Bsp_ConvertToQ3( const void *data, int length, cod1BspPurpose_t purpos
 
 	total = sizeof( dheader_t );
 	for ( i = 0; i < HEADER_LUMPS; i++ ) {
-		total += ( lumpSizes[i] + 3 ) & ~3;
+		int paddedSize;
+		// Inline surface copies can expand a small source file substantially.
+		// Keep both the allocation and every output offset in the signed-int
+		// range used by the allocator and BSP header, including alignment.
+		if ( lumpSizes[i] < 0 || lumpSizes[i] > 0x7fffffff - 3 ) {
+			Com_sprintf( error, errorSize, "translated lump %i is too large", i );
+			return NULL;
+		}
+		paddedSize = ( lumpSizes[i] + 3 ) & ~3;
+		if ( paddedSize > 0x7fffffff - total ) {
+			Com_sprintf( error, errorSize, "translated BSP is too large" );
+			return NULL;
+		}
+		total += paddedSize;
 	}
 
 	out = allocFn( total );
@@ -686,7 +720,7 @@ void *CoD1Bsp_ConvertToQ3( const void *data, int length, cod1BspPurpose_t purpos
 				outModels[i].firstSurface = LittleLong( outModels[i].firstSurface );
 				outModels[i].numSurfaces = LittleLong( outModels[i].numSurfaces );
 			}
-			// collision: inline models only carry brushes (their leaf collision ranges are empty)
+			// Collision surface ranges are assigned after the source surfaces are translated.
 		}
 	}
 
@@ -783,6 +817,20 @@ void *CoD1Bsp_ConvertToQ3( const void *data, int length, cod1BspPurpose_t purpos
 		}
 		for ( i = 0; i < src.numCollisionIndexes; i++ ) {
 			outIndexes[i] = LittleLong( COD1_U16( src.collisionIndexes[i] ) );
+		}
+		{
+			dmodel_t *outModels = OUT_LUMP( dmodel_t, LUMP_MODELS );
+			int nextSurface = src.numCollisions;
+			for ( i = 1; i < src.numModels; i++ ) {
+				int first = LittleLong( src.models[i].firstLeafCollision );
+				int count = LittleLong( src.models[i].numLeafCollisions );
+				outModels[i].firstSurface = LittleLong( nextSurface );
+				outModels[i].numSurfaces = LittleLong( count );
+				for ( j = 0; j < count; j++ ) {
+					int collision = LittleLong( src.leafCollisions[first + j] );
+					outSurfaces[nextSurface++] = outSurfaces[collision];
+				}
+			}
 		}
 	}
 	// render surfaces, vertexes and indexes were written by the leaf fill pass

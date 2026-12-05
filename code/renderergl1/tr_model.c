@@ -348,6 +348,19 @@ qhandle_t RE_RegisterModel( const char *name ) {
 	mod->type = MOD_BAD;
 	mod->numLods = 0;
 
+	/* CoD assets have extensionless authored names and their own native mesh. */
+	if ( !Q_stricmpn( name, "xmodel/", 7 ) && !*COM_GetExtension( name ) ) {
+		xmodel_t *xmodel = R_LoadXModel( name, SF_XMODEL, R_MdsFindShaderIndexGL1 );
+		if ( xmodel ) {
+			mod->type = MOD_XMODEL;
+			mod->modelData = xmodel;
+			mod->dataSize = xmodel->dataSize;
+			mod->numLods = 1;
+			return mod->index;
+		}
+		/* Preserve ordinary Q3 format probing for names in this directory. */
+	}
+
 	//
 	// load the files
 	//
@@ -1083,6 +1096,11 @@ int R_LerpTag( orientation_t *tag, qhandle_t handle, int startFrame, int endFram
 			return R_MdsLerpTagSimple( tag, (const mdsHeader_t *)model->modelData,
 					startFrame, endFrame, frac, tagName );
 		}
+		else if( model->type == MOD_XMODEL ) {
+			/* XModel currently exposes its retained bind pose, not XAnim frames. */
+			return R_XModelGetBoneTag( tag, (const xmodel_t *)model->modelData,
+					0, tagName ) >= 0 ? qtrue : qfalse;
+		}
 		else if( model->type == MOD_IQM ) {
 			return R_IQMLerpTag( tag, model->modelData,
 					startFrame, endFrame,
@@ -1130,6 +1148,10 @@ int R_LerpTagEntity( orientation_t *tag, const refEntity_t *refent,
 		return R_MdsGetBoneTag( tag, (const mdsHeader_t *)model->modelData,
 			startIndex, refent, tagName );
 	}
+	if ( model && model->type == MOD_XMODEL ) {
+		return R_XModelGetBoneTag( tag, (const xmodel_t *)model->modelData,
+			startIndex, tagName );
+	}
 	return R_LerpTag( tag, refent->hModel, refent->oldframe, refent->frame,
 		1.0f - refent->backlerp, tagName ) ? 0 : -1;
 }
@@ -1171,6 +1193,11 @@ void R_ModelBounds( qhandle_t handle, vec3_t mins, vec3_t maxs ) {
 		VectorCopy( frame->bounds[0], mins );
 		VectorCopy( frame->bounds[1], maxs );
 		
+		return;
+	} else if (model->type == MOD_XMODEL) {
+		const xmodel_t *xmodel = model->modelData;
+		VectorCopy( xmodel->bounds[0], mins );
+		VectorCopy( xmodel->bounds[1], maxs );
 		return;
 	} else if (model->type == MOD_MDS) {
 		const mdsHeader_t *header = (const mdsHeader_t *)model->modelData;

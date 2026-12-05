@@ -11,6 +11,7 @@ or (at your option) any later version.
 ===========================================================================
 */
 #include "tr_shader_compat.h"
+#include <float.h>
 
 typedef struct {
 	const char *name;
@@ -69,6 +70,341 @@ static qboolean R_ParseParenVec3( const char *shaderName, char **text, vec3_t ou
 		return qfalse;
 	}
 	return qtrue;
+}
+
+/* The requested image name may resolve to another extension or fallback.
+ * Call this only after a loader succeeds, with that exact file's VFS path. */
+assetGame_t R_ImageSourceGame( const char *imagePath )
+{
+	char origin[MAX_OSPATH * 2];
+
+	if ( ri.FS_GetReadFileOriginPath &&
+		ri.FS_GetReadFileOriginPath( imagePath, origin, sizeof( origin ) ) ) {
+		return COM_DetectAssetGameFromPath( origin );
+	}
+	return ASSET_GAME_UNKNOWN;
+}
+
+/* CoD's implicit decal@ materials have no entries in decals.shader.  The
+ * same naming convention is handled by Qio's mtrIMPL_c::createFromImage.
+ * Restrict it to a CoD image, so cross-game mounts keep Q3/RTCW materials. */
+qboolean R_IsCoDImplicitDecal( const char *shaderName, const image_t *image )
+{
+	const char *base;
+	static const char *prefixes[] = { "decal@", "decal_clamp@", "decal_clampx@",
+		"decal_clampy@", "decal_solid_clampy@", "decalclamp@" };
+	int i, length;
+
+	if ( !image || image->sourceGame != ASSET_GAME_COD || !shaderName ) {
+		return qfalse;
+	}
+	base = strrchr( shaderName, '/' );
+	base = base ? base + 1 : shaderName;
+	for ( i = 0; i < ARRAY_LEN( prefixes ); i++ ) {
+		length = strlen( prefixes[i] );
+		if ( !Q_stricmpn( base, prefixes[i], length ) && base[length] ) return qtrue;
+	}
+	return qfalse;
+}
+
+/* CoD masked images omit shader definitions and rely on a material-name
+ * convention for alpha testing.  Their background alpha can be nonzero
+ * (barbed4pointd uses 51), so ordinary alpha blending leaves dark panels.
+ * Match explicit families and the image actually read from CoD. Clamped
+ * treelines use the same cutout with separate image addressing; blended
+ * and autosprite materials require different handling. */
+qboolean R_IsCoDImplicitMasked( const char *shaderName, const image_t *image )
+{
+	const char *base;
+	static const char *prefixes[] = {
+		"metal_fence@", "metal_fence_nonsolid@",
+		"metal_masked@", "metal_masked_solid@", "wood_masked@",
+		"cloth_masked@", "foliage_masked@", "glass_masked@",
+		"foliage_clamp@", "foliage_clampy@"
+	};
+	int i, length;
+
+	if ( !image || image->sourceGame != ASSET_GAME_COD || !shaderName ) {
+		return qfalse;
+	}
+	base = strrchr( shaderName, '/' );
+	base = base ? base + 1 : shaderName;
+	for ( i = 0; i < ARRAY_LEN( prefixes ); i++ ) {
+		length = strlen( prefixes[i] );
+		if ( !Q_stricmpn( base, prefixes[i], length ) && base[length] ) {
+			return qtrue;
+		}
+	}
+	return qfalse;
+}
+
+/* CoD foliage model skins encode the empty card background in high alpha,
+ * opposite to the world cutout images above. Keep this inverse mask limited
+ * to the two observed skins/ families; explicit shaders still take precedence.
+ * Leaf cards already contain oppositely wound faces, so do not change culling. */
+qboolean R_IsCoDImplicitFoliageSkin( const char *shaderName, const image_t *image )
+{
+	static const char *prefixes[] = { "foliage_masked@", "foliage_detail@" };
+	const char *base;
+	int i, length;
+
+	if ( !image || image->sourceGame != ASSET_GAME_COD || !shaderName ||
+		Q_stricmpn( shaderName, "skins/", 6 ) ) return qfalse;
+	base = shaderName + 6;
+	for ( i = 0; i < ARRAY_LEN( prefixes ); i++ ) {
+		length = strlen( prefixes[i] );
+		if ( !Q_stricmpn( base, prefixes[i], length ) && base[length] &&
+			!strchr( base + length, '/' ) ) return qtrue;
+	}
+	return qfalse;
+}
+
+/* Broken vehicle windows have separately wound inner/outer mesh surfaces.
+ * Preserve their one-sided culling and use the image alpha on both families;
+ * making both shells two-sided would blend near-coincident panes twice. */
+qboolean R_IsCoDImplicitGlassBlend( const char *shaderName, const image_t *image )
+{
+	static const char *prefixes[] = { "glass_blend_out_broken@", "glass_blend_in_broken@" };
+	const char *base;
+	int i, length;
+
+	if ( !image || image->sourceGame != ASSET_GAME_COD || !shaderName ) return qfalse;
+	base = strrchr( shaderName, '/' );
+	base = base ? base + 1 : shaderName;
+	for ( i = 0; i < ARRAY_LEN( prefixes ); i++ ) {
+		length = strlen( prefixes[i] );
+		if ( !Q_stricmpn( base, prefixes[i], length ) && base[length] ) return qtrue;
+	}
+	return qfalse;
+}
+
+/* CoD's requires expressions select renderer implementations, not merely
+ * advertised driver extensions.  The shared compatibility path implements
+ * two ordinary texture bundles; the vendor programs/cube-map water do not
+ * exist in either renderer.  Keep the authored low-capability alternatives. */
+typedef struct {
+	const char *text;
+	char token[128];
+	qboolean valid;
+	int depth;
+} codRequiresParser_t;
+
+static void R_CoDRequiresNext( codRequiresParser_t *p )
+{
+	int n = 0;
+	while ( *p->text && isspace( (unsigned char)*p->text ) ) p->text++;
+	if ( strchr( "()!<>=&|", *p->text ) && *p->text ) {
+		p->token[n++] = *p->text++;
+		if ( *p->text && ( *p->text == '=' ||
+			( p->token[0] == '&' && *p->text == '&' ) ||
+			( p->token[0] == '|' && *p->text == '|' ) ) ) {
+			p->token[n++] = *p->text++;
+		}
+	} else {
+		while ( *p->text && !isspace( (unsigned char)*p->text ) &&
+			!strchr( "()!<>=&|", *p->text ) ) {
+			if ( n + 1 < sizeof( p->token ) ) p->token[n++] = *p->text;
+			else p->valid = qfalse;
+			p->text++;
+		}
+	}
+	p->token[n] = '\0';
+}
+
+static double R_CoDRequiresOr( codRequiresParser_t *p );
+
+static double R_CoDRequiresValue( codRequiresParser_t *p )
+{
+	double value = 0;
+	char *end;
+	if ( ++p->depth > 16 ) {
+		p->valid = qfalse;
+		p->depth--;
+		return 0;
+	}
+	if ( !strcmp( p->token, "!" ) ) {
+		R_CoDRequiresNext( p );
+		value = !R_CoDRequiresValue( p );
+	} else if ( !strcmp( p->token, "(" ) ) {
+		R_CoDRequiresNext( p );
+		value = R_CoDRequiresOr( p );
+		if ( strcmp( p->token, ")" ) ) p->valid = qfalse;
+		else R_CoDRequiresNext( p );
+	} else {
+		if ( !Q_stricmp( p->token, "GL_MAX_TEXTURE_UNITS_ARB" ) ) value = 2;
+		else if ( !Q_stricmp( p->token, "cvar" ) ) {
+			R_CoDRequiresNext( p );
+			// CPU-gated advanced water is unavailable in this compatibility profile.
+			if ( Q_stricmp( p->token, "sys_cpuMHz" ) ) p->valid = qfalse;
+		} else if ( !Q_stricmp( p->token, "GL_NV_texture_shader" ) ||
+			!Q_stricmp( p->token, "GL_NV_register_combiners" ) ||
+			!Q_stricmp( p->token, "GL_ATI_fragment_shader" ) ||
+			!Q_stricmp( p->token, "GL_ARB_texture_cube_map" ) ||
+			!Q_stricmp( p->token, "GL_ARB_texture_env_combine" ) ||
+			!Q_stricmp( p->token, "GL_ARB_texture_env_dot3" ) ||
+			!Q_stricmp( p->token, "GL_ARB_texture_env_add" ) ) {
+			value = 0;
+		} else {
+			value = strtod( p->token, &end );
+			if ( !p->token[0] || *end ) p->valid = qfalse;
+		}
+		R_CoDRequiresNext( p );
+	}
+	p->depth--;
+	return value;
+}
+
+static double R_CoDRequiresCompare( codRequiresParser_t *p )
+{
+	double left = R_CoDRequiresValue( p ), right;
+	char op[3];
+	if ( strcmp( p->token, "==" ) && strcmp( p->token, "!=" ) &&
+		strcmp( p->token, "<" ) && strcmp( p->token, ">" ) &&
+		strcmp( p->token, "<=" ) && strcmp( p->token, ">=" ) ) return left;
+	Q_strncpyz( op, p->token, sizeof( op ) );
+	R_CoDRequiresNext( p );
+	right = R_CoDRequiresValue( p );
+	if ( !strcmp( op, "==" ) ) return left == right;
+	if ( !strcmp( op, "!=" ) ) return left != right;
+	if ( !strcmp( op, "<=" ) ) return left <= right;
+	if ( !strcmp( op, ">=" ) ) return left >= right;
+	return op[0] == '<' ? left < right : left > right;
+}
+
+static double R_CoDRequiresAnd( codRequiresParser_t *p )
+{
+	double value = R_CoDRequiresCompare( p ), next;
+	while ( !strcmp( p->token, "&&" ) ) {
+		R_CoDRequiresNext( p );
+		next = R_CoDRequiresCompare( p );
+		value = value && next;
+	}
+	return value;
+}
+
+static double R_CoDRequiresOr( codRequiresParser_t *p )
+{
+	double value = R_CoDRequiresAnd( p ), next;
+	while ( !strcmp( p->token, "||" ) ) {
+		R_CoDRequiresNext( p );
+		next = R_CoDRequiresAnd( p );
+		value = value || next;
+	}
+	return value;
+}
+
+static qboolean R_CoDRequires( char **text )
+{
+	codRequiresParser_t p;
+	char expression[1024], *token;
+	int length = 0, tokenLength;
+	double value;
+	qboolean overflow = qfalse;
+	while ( ( token = COM_ParseExt( text, qfalse ) )[0] ) {
+		tokenLength = strlen( token );
+		if ( length + tokenLength + 2 >= sizeof( expression ) ) overflow = qtrue;
+		else {
+			memcpy( expression + length, token, tokenLength );
+			length += tokenLength;
+			expression[length++] = ' ';
+		}
+	}
+	expression[length] = '\0';
+	memset( &p, 0, sizeof( p ) );
+	p.text = expression;
+	p.valid = !overflow;
+	R_CoDRequiresNext( &p );
+	value = R_CoDRequiresOr( &p );
+	return p.valid && !p.token[0] && value != 0;
+}
+
+/* Probe the complete stage before registering images or consuming a stage
+ * slot.  perlight belongs to CoD's separate dynamic-light rendering pass and
+ * cannot be drawn unconditionally as an ordinary additive world stage. */
+qboolean R_SkipUnsupportedCoDStage( char **text )
+{
+	char *scan = *text, *token;
+	int depth = 1;
+	qboolean skip = qfalse;
+	while ( ( token = COM_ParseExt( &scan, qtrue ) )[0] ) {
+		if ( !strcmp( token, "{" ) ) depth++;
+		else if ( !strcmp( token, "}" ) ) {
+			if ( --depth == 0 ) {
+				if ( skip ) *text = scan;
+				return skip;
+			}
+		} else if ( depth == 1 ) {
+			if ( !Q_stricmp( token, "perlight" ) ) skip = qtrue;
+			else if ( !Q_stricmp( token, "requires" ) ) {
+				if ( !R_CoDRequires( &scan ) ) skip = qtrue;
+			}
+		}
+	}
+	// Let the normal parser report an unterminated stage.
+	return qfalse;
+}
+
+/* The installed CoD wet-wall shaders use "constant r g b" without the
+ * parentheses required by Q3's "const".  Keep the two grammars separate. */
+qboolean R_ParseCoDConstantRgb( const char *shaderName, char **text, byte outColor[4] )
+{
+	byte color[3];
+	char *token, *end;
+	double value;
+	int i;
+	for ( i = 0; i < 3; i++ ) {
+		token = COM_ParseExt( text, qfalse );
+		value = strtod( token, &end );
+		if ( !token[0] || *end || !( value >= -DBL_MAX && value <= DBL_MAX ) ) {
+			ri.Printf( PRINT_WARNING, "WARNING: invalid rgbGen constant in shader '%s'\n", shaderName );
+			return qfalse;
+		}
+		color[i] = value <= 0 ? 0 : ( value >= 1 ? 255 : (byte)( value * 255 ) );
+	}
+	memcpy( outColor, color, sizeof( color ) );
+	return qtrue;
+}
+
+qboolean R_ParseCoDConstLighting( const char *shaderName, char **text,
+	float identityLight, byte outColor[4] )
+{
+	vec3_t color;
+	int i;
+	if ( !R_ParseParenVec3( shaderName, text, color ) ) return qfalse;
+	for ( i = 0; i < 3; i++ ) {
+		float value = color[i] * identityLight * 255.0f;
+		outColor[i] = !( value > 0 ) ? 0 : ( value >= 255 ? 255 : (byte)value );
+	}
+	return qtrue;
+}
+
+/* CoD terrain commonly declares its lightmap in the same alpha-blended
+ * stage.  Recognize only the authored plain modulation bundle here; other
+ * multi-texture effects retain the existing first-bundle fallback.  Consume
+ * the whole tail even when unsupported, so no bundle tokens leak outward. */
+qboolean R_ParseCoDLightmapBundle( char **text )
+{
+	char *token;
+	qboolean lightmap = qfalse, valid = qtrue;
+	int depth = 1;
+	while ( ( token = COM_ParseExt( text, qtrue ) )[0] ) {
+		if ( !strcmp( token, "{" ) ) {
+			depth++;
+			valid = qfalse;
+		} else if ( !strcmp( token, "}" ) ) {
+			if ( --depth == 0 ) return valid && lightmap;
+		} else if ( depth == 1 && !Q_stricmp( token, "map" ) ) {
+			token = COM_ParseExt( text, qfalse );
+			if ( lightmap || Q_stricmp( token, "$lightmap" ) ) valid = qfalse;
+			lightmap = qtrue;
+		} else if ( depth == 1 && !Q_stricmp( token, "blendFunc" ) ) {
+			token = COM_ParseExt( text, qfalse );
+			if ( Q_stricmp( token, "filter" ) ) valid = qfalse;
+		} else {
+			valid = qfalse;
+		}
+	}
+	return qfalse;
 }
 
 /*
@@ -398,18 +734,14 @@ rtcwStageMapResult_t R_ClassifyRtcwStageMapToken(
 	}
 
 	// Call of Duty: "requires <hardware/cvar condition>" selects alternative stages;
-	// the condition is ignored and the stage is parsed normally
+	// R_SkipUnsupportedCoDStage already selected the supported alternative
 	if ( !Q_stricmp( token, "requires" ) ) {
 		SkipRestOfLine( text );
 		return RTCW_STGMAP_SKIP_STAGE_LINE;
 	}
-	// Call of Duty: "nextbundle" starts a second texture bundle (usually the
-	// lightmap filter); only the first bundle is kept, so skip to the stage end
+	// The renderer consumes this bundle with R_ParseCoDLightmapBundle.
 	if ( !Q_stricmp( token, "nextbundle" ) ) {
-		do {
-			skipped = COM_ParseExt( text, qtrue );
-		} while ( skipped[0] && strcmp( skipped, "}" ) );
-		return RTCW_STGMAP_END_STAGE;
+		return RTCW_STGMAP_NEXT_BUNDLE;
 	}
 
 	return RTCW_STGMAP_UNCHANGED;
@@ -465,20 +797,53 @@ qboolean R_IsRtcwDepthFuncDisable( const char *token )
 	return ( Q_stricmp( token, "disable" ) == 0 );
 }
 
-/*
- * Call of Duty writes "map clamp|clampx|clampy <image>". Consumes such a
- * modifier (advancing token to the image name) and returns qtrue only for a
- * full "clamp"; single-axis clamps keep Quake III's repeat addressing.
- */
-qboolean R_ParseCoDMapClampModifier( char **token, char **text )
+/* Keep the existing full-clamp bit while adding independent texture axes. */
+int R_ImageClampAxes( imgFlags_t flags )
 {
-	qboolean fullClamp = !Q_stricmp( *token, "clamp" );
+	if ( flags & IMGFLAG_CLAMPTOEDGE ) return 3;
+	return ( flags & IMGFLAG_CLAMP_S ? 1 : 0 ) | ( flags & IMGFLAG_CLAMP_T ? 2 : 0 );
+}
 
-	if ( !fullClamp && Q_stricmp( *token, "clampx" ) && Q_stricmp( *token, "clampy" ) ) {
-		return qfalse;
+/* Only implicit shader requests infer addressing from these audited CoD
+ * families. Resolve after the actual image origin is known; explicit shader
+ * maps and similarly named Q3/RTCW images keep their requested addressing. */
+imgFlags_t R_ResolveCoDImplicitImageFlags( const char *imageName, imgFlags_t flags, assetGame_t sourceGame )
+{
+	static const struct { const char *prefix; int axes; } families[] = {
+		{ "decal_clamp@", 3 }, { "decalclamp@", 3 },
+		{ "decal_clampx@", 1 }, { "decal_clampy@", 2 },
+		{ "decal_solid_clampy@", 2 },
+		{ "foliage_clamp@", 3 }, { "foliage_clampy@", 2 }
+	};
+	const char *base;
+	int i, length;
+
+	if ( !( flags & IMGFLAG_COD_IMPLICIT ) ) return flags;
+	flags &= ~IMGFLAG_COD_IMPLICIT;
+	if ( sourceGame != ASSET_GAME_COD || !imageName ) return flags;
+	base = strrchr( imageName, '/' );
+	base = base ? base + 1 : imageName;
+	for ( i = 0; i < ARRAY_LEN( families ); i++ ) {
+		length = strlen( families[i].prefix );
+		if ( !Q_stricmpn( base, families[i].prefix, length ) && base[length] ) {
+			if ( families[i].axes & 1 ) flags |= IMGFLAG_CLAMP_S;
+			if ( families[i].axes & 2 ) flags |= IMGFLAG_CLAMP_T;
+			break;
+		}
 	}
+	return flags;
+}
+
+/* CoD's map modifier names the clamped axes; the other axis still repeats. */
+imgFlags_t R_ParseCoDMapClampModifier( char **token, char **text )
+{
+	imgFlags_t flags;
+	if ( !Q_stricmp( *token, "clamp" ) ) flags = IMGFLAG_CLAMPTOEDGE;
+	else if ( !Q_stricmp( *token, "clampx" ) ) flags = IMGFLAG_CLAMP_S;
+	else if ( !Q_stricmp( *token, "clampy" ) ) flags = IMGFLAG_CLAMP_T;
+	else return IMGFLAG_NONE;
 	*token = COM_ParseExt( text, qfalse );
-	return fullClamp;
+	return flags;
 }
 
 void R_NormalizeShaderPath( const char *in, char *out, int outSize )

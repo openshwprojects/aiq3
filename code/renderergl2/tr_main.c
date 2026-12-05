@@ -1606,6 +1606,9 @@ static void R_AddEntitySurface (int entityNum)
 			case MOD_MDS:
 				R_MDSAddAnimSurfaces( ent );
 				break;
+			case MOD_XMODEL:
+				R_XModelAddSurfaces( ent );
+				break;
 			case MOD_IQM:
 				R_AddIQMSurfaces( ent );
 				break;
@@ -1911,6 +1914,9 @@ void R_RenderPshadowMaps(const refdef_t *fd)
 					radius = frame->radius;
 				}
 				break;
+				case MOD_XMODEL:
+					radius = ((const xmodel_t *)model->modelData)->radius * scale;
+					break;
 				case MOD_MDS:
 				{
 					const mdsHeader_t *header = (const mdsHeader_t *)model->modelData;
