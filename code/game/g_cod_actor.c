@@ -12,10 +12,10 @@ static void G_CodActorMessage( gentity_t *player, const char *message ) {
 
 /* The renderer owns the full xmodel parser. Reject missing/foreign headers
  * here without publishing a model index or allocating an entity. */
-static qboolean G_CodActorHasBody( void ) {
+static qboolean G_CodActorHasModel( const char *path ) {
 	fileHandle_t file = 0;
 	byte version[2];
-	int length = trap_FS_FOpenFile( COD_ACTOR_BODY, &file, FS_READ );
+	int length = trap_FS_FOpenFile( path, &file, FS_READ );
 
 	if ( length < 2 || !file ) {
 		if ( file ) {
@@ -28,18 +28,25 @@ static qboolean G_CodActorHasBody( void ) {
 	return version[0] == 14 && version[1] == 0;
 }
 
-static qboolean G_CodActorModelSlotAvailable( void ) {
+static qboolean G_CodActorModelSlotsAvailable( qboolean withHead ) {
 	char name[MAX_STRING_CHARS];
-	int i;
+	int i, freeSlots = 0;
+	qboolean bodyFound = qfalse;
+	qboolean headFound = !withHead;
 
-	/* modelindex is eight bits on the wire, even if MAX_MODELS later grows. */
+	/* Preflight both registrations together. G_ModelIndex stops at the first
+	 * empty configstring, so only reuse names preceding that first gap.
+	 * Counting all holes remains safe even for a sparse model table. */
 	for ( i = 1; i < MAX_MODELS && i < 256; i++ ) {
 		trap_GetConfigstring( CS_MODELS + i, name, sizeof( name ) );
-		if ( !name[0] || !strcmp( name, COD_ACTOR_BODY ) ) {
-			return qtrue;
+		if ( !name[0] ) {
+			freeSlots++;
+		} else if ( !freeSlots ) {
+			if ( !strcmp( name, COD_ACTOR_BODY ) ) bodyFound = qtrue;
+			if ( !strcmp( name, COD_ACTOR_HEAD_MODEL ) ) headFound = qtrue;
 		}
 	}
-	return qfalse;
+	return freeSlots >= ( !bodyFound + !headFound );
 }
 
 static qboolean G_CodActorPlacement( gentity_t *player, vec3_t origin,
@@ -88,7 +95,8 @@ qboolean G_CodActorSpawnCommand( gentity_t *player, const char *name ) {
 	char stage[MAX_QPATH];
 	vec3_t origin, angles;
 	gentity_t *actor;
-	int modelIndex;
+	int modelIndex, headModelIndex = 0;
+	int appearance = COD_ACTOR_BARE;
 
 	if ( !name || Q_stricmp( name, "cod_moody" ) ) {
 		return qfalse;
@@ -101,18 +109,25 @@ qboolean G_CodActorSpawnCommand( gentity_t *player, const char *name ) {
 		trap_Argv( 2, stage, sizeof( stage ) );
 	}
 	if ( trap_Argc() < 2 || trap_Argc() > 3
-		|| ( trap_Argc() == 3 && Q_stricmp( stage, "bare" ) ) ) {
-		G_CodActorMessage( player, "usage: /spawn cod_moody [bare]" );
+		|| ( trap_Argc() == 3 && Q_stricmp( stage, "bare" ) && Q_stricmp( stage, "head" ) ) ) {
+		G_CodActorMessage( player, "usage: /spawn cod_moody [bare|head]" );
 		return qtrue;
 	}
-	if ( !G_CodActorHasBody() ) {
+	if ( !Q_stricmp( stage, "head" ) ) {
+		appearance = COD_ACTOR_HEAD;
+	}
+	if ( !G_CodActorHasModel( COD_ACTOR_BODY ) ) {
 		G_CodActorMessage( player, "CoD v14 body xmodel/character_Moody is missing or unsupported in the mounted files." );
+		return qtrue;
+	}
+	if ( appearance == COD_ACTOR_HEAD && !G_CodActorHasModel( COD_ACTOR_HEAD_MODEL ) ) {
+		G_CodActorMessage( player, "CoD v14 head xmodel/head_Moody_training is missing or unsupported in the mounted files." );
 		return qtrue;
 	}
 	if ( !G_CodActorPlacement( player, origin, angles ) ) {
 		return qtrue;
 	}
-	if ( !G_EntitiesFree() || !G_CodActorModelSlotAvailable() ) {
+	if ( !G_EntitiesFree() || !G_CodActorModelSlotsAvailable( appearance == COD_ACTOR_HEAD ) ) {
 		G_CodActorMessage( player, "no free entity or network model slot." );
 		return qtrue;
 	}
@@ -122,14 +137,23 @@ qboolean G_CodActorSpawnCommand( gentity_t *player, const char *name ) {
 		return qtrue;
 	}
 
+	if ( appearance == COD_ACTOR_HEAD ) {
+		headModelIndex = G_ModelIndex( COD_ACTOR_HEAD_MODEL );
+		if ( headModelIndex <= 0 || headModelIndex >= 256 ) {
+			G_CodActorMessage( player, "head model index is outside the network range." );
+			return qtrue;
+		}
+	}
+
 	actor = G_Spawn();
 	actor->classname = "spawned_cod_actor";
 	actor->s.eType = ET_GENERAL;
 	actor->s.generic1 = COD_ACTOR_MARKER;
 	actor->s.clientNum = COD_ACTOR_MOODY;
-	actor->s.frame = COD_ACTOR_BARE;
+	actor->s.frame = appearance;
 	actor->s.time = level.time;
 	actor->s.modelindex = modelIndex;
+	actor->s.modelindex2 = headModelIndex;
 	actor->s.groundEntityNum = ENTITYNUM_WORLD;
 	VectorCopy( codActorMins, actor->r.mins );
 	VectorCopy( codActorMaxs, actor->r.maxs );
@@ -138,7 +162,7 @@ qboolean G_CodActorSpawnCommand( gentity_t *player, const char *name ) {
 	G_SetOrigin( actor, origin );
 	G_SetAngle( actor, angles );
 	trap_LinkEntity( actor );
-	G_CodActorMessage( player, va( "spawned bare body in bind pose at (%.1f %.1f %.1f); no AI or campaign scripts.",
-		origin[0], origin[1], origin[2] ) );
+	G_CodActorMessage( player, va( "spawned %s in bind pose at (%.1f %.1f %.1f); no AI or campaign scripts.",
+		appearance == COD_ACTOR_HEAD ? "body and head" : "bare body", origin[0], origin[1], origin[2] ) );
 	return qtrue;
 }

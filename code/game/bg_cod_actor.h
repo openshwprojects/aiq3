@@ -6,10 +6,13 @@
 #define COD_ACTOR_MARKER 0x43
 #define COD_ACTOR_MOODY 1
 #define COD_ACTOR_BARE 0
+#define COD_ACTOR_HEAD 1
 #define COD_ACTOR_BODY "xmodel/character_Moody"
+#define COD_ACTOR_HEAD_MODEL "xmodel/head_Moody_training"
 
 /* generic1: marker; clientNum: appearance profile; frame: appearance stage;
- * modelindex: body CS_MODELS index; time: spawn time, reserved for animation.
+ * modelindex: body CS_MODELS index; modelindex2: head index (zero when bare);
+ * time: spawn time, reserved for animation.
  * pos.trBase is the model's feet, not the Q3 player hull's centre.
  * These stationary previews do not imply CoD AI or campaign script support. */
 
