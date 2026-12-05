@@ -206,12 +206,6 @@ Q_EXPORT intptr_t vmMain( int command, int arg0, int arg1, int arg2, int arg3, i
 
 // CoD scripts copy staged settings into engine cvars. Keep these translations
 // local to its UI so RTCW/Team Arena scripts keep their existing semantics.
-static qboolean UI_CodLegacySetting( const char *name ) {
-	return !Q_stricmp( name, "r_picmip2" ) || !Q_stricmp( name, "ui_r_picmip2" ) ||
-		!Q_stricmp( name, "r_nv_fog_dist" ) || !Q_stricmp( name, "ui_r_nv_fog_dist" ) ||
-		!Q_stricmpn( name, "mss_", 4 ) || !Q_stricmpn( name, "ui_mss_", 7 );
-}
-
 static void UI_CodExecuteText( int when, const char *text ) {
 	char buffer[MAX_STRING_CHARS], target[MAX_CVAR_VALUE_STRING];
 	char source[MAX_CVAR_VALUE_STRING], value[MAX_CVAR_VALUE_STRING];
@@ -224,8 +218,7 @@ static void UI_CodExecuteText( int when, const char *text ) {
 	if ( !Q_stricmp( token, "setfromcvar" ) ) {
 		Q_strncpyz( target, COM_ParseExt( &parse, qfalse ), sizeof( target ) );
 		Q_strncpyz( source, COM_ParseExt( &parse, qfalse ), sizeof( source ) );
-		if ( target[0] && source[0] && !UI_CodLegacySetting( target ) &&
-			!UI_CodLegacySetting( source ) ) {
+		if ( target[0] && source[0] ) {
 			trap_Cvar_VariableStringBuffer( source, value, sizeof( value ) );
 			trap_Cvar_Set( target, value );
 		}
@@ -3268,12 +3261,7 @@ static void UI_RunMenuScript(char **args) {
 	char buff[1024];
 
 	if (String_Parse(args, &command)) {
-		if ( UI_CodRunMenuScript( command ) ) return;
-		if ( uiInfo.uiDC.codMenus && ( !Q_stricmp( command, "getLanguage" ) ||
-			!Q_stricmp( command, "verifyLanguage" ) || !Q_stricmp( command, "updateLanguage" ) ) ) {
-			trap_Cvar_Set( "ui_language", "0" );
-			trap_Cvar_Set( "ui_languagechanged", "0" );
-		} else if (Q_stricmp(command, "StartServer") == 0) {
+		if (Q_stricmp(command, "StartServer") == 0) {
 			int i, clients, oldclients;
 			float skill;
 			trap_Cvar_Set("cg_thirdPerson", "0");
@@ -5229,9 +5217,6 @@ void _UI_Init( qboolean inGameLoad ) {
 	if ( uiInfo.uiDC.codMenus ) {
 		UI_CodInit();
 		trap_Cvar_Set( "ui_multiplayer", "0" );
-		trap_Cvar_Set( "ui_language", "0" );
-		trap_Cvar_Set( "cl_languagesavailable", "0" );
-		trap_Cvar_Set( "ui_languagechanged", "0" );
 	}
 
 

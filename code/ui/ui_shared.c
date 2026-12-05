@@ -1467,8 +1467,9 @@ static void Script_ExecOnCvarFloatValue(itemDef_t *item, char **args) {
 static void Script_SavegameHide(itemDef_t *item, char **args) {
 	const char *name;
 	if (String_Parse(args, &name) && DC->codMenus) {
-		// CoD savegame deserialization is not implemented yet.
-		Menu_ShowItemByName(item->parent, name, qfalse);
+		// Save discovery is not ported. Leave the authored item intact until
+		// this condition can be evaluated, rather than hiding missing support.
+		DC->Print("CoD UI: savegamehide is not implemented\n");
 	}
 }
 
