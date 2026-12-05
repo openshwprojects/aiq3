@@ -8,6 +8,96 @@
 extern displayContextDef_t *DC;
 extern int BindingIDFromName(const char *name);
 
+typedef struct {
+	const char *name;
+	const char *value;
+} codDefaultCvar_t;
+
+typedef struct {
+	const char *command;
+	int key;
+} codDefaultBinding_t;
+
+// Retail defaults for the controls the engine implements. Stance controls are
+// adapted to jump/hold crouch, and Shift uses the supported walk modifier.
+static const codDefaultBinding_t codControlBindings[] = {
+	{ "+forward", 'w' }, { "+back", 's' },
+	{ "+moveleft", 'a' }, { "+moveright", 'd' },
+	{ "+moveup", K_SPACE }, { "+movedown", 'c' },
+	{ "+speed", K_SHIFT }, { "+attack", K_MOUSE1 },
+	{ "toggle cl_run", K_CAPSLOCK }, { "weapalt", K_MOUSE2 },
+	{ "+activate", 'f' }, { "+reload", 'r' },
+	{ "+scores", K_TAB }, { "screenshotjpeg", K_F12 },
+	{ "weapnext", K_MWHEELDOWN }, { "weapprev", K_MWHEELUP },
+	{ "+left", -1 }, { "+right", -1 }, { "+strafe", -1 },
+	{ "+lookup", -1 }, { "+lookdown", -1 },
+	{ "+mlook", -1 }, { "centerview", -1 },
+	// Retire the exact retail jump/crouch commands so their default keys
+	// can receive the supported commands above. Compound binds still survive.
+	{ "+gostand", -1 }, { "gocrouch", -1 }
+};
+
+static const codDefaultCvar_t codControlCvars[] = {
+	{ "sensitivity", "5" }, { "cl_freelook", "1" },
+	{ "m_pitch", "0.022" }, { "ui_mousePitch", "0" },
+	{ "m_filter", "0" }, { "cl_run", "1" }
+};
+
+// Only supported settings exposed by these menus belong here. In particular,
+// retain the user's display mode, renderer, audio backend and custom cvars.
+static const codDefaultCvar_t codSystemCvars[] = {
+	{ "r_picmip", "1" }, { "ui_r_picmip", "1" },
+	{ "r_texturebits", "0" }, { "ui_r_texturebits", "0" },
+	{ "r_texturemode", "GL_LINEAR_MIPMAP_LINEAR" },
+	{ "ui_r_texturemode", "GL_LINEAR_MIPMAP_LINEAR" },
+	{ "r_gamma", "1" }, { "s_volume", "0.8" },
+	{ "cg_marks", "1" }, { "cg_brassTime", "2500" }, { "com_blood", "1" },
+	{ "r_dynamiclight", "1" }, { "r_swapinterval", "0" }
+};
+
+static void Cod_SetDefaults(const codDefaultCvar_t *defaults, int count) {
+	int i;
+	for (i = 0; i < count; i++) DC->setCVar(defaults[i].name, defaults[i].value);
+}
+
+static void Cod_ResetControls(void) {
+	char binding[MAX_STRING_CHARS];
+	int key, i;
+	// Do not use unbindall: console/menu access, unsupported commands and
+	// compound/custom bindings must survive even on a default control key.
+	for (key = 0; key < MAX_KEYS; key++) {
+		DC->getBindingBuf(key, binding, sizeof(binding));
+		for (i = 0; i < ARRAY_LEN(codControlBindings); i++) {
+			if (!Q_stricmp(binding, codControlBindings[i].command)) {
+				DC->setBinding(key, "");
+				break;
+			}
+		}
+	}
+	for (i = 0; i < ARRAY_LEN(codControlBindings); i++) {
+		key = codControlBindings[i].key;
+		if (key < 0) continue;
+		DC->getBindingBuf(key, binding, sizeof(binding));
+		if (!binding[0]) DC->setBinding(key, codControlBindings[i].command);
+	}
+	Cod_SetDefaults(codControlCvars, ARRAY_LEN(codControlCvars));
+	Controls_GetConfig();
+}
+
+qboolean UI_CodRunMenuScript(const char *command) {
+	if (!DC->codMenus) return qfalse;
+	if (!Q_stricmp(command, "codResetControls")) {
+		Cod_ResetControls();
+		return qtrue;
+	}
+	if (!Q_stricmp(command, "codResetSystem")) {
+		Cod_SetDefaults(codSystemCvars, ARRAY_LEN(codSystemCvars));
+		DC->executeText(EXEC_APPEND, "vid_restart\n");
+		return qtrue;
+	}
+	return qfalse;
+}
+
 static qboolean Cod_MenuName(const menuDef_t *menu, const char *name) {
 	return menu->window.name && !Q_stricmp(menu->window.name, name);
 }
@@ -31,6 +121,32 @@ static qboolean Cod_ScriptCalls(const char *script, const char *command, const c
 		}
 	}
 	return qfalse;
+}
+
+static void Cod_DefaultDialog(menuDef_t *menu, itemDef_t *item) {
+	qboolean controls = Cod_MenuName(menu, "options_control_defaults");
+	if (!controls && !Cod_MenuName(menu, "options_graphics_defaults")) return;
+	if (Cod_ItemName(item, "yes")) {
+		item->action = String_Alloc(controls ?
+			"play mouse_click ; hide grpdefault ; hide areyousure ; show grpfinish ; "
+			"uiScript codResetControls ;" :
+			"play mouse_click ; hide grpdefault ; show grpfinish ; "
+			"uiScript codResetSystem ;");
+	} else if (Cod_ItemName(item, "look")) {
+		// These original dialogs reuse item names; their two explanatory
+		// lines occupy the same authored positions in both retail pages.
+		if (item->window.rectClient.y == 40) {
+			item->text = String_Alloc(controls ? "Reset supported controls;" :
+				"Reset supported graphics/audio;");
+		} else if (item->window.rectClient.y == 55) {
+			item->text = String_Alloc(controls ? "keep custom key commands." :
+				"keep the current display mode.");
+		}
+	} else if (Cod_ItemName(item, "finish_message")) {
+		item->text = String_Alloc(item->window.rectClient.y == 160 ?
+			(controls ? "Supported controls restored." : "Supported settings restored.") :
+			(controls ? "Custom key commands were kept." : "The display mode was kept."));
+	}
 }
 
 static void Cod_Unavailable(itemDef_t *item, qboolean mainMenu) {
@@ -114,6 +230,12 @@ void UI_CodConfigureMenu(menuDef_t *menu) {
 
 	for (i = 0; i < menu->itemCount; i++) {
 		itemDef_t *item = menu->items[i];
+		Cod_DefaultDialog(menu, item);
+		if (Cod_ScriptCalls(item->action, "open", "options_control_defaults")) {
+			item->text = String_Alloc("Reset controls");
+		} else if (Cod_ScriptCalls(item->action, "open", "options_graphics_defaults")) {
+			item->text = String_Alloc("Reset supported settings");
+		}
 		if (mainMenu && (Cod_ItemName(item, "play") || Cod_ItemName(item, "resume") ||
 			Cod_ItemName(item, "restart") || Cod_ItemName(item, "loadgame") ||
 			Cod_ItemName(item, "playselection") || Cod_ItemName(item, "credit"))) {
@@ -142,6 +264,8 @@ void UI_CodConfigureMenu(menuDef_t *menu) {
 
 		if (Cod_ItemCvar(item, "mss_volume")) {
 			item->cvar = String_Alloc("s_volume");
+		} else if (Cod_ItemCvar(item, "cg_blood")) {
+			item->cvar = String_Alloc("com_blood");
 		} else if (item->type == ITEM_TYPE_MULTI && Cod_ItemCvar(item, "cg_brass")) {
 			multiDef_t *multi = (multiDef_t *)item->typeData;
 			item->cvar = String_Alloc("cg_brassTime");
@@ -172,9 +296,7 @@ void UI_CodConfigureMenu(menuDef_t *menu) {
 			item->window.flags &= ~WINDOW_VISIBLE;
 			item->action = NULL;
 		}
-		if (item->action && (Cod_ScriptCalls(item->action, "open", "options_control_defaults") ||
-			Cod_ScriptCalls(item->action, "open", "options_graphics_defaults") ||
-			Q_stristr(item->action, "default.cfg") || Q_stristr(item->action, "default_mp.cfg") ||
+		if (item->action && (Q_stristr(item->action, "default.cfg") || Q_stristr(item->action, "default_mp.cfg") ||
 			Q_stristr(item->action, "cvar_restart") || Q_stristr(item->action, "setrecommended"))) {
 			Cod_Unavailable(item, qfalse);
 		}

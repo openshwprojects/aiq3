@@ -3268,6 +3268,7 @@ static void UI_RunMenuScript(char **args) {
 	char buff[1024];
 
 	if (String_Parse(args, &command)) {
+		if ( UI_CodRunMenuScript( command ) ) return;
 		if ( uiInfo.uiDC.codMenus && ( !Q_stricmp( command, "getLanguage" ) ||
 			!Q_stricmp( command, "verifyLanguage" ) || !Q_stricmp( command, "updateLanguage" ) ) ) {
 			trap_Cvar_Set( "ui_language", "0" );
@@ -5282,6 +5283,7 @@ void _UI_Init( qboolean inGameLoad ) {
 	uiInfo.uiDC.drawTextWithCursor = &Text_PaintWithCursor;
 	uiInfo.uiDC.setOverstrikeMode = &trap_Key_SetOverstrikeMode;
 	uiInfo.uiDC.getOverstrikeMode = &trap_Key_GetOverstrikeMode;
+	uiInfo.uiDC.keyIsDown = &trap_Key_IsDown;
 	uiInfo.uiDC.startLocalSound = &trap_S_StartLocalSound;
 	uiInfo.uiDC.ownerDrawHandleKey = &UI_OwnerDrawHandleKey;
 	uiInfo.uiDC.feederCount = &UI_FeederCount;

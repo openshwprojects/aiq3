@@ -2929,6 +2929,95 @@ static rectDef_t *Item_CorrectedTextRect(itemDef_t *item) {
 	return &rect;
 }
 
+static qboolean Menu_CodOptionsPane(menuDef_t *menu) {
+	return menu->window.name && !Q_stricmpn(menu->window.name, "options_", 8) &&
+		(menu->window.flags & WINDOW_VISIBLE) && !(menu->window.flags & WINDOW_POPUP);
+}
+
+static qboolean Item_CodTabStop(itemDef_t *item) {
+	if (!item || !(item->window.flags & WINDOW_VISIBLE) ||
+		(item->window.flags & (WINDOW_DECORATION | WINDOW_GREY | WINDOW_FADINGOUT))) {
+		return qfalse;
+	}
+	if (item->cvarFlags & (CVAR_ENABLE | CVAR_DISABLE) && !Item_EnableShowViaCvar(item, CVAR_ENABLE)) {
+		return qfalse;
+	}
+	if (item->cvarFlags & (CVAR_SHOW | CVAR_HIDE) && !Item_EnableShowViaCvar(item, CVAR_SHOW)) {
+		return qfalse;
+	}
+	if (item->window.ownerDrawFlags && DC->ownerDrawVisible &&
+		!DC->ownerDrawVisible(item->window.ownerDrawFlags)) {
+		return qfalse;
+	}
+	return qtrue;
+}
+
+static void Menu_CodTab(menuDef_t *menu, qboolean previous) {
+	menuDef_t *panes[MAX_MENUS];
+	menuDef_t *targetMenu;
+	itemDef_t *target;
+	int i, paneCount = 0, pane = 0, cursor = -1, remaining = 0;
+	int direction = previous ? -1 : 1;
+	qboolean crossPanes;
+	float x, y;
+
+	// The retail options screen is a category menu plus a separate settings
+	// pane. Keyboard focus may cross those panes, but never a modal popup.
+	crossPanes = Menu_CodOptionsPane(menu);
+	for (i = 0; i < menuCount; i++) {
+		if ((Menus[i].window.flags & (WINDOW_VISIBLE | WINDOW_POPUP)) ==
+			(WINDOW_VISIBLE | WINDOW_POPUP)) {
+			crossPanes = qfalse;
+			break;
+		}
+	}
+	for (i = 0; i < menuCount; i++) {
+		if (&Menus[i] == menu || (crossPanes && Menu_CodOptionsPane(&Menus[i]))) {
+			if (&Menus[i] == menu) pane = paneCount;
+			panes[paneCount++] = &Menus[i];
+			remaining += Menus[i].itemCount;
+		}
+	}
+	if (!paneCount) return;
+	for (i = 0; i < menu->itemCount; i++) {
+		if (menu->items[i]->window.flags & WINDOW_HASFOCUS) {
+			cursor = i;
+			break;
+		}
+	}
+	if (cursor < 0 && previous) cursor = menu->itemCount;
+
+	// Count actual items rather than relying on a sentinel beyond items[].
+	// Empty, hidden and entirely disabled panes therefore terminate safely.
+	while (remaining-- > 0) {
+		cursor += direction;
+		while (cursor < 0 || cursor >= panes[pane]->itemCount) {
+			pane = (pane + direction + paneCount) % paneCount;
+			cursor = previous ? panes[pane]->itemCount - 1 : 0;
+		}
+		targetMenu = panes[pane];
+		target = targetMenu->items[cursor];
+		if (!Item_CodTabStop(target)) continue;
+		if (targetMenu == menu && (target->window.flags & WINDOW_HASFOCUS)) return;
+
+		if (targetMenu != menu) Menu_ClearFocus(menu);
+		target->window.flags &= ~WINDOW_HASFOCUS;
+		for (i = 0; i < menuCount; i++) Menus[i].window.flags &= ~WINDOW_HASFOCUS;
+		targetMenu->window.flags |= WINDOW_HASFOCUS;
+		// Do not activate/reopen the menu: onOpen can reload controls and reset
+		// staged settings. Text items need their own bounds, not mouse position.
+		x = target->window.rect.x + 1;
+		y = target->window.rect.y + 1;
+		if (target->type == ITEM_TYPE_TEXT) {
+			x = target->textRect.x + target->textRect.w * 0.5f;
+			y = target->textRect.y - target->textRect.h * 0.5f;
+		}
+		Item_SetFocus(target, x, y);
+		Menu_HandleMouseMove(targetMenu, x, y);
+		return;
+	}
+}
+
 // menu item key horizontal action: -1 = previous value, 1 = next value, 0 = no change
 int UI_SelectForKey(int key)
 {
@@ -2961,6 +3050,14 @@ void Menu_HandleKey(menuDef_t *menu, int key, qboolean down) {
 
 	if (g_waitingForKey && down) {
 		Item_Bind_HandleKey(g_bindItem, key, down);
+		return;
+	}
+
+	if (DC->codMenus && menu && down && key == K_TAB) {
+		// Tab finishes editing; a pending bind still consumes it above.
+		g_editingField = qfalse;
+		g_editItem = NULL;
+		Menu_CodTab(menu, DC->keyIsDown && DC->keyIsDown(K_SHIFT));
 		return;
 	}
 
