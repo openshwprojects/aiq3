@@ -2,6 +2,11 @@
 #include "g_local.h"
 #include "bg_cod_actor.h"
 
+/* Ordered snapshot parts, never paths supplied by the console. */
+static const char *const codActorModels[4] = {
+	COD_ACTOR_BODY, COD_ACTOR_HEAD_MODEL, COD_ACTOR_HELMET_MODEL, COD_ACTOR_GEAR_MODEL
+};
+
 static const vec3_t codActorMins = { -16.0f, -16.0f, 0.0f };
 static const vec3_t codActorMaxs = { 16.0f, 16.0f, 72.0f };
 
@@ -28,25 +33,28 @@ static qboolean G_CodActorHasModel( const char *path ) {
 	return version[0] == 14 && version[1] == 0;
 }
 
-static qboolean G_CodActorModelSlotsAvailable( qboolean withHead ) {
+static qboolean G_CodActorModelSlotsAvailable( int count ) {
 	char name[MAX_STRING_CHARS];
-	int i, freeSlots = 0;
-	qboolean bodyFound = qfalse;
-	qboolean headFound = !withHead;
+	int i, j, freeSlots = 0, needed = 0;
+	qboolean found[4] = { qfalse, qfalse, qfalse, qfalse };
 
-	/* Preflight both registrations together. G_ModelIndex stops at the first
-	 * empty configstring, so only reuse names preceding that first gap.
+	/* Preflight all requested registrations together. G_ModelIndex stops at
+	 * the first empty configstring, so reuse only names preceding that gap.
 	 * Counting all holes remains safe even for a sparse model table. */
 	for ( i = 1; i < MAX_MODELS && i < 256; i++ ) {
 		trap_GetConfigstring( CS_MODELS + i, name, sizeof( name ) );
 		if ( !name[0] ) {
 			freeSlots++;
 		} else if ( !freeSlots ) {
-			if ( !strcmp( name, COD_ACTOR_BODY ) ) bodyFound = qtrue;
-			if ( !strcmp( name, COD_ACTOR_HEAD_MODEL ) ) headFound = qtrue;
+			for ( j = 0; j < count; j++ ) {
+				if ( !strcmp( name, codActorModels[j] ) ) found[j] = qtrue;
+			}
 		}
 	}
-	return freeSlots >= ( !bodyFound + !headFound );
+	for ( j = 0; j < count; j++ ) {
+		if ( !found[j] ) needed++;
+	}
+	return freeSlots >= needed;
 }
 
 static qboolean G_CodActorPlacement( gentity_t *player, vec3_t origin,
@@ -95,7 +103,8 @@ qboolean G_CodActorSpawnCommand( gentity_t *player, const char *name ) {
 	char stage[MAX_QPATH];
 	vec3_t origin, angles;
 	gentity_t *actor;
-	int modelIndex, headModelIndex = 0;
+	int modelIndexes[4] = { 0, 0, 0, 0 };
+	int modelCount, i;
 	int appearance = COD_ACTOR_BARE;
 
 	if ( !name || Q_stricmp( name, "cod_moody" ) ) {
@@ -109,38 +118,35 @@ qboolean G_CodActorSpawnCommand( gentity_t *player, const char *name ) {
 		trap_Argv( 2, stage, sizeof( stage ) );
 	}
 	if ( trap_Argc() < 2 || trap_Argc() > 3
-		|| ( trap_Argc() == 3 && Q_stricmp( stage, "bare" ) && Q_stricmp( stage, "head" ) ) ) {
-		G_CodActorMessage( player, "usage: /spawn cod_moody [bare|head]" );
+		|| ( trap_Argc() == 3 && Q_stricmp( stage, "bare" ) && Q_stricmp( stage, "head" )
+			&& Q_stricmp( stage, "equipped" ) ) ) {
+		G_CodActorMessage( player, "usage: /spawn cod_moody [bare|head|equipped]" );
 		return qtrue;
 	}
 	if ( !Q_stricmp( stage, "head" ) ) {
 		appearance = COD_ACTOR_HEAD;
+	} else if ( !Q_stricmp( stage, "equipped" ) ) {
+		appearance = COD_ACTOR_EQUIPPED;
 	}
-	if ( !G_CodActorHasModel( COD_ACTOR_BODY ) ) {
-		G_CodActorMessage( player, "CoD v14 body xmodel/character_Moody is missing or unsupported in the mounted files." );
-		return qtrue;
-	}
-	if ( appearance == COD_ACTOR_HEAD && !G_CodActorHasModel( COD_ACTOR_HEAD_MODEL ) ) {
-		G_CodActorMessage( player, "CoD v14 head xmodel/head_Moody_training is missing or unsupported in the mounted files." );
-		return qtrue;
+	modelCount = appearance == COD_ACTOR_BARE ? 1 : ( appearance == COD_ACTOR_HEAD ? 2 : 4 );
+	for ( i = 0; i < modelCount; i++ ) {
+		if ( !G_CodActorHasModel( codActorModels[i] ) ) {
+			G_CodActorMessage( player, va( "CoD v14 model '%s' is missing or unsupported in the mounted files.",
+				codActorModels[i] ) );
+			return qtrue;
+		}
 	}
 	if ( !G_CodActorPlacement( player, origin, angles ) ) {
 		return qtrue;
 	}
-	if ( !G_EntitiesFree() || !G_CodActorModelSlotsAvailable( appearance == COD_ACTOR_HEAD ) ) {
+	if ( !G_EntitiesFree() || !G_CodActorModelSlotsAvailable( modelCount ) ) {
 		G_CodActorMessage( player, "no free entity or network model slot." );
 		return qtrue;
 	}
-	modelIndex = G_ModelIndex( COD_ACTOR_BODY );
-	if ( modelIndex <= 0 || modelIndex >= 256 ) {
-		G_CodActorMessage( player, "body model index is outside the network range." );
-		return qtrue;
-	}
-
-	if ( appearance == COD_ACTOR_HEAD ) {
-		headModelIndex = G_ModelIndex( COD_ACTOR_HEAD_MODEL );
-		if ( headModelIndex <= 0 || headModelIndex >= 256 ) {
-			G_CodActorMessage( player, "head model index is outside the network range." );
+	for ( i = 0; i < modelCount; i++ ) {
+		modelIndexes[i] = G_ModelIndex( (char *)codActorModels[i] );
+		if ( modelIndexes[i] <= 0 || modelIndexes[i] >= 256 ) {
+			G_CodActorMessage( player, "model index is outside the network range." );
 			return qtrue;
 		}
 	}
@@ -152,8 +158,10 @@ qboolean G_CodActorSpawnCommand( gentity_t *player, const char *name ) {
 	actor->s.clientNum = COD_ACTOR_MOODY;
 	actor->s.frame = appearance;
 	actor->s.time = level.time;
-	actor->s.modelindex = modelIndex;
-	actor->s.modelindex2 = headModelIndex;
+	actor->s.modelindex = modelIndexes[0];
+	actor->s.modelindex2 = modelIndexes[1];
+	actor->s.torsoAnim = modelIndexes[2];
+	actor->s.legsAnim = modelIndexes[3];
 	actor->s.groundEntityNum = ENTITYNUM_WORLD;
 	VectorCopy( codActorMins, actor->r.mins );
 	VectorCopy( codActorMaxs, actor->r.maxs );
@@ -163,6 +171,7 @@ qboolean G_CodActorSpawnCommand( gentity_t *player, const char *name ) {
 	G_SetAngle( actor, angles );
 	trap_LinkEntity( actor );
 	G_CodActorMessage( player, va( "spawned %s in bind pose at (%.1f %.1f %.1f); no AI or campaign scripts.",
-		appearance == COD_ACTOR_HEAD ? "body and head" : "bare body", origin[0], origin[1], origin[2] ) );
+		appearance == COD_ACTOR_EQUIPPED ? "equipped body and head" :
+		( appearance == COD_ACTOR_HEAD ? "body and head" : "bare body" ), origin[0], origin[1], origin[2] ) );
 	return qtrue;
 }

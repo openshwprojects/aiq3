@@ -54,37 +54,45 @@ static qboolean CG_CodAttachModel( refEntity_t *child,
 	return qtrue;
 }
 
+/* Snapshot indexes refer to map-lifetime media registered by cgame. */
+static void CG_CodActorPart( refEntity_t *part, int index ) {
+	memset( part, 0, sizeof( *part ) );
+	if ( index > 0 && index < MAX_MODELS ) part->hModel = cgs.gameModels[index];
+	memset( part->shaderRGBA, 255, sizeof( part->shaderRGBA ) );
+	AxisClear( part->axis );
+	AxisClear( part->torsoAxis );
+}
+
 /* A real snapshot entity, separate from the camera-relative model viewer and
- * the client-only baked misc_model list. The native bind pose remains
- * available at every assembly stage. */
+ * the client-only baked misc_model list. Earlier assembly stages stay usable. */
 void CG_CodActor( centity_t *cent ) {
+	static const char *const roots[3] = { "bip01 spine2", "tag_helmet", "bip01 pelvis" };
 	const entityState_t *state = &cent->currentState;
-	refEntity_t body, head;
+	refEntity_t parts[4]; /* body, head, helmet, gear */
+	refEntity_t *body = &parts[0];
+	int count, i;
 	if ( state->clientNum != COD_ACTOR_MOODY ||
-		state->frame < COD_ACTOR_BARE || state->frame > COD_ACTOR_HEAD ||
-		state->modelindex <= 0 || state->modelindex >= MAX_MODELS ||
+		state->frame < COD_ACTOR_BARE || state->frame > COD_ACTOR_EQUIPPED ||
 		( state->eFlags & EF_NODRAW ) ) return;
-	memset( &body, 0, sizeof( body ) );
-	body.hModel = cgs.gameModels[state->modelindex];
-	if ( !body.hModel ) return;
-	VectorCopy( cent->lerpOrigin, body.origin );
-	VectorCopy( body.origin, body.oldorigin );
-	VectorCopy( body.origin, body.lightingOrigin );
-	body.lightingOrigin[2] += 32;
-	body.renderfx = RF_LIGHTING_ORIGIN;
-	memset( body.shaderRGBA, 255, sizeof( body.shaderRGBA ) );
-	AnglesToAxis( cent->lerpAngles, body.axis );
-	AxisClear( body.torsoAxis );
-	trap_R_AddRefEntityToScene( &body );
-	cent->refEnt = body;
-	if ( state->frame >= COD_ACTOR_HEAD && state->modelindex2 > 0 &&
-		state->modelindex2 < MAX_MODELS ) {
-		memset( &head, 0, sizeof( head ) );
-		head.hModel = cgs.gameModels[state->modelindex2];
-		memset( head.shaderRGBA, 255, sizeof( head.shaderRGBA ) );
-		AxisClear( head.torsoAxis );
-		if ( CG_CodAttachModel( &head, &body, "bip01 spine2" ) ) {
-			trap_R_AddRefEntityToScene( &head );
+	count = state->frame == COD_ACTOR_BARE ? 1 : ( state->frame == COD_ACTOR_HEAD ? 2 : 4 );
+	CG_CodActorPart( body, state->modelindex );
+	if ( !body->hModel ) return;
+	if ( count >= 2 ) CG_CodActorPart( &parts[1], state->modelindex2 );
+	if ( count == 4 ) {
+		CG_CodActorPart( &parts[2], state->torsoAnim );
+		CG_CodActorPart( &parts[3], state->legsAnim );
+	}
+	VectorCopy( cent->lerpOrigin, body->origin );
+	VectorCopy( body->origin, body->oldorigin );
+	VectorCopy( body->origin, body->lightingOrigin );
+	body->lightingOrigin[2] += 32;
+	body->renderfx = RF_LIGHTING_ORIGIN;
+	AnglesToAxis( cent->lerpAngles, body->axis );
+	trap_R_AddRefEntityToScene( body );
+	cent->refEnt = *body;
+	for ( i = 1; i < count; i++ ) {
+		if ( CG_CodAttachModel( &parts[i], body, roots[i - 1] ) ) {
+			trap_R_AddRefEntityToScene( &parts[i] );
 		}
 	}
 }
