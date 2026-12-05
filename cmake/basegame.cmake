@@ -8,6 +8,7 @@ include(utils/set_output_dirs)
 set(CGAME_SOURCES
     ${SOURCE_DIR}/cgame/cg_main.c
     ${SOURCE_DIR}/cgame/cg_cod_models.c
+    ${SOURCE_DIR}/cgame/cg_cod_actor.c
     ${SOURCE_DIR}/game/bg_misc.c
     ${SOURCE_DIR}/game/bg_rtcw_ai.c
     ${SOURCE_DIR}/game/bg_pmove.c
@@ -61,6 +62,7 @@ set(GAME_SOURCES
     ${SOURCE_DIR}/game/g_bot.c
     ${SOURCE_DIR}/game/g_client.c
     ${SOURCE_DIR}/game/g_cmds.c
+    ${SOURCE_DIR}/game/g_cod_actor.c
     ${SOURCE_DIR}/game/g_combat.c
     ${SOURCE_DIR}/game/g_items.c
     ${SOURCE_DIR}/game/g_mem.c

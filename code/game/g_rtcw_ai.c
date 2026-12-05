@@ -5299,6 +5299,12 @@ static void G_CmdSpawnInternal( gentity_t *ent, qboolean forceFriendly ) {
 }
 
 void Cmd_Spawn_f( gentity_t *ent ) {
+	char name[MAX_QPATH];
+
+	trap_Argv( 1, name, sizeof( name ) );
+	if ( G_CodActorSpawnCommand( ent, name ) ) {
+		return;
+	}
 	G_CmdSpawnInternal( ent, qfalse );
 }
 
@@ -5324,6 +5330,7 @@ void Cmd_SpawnClear_f( gentity_t *ent ) {
 		}
 		if ( ( check->s.eType == ET_AI_CHARACTER && !s_svAiStates[check->s.number].mapScripted )
 			|| ( check->classname && ( !Q_stricmp( check->classname, "spawned_model_preview" )
+				|| !Q_stricmp( check->classname, "spawned_cod_actor" )
 				|| !Q_stricmp( check->classname, "zombie_spirit_skull" ) ) )
 			|| ( check->s.eType == ET_ITEM && ( check->flags & FL_DROPPED_ITEM ) ) ) {
 			if ( check->s.number >= 0 && check->s.number < MAX_GENTITIES ) {

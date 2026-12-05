@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "cg_local.h"
 #include "../game/bg_rtcw_ai.h"
+#include "../game/bg_cod_actor.h"
 
 
 /*
@@ -182,6 +183,11 @@ static void CG_General( centity_t *cent ) {
 	entityState_t		*s1;
 
 	s1 = &cent->currentState;
+
+	if ( s1->generic1 == COD_ACTOR_MARKER ) {
+		CG_CodActor( cent );
+		return;
+	}
 
 	// if set to invisible, skip
 	if ( !s1->modelindex || ( s1->eFlags & EF_NODRAW ) ) {
@@ -1642,4 +1648,3 @@ void CG_AddPacketEntities( void ) {
 		}
 	}
 }
-

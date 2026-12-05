@@ -1655,6 +1655,7 @@ void CG_Bleed( vec3_t origin, int entityNum );
 qhandle_t CG_RtcwGetPreviewModelSkin( int modelIndex );
 void CG_RtcwResetPreviewSkins( void );
 void CG_RtcwAiCharacter( centity_t *cent );
+void CG_CodActor( centity_t *cent );
 void CG_RtcwZombieSpirit( centity_t *cent );
 
 localEntity_t *CG_MakeExplosion( vec3_t origin, vec3_t dir,
@@ -1941,4 +1942,3 @@ void	CG_ParticleMisc (qhandle_t pshader, vec3_t origin, int size, int duration, 
 void	CG_ParticleExplosion (char *animStr, vec3_t origin, vec3_t vel, int duration, int sizeStart, int sizeEnd);
 extern qboolean		initparticles;
 int CG_NewParticleArea ( int num );
-

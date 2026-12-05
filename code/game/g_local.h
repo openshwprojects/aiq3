@@ -1172,6 +1172,9 @@ void	trap_SnapVector( float *v );
 qboolean G_ThrowChair( gentity_t *ent, vec3_t dir, qboolean force );
 void G_ProcessTagConnect( gentity_t *ent, qboolean clearAngles );
 
+// g_cod_actor.c explicit, cheat-protected CoD appearance previews
+qboolean G_CodActorSpawnCommand( gentity_t *player, const char *name );
+
 // g_rtcw_ai.c RTCW AI characters, .ai mission scripting & smart /spawn
 void G_InitRtcwAiSystem( void );
 void G_RtcwClearAiState( gentity_t *ent );
