@@ -330,6 +330,80 @@ float readFloat( void ) {
 	return me.ffred;
 }
 
+/* CoD1 keeps floating-point bearings/advances in its 80-byte glyph records
+ * and adds a maximum-height float after glyphScale. Keep the public Q3 font
+ * ABI by storing CoD pixel metrics in 1/256 units and compensating through
+ * glyphScale. The otherwise unused bottom metric carries its horizontal
+ * bearing for the CoD UI painter. This retains subpixel spacing (rounded to
+ * the nearest 1/256 source pixel) without
+ * changing native/QVM fontInfo_t or the Q3/RTCW integer-metric path. */
+#define COD_FONT_METRIC_SCALE 256
+#define COD_FONT_DATA_SIZE ((GLYPHS_PER_FONT) * 80 + 8 + MAX_QPATH)
+
+static qboolean R_CodFontMetric(float value, int *metric) {
+	/* Written this way to reject NaNs as well as infinities before conversion. */
+	if (!(value >= -4096.0f && value <= 4096.0f)) {
+		return qfalse;
+	}
+	*metric = (int)(value * COD_FONT_METRIC_SCALE + (value < 0.0f ? -0.5f : 0.5f));
+	return qtrue;
+}
+
+static qboolean R_ReadCodFont(const void *data, fontInfo_t *font) {
+	int i;
+	float scale, maxHeight;
+
+	Com_Memset(font, 0, sizeof(*font));
+	fdOffset = 0;
+	fdFile = (byte *)data;
+	for (i = 0; i < GLYPHS_PER_FONT; i++) {
+		glyphInfo_t *glyph = &font->glyphs[i];
+		int height = readInt();
+		int pitch = readInt();
+		float top = readFloat();
+		float left = readFloat();
+		float advance = readFloat();
+		int width = readInt();
+		int imageHeight = readInt();
+
+		if (height < 0 || height > 4096 || pitch < 0 || pitch > 4096 ||
+			width < 0 || width > 4096 || imageHeight < 0 || imageHeight > 4096 ||
+			!R_CodFontMetric(top, &glyph->top) ||
+			!R_CodFontMetric(left, &glyph->bottom) ||
+			!R_CodFontMetric(advance, &glyph->xSkip)) {
+			return qfalse;
+		}
+		glyph->height = height * COD_FONT_METRIC_SCALE;
+		glyph->pitch = pitch * COD_FONT_METRIC_SCALE;
+		glyph->imageWidth = width * COD_FONT_METRIC_SCALE;
+		glyph->imageHeight = imageHeight * COD_FONT_METRIC_SCALE;
+		glyph->s = readFloat();
+		glyph->t = readFloat();
+		glyph->s2 = readFloat();
+		glyph->t2 = readFloat();
+		if (!(glyph->s >= 0.0f && glyph->s <= glyph->s2 && glyph->s2 <= 1.0f &&
+			glyph->t >= 0.0f && glyph->t <= glyph->t2 && glyph->t2 <= 1.0f)) {
+			return qfalse;
+		}
+		readInt(); /* Saved renderer handle is process-local. */
+		if (!memchr(fdFile + fdOffset, '\0', sizeof(glyph->shaderName))) {
+			return qfalse;
+		}
+		Com_Memcpy(glyph->shaderName, fdFile + fdOffset, sizeof(glyph->shaderName));
+		fdOffset += sizeof(glyph->shaderName);
+		if (width && imageHeight && !glyph->shaderName[0]) {
+			return qfalse;
+		}
+	}
+	scale = readFloat();
+	maxHeight = readFloat();
+	if (!(scale > 0.0f && scale <= 256.0f && maxHeight >= 0.0f && maxHeight <= 65536.0f)) {
+		return qfalse;
+	}
+	font->glyphScale = scale / COD_FONT_METRIC_SCALE;
+	return qtrue;
+}
+
 void RE_RegisterFont(const char *fontName, int pointSize, fontInfo_t *font) {
 #ifdef BUILD_FREETYPE
 	FT_Face face;
@@ -358,11 +432,6 @@ void RE_RegisterFont(const char *fontName, int pointSize, fontInfo_t *font) {
 
 	R_IssuePendingRenderCommands();
 
-	if (registeredFontCount >= MAX_FONTS) {
-		ri.Printf(PRINT_WARNING, "RE_RegisterFont: Too many fonts registered already.\n");
-		return;
-	}
-
 	Com_sprintf(name, sizeof(name), "fonts/fontImage_%i.dat",pointSize);
 	for (i = 0; i < registeredFontCount; i++) {
 		if (Q_stricmp(name, registeredFont[i].name) == 0) {
@@ -370,8 +439,47 @@ void RE_RegisterFont(const char *fontName, int pointSize, fontInfo_t *font) {
 			return;
 		}
 	}
+	if (registeredFontCount >= MAX_FONTS) {
+		ri.Printf(PRINT_WARNING, "RE_RegisterFont: Too many fonts registered already.\n");
+		return;
+	}
 
 	len = ri.FS_ReadFile(name, NULL);
+	if (len == COD_FONT_DATA_SIZE) {
+		faceData = NULL;
+		if (ri.FS_ReadFile(name, &faceData) != len || !faceData) {
+			if (faceData) {
+				ri.FS_FreeFile(faceData);
+			}
+			return;
+		}
+		if (!R_ReadCodFont(faceData, font)) {
+			ri.Printf(PRINT_WARNING, "RE_RegisterFont: Invalid CoD font '%s'\n", name);
+			Com_Memset(font, 0, sizeof(*font));
+			ri.FS_FreeFile(faceData);
+			return;
+		}
+		Q_strncpyz(font->name, name, sizeof(font->name));
+		for (i = GLYPH_START; i <= GLYPH_END; i++) {
+			if (font->glyphs[i].shaderName[0]) {
+				char atlasName[sizeof(font->glyphs[i].shaderName)];
+				int atlasLength;
+
+				Q_strncpyz(atlasName, font->glyphs[i].shaderName, sizeof(atlasName));
+				atlasLength = strlen(atlasName);
+				/* CoD records name TGA pages, but ships DDS. Request DDS first:
+				 * otherwise a mounted RTCW TGA wins before extension fallback.
+				 * Keep the original record name and the Q3/RTCW path unchanged. */
+				if (atlasLength >= 4 && !Q_stricmp(atlasName + atlasLength - 4, ".tga")) {
+					memcpy(atlasName + atlasLength - 4, ".dds", 5);
+				}
+				font->glyphs[i].glyph = RE_RegisterShaderNoMip(atlasName);
+			}
+		}
+		Com_Memcpy(&registeredFont[registeredFontCount++], font, sizeof(*font));
+		ri.FS_FreeFile(faceData);
+		return;
+	}
 	if (len == sizeof(fontInfo_t)) {
 		ri.FS_ReadFile(name, &faceData);
 		fdOffset = 0;
@@ -558,4 +666,3 @@ void R_DoneFreeType(void) {
 #endif
 	registeredFontCount = 0;
 }
-

@@ -1106,6 +1106,21 @@ CL_InitUI
 void CL_InitUI( void ) {
 	int		v;
 	vmInterpret_t		interpret;
+	char menuOrigin[MAX_OSPATH];
+	assetGame_t menuGame = ASSET_GAME_UNKNOWN;
+	const char *menuFile = Cvar_VariableString( "ui_menuFiles" );
+
+	// Select the dialect from the menu actually resolved by the VFS. Both CoD
+	// and RTCW use Main, and either may also be mounted as a secondary game.
+	if ( !menuFile[0] ) {
+		menuFile = "ui/menus.txt";
+	}
+	if ( FS_GetReadFileOriginPath( menuFile, menuOrigin, sizeof( menuOrigin ) ) ||
+		FS_GetReadFileOriginPath( "ui/menus.txt", menuOrigin, sizeof( menuOrigin ) ) ) {
+		menuGame = COM_DetectAssetGameFromPath( menuOrigin );
+	}
+	Cvar_Get( "ui_assetGame", "0", CVAR_ROM );
+	Cvar_SetValue( "ui_assetGame", menuGame );
 
 	// load the dll or bytecode
 	interpret = Cvar_VariableValue("vm_ui");

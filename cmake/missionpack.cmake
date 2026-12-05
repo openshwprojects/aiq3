@@ -12,6 +12,8 @@ set(MPCGAME_SOURCES
 
 set(MPUI_SOURCES
     ${SOURCE_DIR}/ui/ui_main.c
+    ${SOURCE_DIR}/ui/ui_cod.c
+    ${SOURCE_DIR}/ui/ui_codmenu.c
     ${SOURCE_DIR}/ui/ui_atoms.c
     ${SOURCE_DIR}/ui/ui_gameinfo.c
     ${SOURCE_DIR}/ui/ui_players.c

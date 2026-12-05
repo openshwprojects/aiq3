@@ -48,6 +48,13 @@ static itemDef_t *itemCapture = NULL;   // item that has the mouse captured ( if
 
 displayContextDef_t *DC = NULL;
 
+static const char *Menu_TranslateText(const char *text) {
+	if (text && DC->codMenus && DC->translateText) {
+		return DC->translateText(text);
+	}
+	return text;
+}
+
 static qboolean g_waitingForKey = qfalse;
 static qboolean g_editingField = qfalse;
 
@@ -1095,8 +1102,20 @@ static void Menu_RunCloseScript(menuDef_t *menu) {
 void Menus_CloseByName(const char *p) {
   menuDef_t *menu = Menus_FindByName(p);
   if (menu != NULL) {
+		qboolean hadFocus = (menu->window.flags & WINDOW_HASFOCUS) != 0;
 		Menu_RunCloseScript(menu);
 		menu->window.flags &= ~(WINDOW_VISIBLE | WINDOW_HASFOCUS);
+		if (DC->codMenus && hadFocus && !Menu_GetFocused()) {
+			// CoD confirmation dialogs close themselves without reopening the
+			// parent. Restore its focus without rerunning the parent's onOpen.
+			while (openMenuCount > 0) {
+				menuDef_t *previous = menuStack[--openMenuCount];
+				if (previous != menu && (previous->window.flags & WINDOW_VISIBLE)) {
+					previous->window.flags |= WINDOW_HASFOCUS;
+					break;
+				}
+			}
+		}
   }
 }
 
@@ -1105,6 +1124,9 @@ void Menus_CloseAll(void) {
   for (i = 0; i < menuCount; i++) {
 		Menu_RunCloseScript(&Menus[i]);
 		Menus[i].window.flags &= ~(WINDOW_HASFOCUS | WINDOW_VISIBLE);
+  }
+  if (DC->codMenus) {
+	openMenuCount = 0;
   }
 }
 
@@ -1290,6 +1312,10 @@ void Script_Play(itemDef_t *item, char **args) {
 	if (String_Parse(args, &val)) {
 		fileHandle_t f = 0;
 		const char *soundPath = val;
+		if (DC->codMenus && DC->playMenuSound) {
+			DC->playMenuSound(val);
+			return;
+		}
 		if (trap_FS_FOpenFile(val, &f, FS_READ) >= 0) {
 			if (f) {
 				trap_FS_FCloseFile(f);
@@ -1304,6 +1330,10 @@ void Script_Play(itemDef_t *item, char **args) {
 void Script_playLooped(itemDef_t *item, char **args) {
 	const char *val;
 	if (String_Parse(args, &val)) {
+		if (DC->codMenus && DC->playMenuSound) {
+			DC->playMenuSound(val);
+			return;
+		}
 		DC->stopBackgroundTrack();
 		DC->startBackgroundTrack(val, val);
 	}
@@ -1413,6 +1443,51 @@ static void Script_AddListItem( itemDef_t *item, char **args ) {
 	String_Parse( args, &name );
 }
 
+// Retail CoD menus test values before applying compound graphics settings.
+static void Script_ExecOnCvarIntValue(itemDef_t *item, char **args) {
+	const char *cvar, *command;
+	int value;
+	if (String_Parse(args, &cvar) && Int_Parse(args, &value) &&
+		String_Parse(args, &command) && DC->codMenus &&
+		(int)DC->getCVarValue(cvar) == value) {
+		DC->executeText(EXEC_APPEND, va("%s ; ", command));
+	}
+}
+
+static void Script_ExecOnCvarFloatValue(itemDef_t *item, char **args) {
+	const char *cvar, *command;
+	float value;
+	if (String_Parse(args, &cvar) && Float_Parse(args, &value) &&
+		String_Parse(args, &command) && DC->codMenus &&
+		DC->getCVarValue(cvar) == value) {
+		DC->executeText(EXEC_APPEND, va("%s ; ", command));
+	}
+}
+
+static void Script_SavegameHide(itemDef_t *item, char **args) {
+	const char *name;
+	if (String_Parse(args, &name) && DC->codMenus) {
+		// CoD savegame deserialization is not implemented yet.
+		Menu_ShowItemByName(item->parent, name, qfalse);
+	}
+}
+
+static void Script_RestartHide(itemDef_t *item, char **args) {
+	const char *name;
+	if (String_Parse(args, &name) && DC->codMenus) {
+		Menu_ShowItemByName(item->parent, name,
+			DC->getCVarValue("sv_running") != 0);
+	}
+}
+
+static void Script_IngameClose(itemDef_t *item, char **args) {
+	const char *name;
+	if (String_Parse(args, &name) && DC->codMenus &&
+		DC->getCVarValue("sv_running") != 0) {
+		Menus_CloseByName(name);
+	}
+}
+
 
 commandDef_t commandList[] =
 {
@@ -1439,7 +1514,12 @@ commandDef_t commandList[] =
   {"play", &Script_Play},           // group/name
   {"playlooped", &Script_playLooped},           // group/name
   {"orbit", &Script_Orbit},                     // group/name
-  {"addlistitem", &Script_AddListItem}
+  {"addlistitem", &Script_AddListItem},
+  {"execOnCvarIntValue", &Script_ExecOnCvarIntValue},
+  {"execOnCvarFloatValue", &Script_ExecOnCvarFloatValue},
+  {"savegamehide", &Script_SavegameHide},
+  {"restarthide", &Script_RestartHide},
+  {"ingameclose", &Script_IngameClose}
 };
 
 int scriptCommandCount = ARRAY_LEN(commandList);
@@ -2784,8 +2864,12 @@ void  Menus_Activate(menuDef_t *menu) {
 	}
 
 	if (menu->soundName && *menu->soundName) {
+		if (DC->codMenus && DC->playMenuSound) {
+			DC->playMenuSound(menu->soundName);
+		} else {
 //		DC->stopBackgroundTrack();					// you don't want to do this since it will reset s_rawend
 		DC->startBackgroundTrack(menu->soundName, menu->soundName);
+		}
 	}
 
 	Display_CloseCinematics();
@@ -3345,21 +3429,30 @@ void Item_TextField_Paint(itemDef_t *item) {
 	}
 
 	offset = (item->text && *item->text) ? 8 : 0;
+	if (DC->codMenus) {
+		DC->activeFont = item->font;
+	}
 	if (item->window.flags & WINDOW_HASFOCUS && g_editingField) {
 		char cursor = DC->getOverstrikeMode() ? '_' : '|';
 		DC->drawTextWithCursor(item->textRect.x + item->textRect.w + offset, item->textRect.y, item->textscale, newColor, buff + editPtr->paintOffset, item->cursorPos - editPtr->paintOffset , cursor, editPtr->maxPaintChars, item->textStyle);
 	} else {
 		DC->drawText(item->textRect.x + item->textRect.w + offset, item->textRect.y, item->textscale, newColor, buff + editPtr->paintOffset, 0, editPtr->maxPaintChars, item->textStyle);
 	}
+	DC->activeFont = 0;
 
 }
 
 void Item_YesNo_Paint(itemDef_t *item) {
 	vec4_t newColor, lowLight;
+	const char *valueText;
 	float value;
 	menuDef_t *parent = (menuDef_t*)item->parent;
 
 	value = (item->cvar) ? DC->getCVarValue(item->cvar) : 0;
+	valueText = (value != 0) ? "Yes" : "No";
+	if (DC->codMenus) {
+		valueText = Menu_TranslateText((value != 0) ? "@MENU_YES" : "@MENU_NO");
+	}
 
 	if (item->window.flags & WINDOW_HASFOCUS) {
 		lowLight[0] = 0.8 * parent->focusColor[0]; 
@@ -3373,10 +3466,13 @@ void Item_YesNo_Paint(itemDef_t *item) {
 
 	if (item->text) {
 		Item_Text_Paint(item);
-		DC->drawText(item->textRect.x + item->textRect.w + 8, item->textRect.y, item->textscale, newColor, (value != 0) ? "Yes" : "No", 0, 0, item->textStyle);
+		if (DC->codMenus) DC->activeFont = item->font;
+		DC->drawText(item->textRect.x + item->textRect.w + 8, item->textRect.y, item->textscale, newColor, valueText, 0, 0, item->textStyle);
 	} else {
-		DC->drawText(item->textRect.x, item->textRect.y, item->textscale, newColor, (value != 0) ? "Yes" : "No", 0, 0, item->textStyle);
+		if (DC->codMenus) DC->activeFont = item->font;
+		DC->drawText(item->textRect.x, item->textRect.y, item->textscale, newColor, valueText, 0, 0, item->textStyle);
 	}
+	DC->activeFont = 0;
 }
 
 void Item_Multi_Paint(itemDef_t *item) {
@@ -3398,10 +3494,13 @@ void Item_Multi_Paint(itemDef_t *item) {
 
 	if (item->text) {
 		Item_Text_Paint(item);
+		if (DC->codMenus) DC->activeFont = item->font;
 		DC->drawText(item->textRect.x + item->textRect.w + 8, item->textRect.y, item->textscale, newColor, text, 0, 0, item->textStyle);
 	} else {
+		if (DC->codMenus) DC->activeFont = item->font;
 		DC->drawText(item->textRect.x, item->textRect.y, item->textscale, newColor, text, 0, 0, item->textStyle);
 	}
+	DC->activeFont = 0;
 }
 
 
@@ -3482,11 +3581,17 @@ static bind_t g_bindings[] =
 	{"messagemode",  -1,					-1,		-1, -1},
 	{"messagemode2", -1,						-1,		-1, -1},
 	{"messagemode3", -1,						-1,		-1, -1},
-	{"messagemode4", -1,						-1,		-1, -1}
+	{"messagemode4", -1,						-1,		-1, -1},
+	// Available to the CoD compatibility menus without altering Q3 defaults.
+	{"+reload", -1, -1, -1, -1},
+	{"+activate", -1, -1, -1, -1},
+	{"weapalt", -1, -1, -1, -1},
+	{"screenshotjpeg", -1, -1, -1, -1},
+	{"toggle cl_run", -1, -1, -1, -1}
 };
 
 
-static const int g_bindCount = ARRAY_LEN(g_bindings);
+#define g_bindCount (ARRAY_LEN(g_bindings) - (DC->codMenus ? 0 : 5))
 
 #ifndef MISSIONPACK
 static configcvar_t g_configcvars[] =
@@ -3727,10 +3832,13 @@ void Item_Bind_Paint(itemDef_t *item) {
 	if (item->text) {
 		Item_Text_Paint(item);
 		BindingFromName(item->cvar);
+		if (DC->codMenus) DC->activeFont = item->font;
 		DC->drawText(item->textRect.x + item->textRect.w + 8, item->textRect.y, item->textscale, newColor, g_nameBind1, 0, maxChars, item->textStyle);
 	} else {
+		if (DC->codMenus) DC->activeFont = item->font;
 		DC->drawText(item->textRect.x, item->textRect.y, item->textscale, newColor, "FIXME", 0, maxChars, item->textStyle);
 	}
+	DC->activeFont = 0;
 }
 
 qboolean Display_KeyBindPending(void) {
@@ -4458,7 +4566,19 @@ menuDef_t *Menus_ActivateByName(const char *p) {
     if (Q_stricmp(Menus[i].window.name, p) == 0) {
 	    m = &Menus[i];
 			Menus_Activate(m);
-			if (openMenuCount < MAX_OPEN_MENUS && focus != NULL) {
+			if (DC->codMenus) {
+				int stackIndex, retained = 0;
+				for (stackIndex = 0; stackIndex < openMenuCount; stackIndex++) {
+					menuDef_t *previous = menuStack[stackIndex];
+					if (previous != m && previous != focus &&
+						(previous->window.flags & WINDOW_VISIBLE)) {
+						menuStack[retained++] = previous;
+					}
+				}
+				openMenuCount = retained;
+			}
+			if (openMenuCount < MAX_OPEN_MENUS && focus != NULL &&
+				(!DC->codMenus || focus != m)) {
 				menuStack[openMenuCount++] = focus;
 			}
     } else {
@@ -4710,6 +4830,7 @@ qboolean ItemParse_text( itemDef_t *item, int handle ) {
 	if (!PC_String_Parse(handle, &item->text)) {
 		return qfalse;
 	}
+	item->text = String_Alloc(Menu_TranslateText(item->text));
 	return qtrue;
 }
 
@@ -5332,7 +5453,7 @@ qboolean ItemParse_cvarStrList( itemDef_t *item, int handle ) {
 		}
 
 		if (pass == 0) {
-			multiPtr->cvarList[multiPtr->count] = String_Alloc(token.string);
+			multiPtr->cvarList[multiPtr->count] = String_Alloc(Menu_TranslateText(token.string));
 			pass = 1;
 		} else {
 			multiPtr->cvarStr[multiPtr->count] = String_Alloc(token.string);
@@ -5379,7 +5500,7 @@ qboolean ItemParse_cvarFloatList( itemDef_t *item, int handle ) {
 			continue;
 		}
 
-		multiPtr->cvarList[multiPtr->count] = String_Alloc(token.string);
+		multiPtr->cvarList[multiPtr->count] = String_Alloc(Menu_TranslateText(token.string));
 		if (!PC_Float_Parse(handle, &multiPtr->cvarValue[multiPtr->count])) {
 			return qfalse;
 		}
@@ -6230,6 +6351,9 @@ void Menu_New(int handle) {
 	if (menuCount < MAX_MENUS) {
 		Menu_Init(menu);
 		if (Menu_Parse(handle, menu)) {
+			if (DC->codMenus && DC->configureMenu) {
+				DC->configureMenu(menu);
+			}
 			Menu_PostParse(menu);
 			menuCount++;
 		}
@@ -6407,4 +6531,3 @@ static qboolean Menu_OverActiveItem(menuDef_t *menu, float x, float y) {
 	}
 	return qfalse;
 }
-

@@ -32,6 +32,8 @@ USER INTERFACE MAIN
 //#define PRE_RELEASE_TADEMO
 
 #include "ui_local.h"
+#include "ui_cod.h"
+#include "ui_codmenu.h"
 
 uiInfo_t uiInfo;
 
@@ -202,8 +204,65 @@ Q_EXPORT intptr_t vmMain( int command, int arg0, int arg1, int arg2, int arg3, i
 
 
 
+// CoD scripts copy staged settings into engine cvars. Keep these translations
+// local to its UI so RTCW/Team Arena scripts keep their existing semantics.
+static qboolean UI_CodLegacySetting( const char *name ) {
+	return !Q_stricmp( name, "r_picmip2" ) || !Q_stricmp( name, "ui_r_picmip2" ) ||
+		!Q_stricmp( name, "r_nv_fog_dist" ) || !Q_stricmp( name, "ui_r_nv_fog_dist" ) ||
+		!Q_stricmpn( name, "mss_", 4 ) || !Q_stricmpn( name, "ui_mss_", 7 );
+}
+
+static void UI_CodExecuteText( int when, const char *text ) {
+	char buffer[MAX_STRING_CHARS], target[MAX_CVAR_VALUE_STRING];
+	char source[MAX_CVAR_VALUE_STRING], value[MAX_CVAR_VALUE_STRING];
+	char *parse;
+	const char *token;
+
+	Q_strncpyz( buffer, text, sizeof( buffer ) );
+	parse = buffer;
+	token = COM_ParseExt( &parse, qfalse );
+	if ( !Q_stricmp( token, "setfromcvar" ) ) {
+		Q_strncpyz( target, COM_ParseExt( &parse, qfalse ), sizeof( target ) );
+		Q_strncpyz( source, COM_ParseExt( &parse, qfalse ), sizeof( source ) );
+		if ( target[0] && source[0] && !UI_CodLegacySetting( target ) &&
+			!UI_CodLegacySetting( source ) ) {
+			trap_Cvar_VariableStringBuffer( source, value, sizeof( value ) );
+			trap_Cvar_Set( target, value );
+		}
+		return;
+	}
+	trap_Cmd_ExecuteText( when, text );
+}
+
+static void UI_CodPlayMenuSound( const char *alias ) {
+	const char *path = UI_CodSoundPath( alias );
+	static qboolean warnedMusic;
+	if ( !path ) {
+		return;
+	}
+	if ( !Q_stricmp( COM_GetExtension( path ), "mp3" ) ) {
+		// The retail menu music is MP3; the engine currently has no MP3 codec.
+		// Keep it silent instead of playing the missing-sound placeholder.
+		if ( !warnedMusic ) {
+			Com_Printf( "CoD menu music requires MP3 decoding: %s\n", path );
+			warnedMusic = qtrue;
+		}
+		return;
+	}
+	trap_S_StartLocalSound( trap_S_RegisterSound( path, qfalse ), CHAN_LOCAL_SOUND );
+}
+
+static float Text_Bearing( const glyphInfo_t *glyph, float scale ) {
+	return uiInfo.uiDC.codMenus ? glyph->bottom * scale : 0.0f;
+}
+
 void AssetCache( void ) {
 	int n;
+	if ( uiInfo.uiDC.codMenus ) {
+		uiInfo.uiDC.Assets.sliderBar = trap_R_RegisterShaderNoMip( ASSET_SLIDER_BAR );
+		uiInfo.uiDC.Assets.sliderThumb = trap_R_RegisterShaderNoMip( ASSET_SLIDER_THUMB );
+		return;
+	}
 	//if (Assets.textFont == NULL) {
 	//}
 	//Assets.background = trap_R_RegisterShaderNoMip( ASSET_BACKGROUND );
@@ -264,6 +323,13 @@ void _UI_DrawRect( float x, float y, float width, float height, float size, cons
 
 static fontInfo_t *Text_SelectFont( float scale ) {
 	int fontId = uiInfo.uiDC.activeFont;
+
+	if ( uiInfo.uiDC.codMenus ) {
+		// CoD id 4 is bold; RTCW uses that same id for handwriting.
+		if ( fontId == 4 ) return &uiInfo.uiDC.Assets.boldFont;
+		if ( fontId == 5 ) return &uiInfo.uiDC.Assets.consoleFont;
+		if ( fontId == 6 ) return &uiInfo.uiDC.Assets.extraBigFont;
+	}
 
 	if ( fontId == UI_FONT_BIG ) {
 		return &uiInfo.uiDC.Assets.bigFont;
@@ -391,7 +457,7 @@ void Text_Paint(float x, float y, float scale, vec4_t color, const char *text, f
 					int ofs = style == ITEM_TEXTSTYLE_SHADOWED ? 1 : 2;
 					colorBlack[3] = newColor[3];
 					trap_R_SetColor( colorBlack );
-					Text_PaintChar(x + ofs, y - yadj + ofs, 
+					Text_PaintChar(x + Text_Bearing( glyph, useScale ) + ofs, y - yadj + ofs,
 														glyph->imageWidth,
 														glyph->imageHeight,
 														useScale, 
@@ -403,7 +469,7 @@ void Text_Paint(float x, float y, float scale, vec4_t color, const char *text, f
 					trap_R_SetColor( newColor );
 					colorBlack[3] = 1.0;
 				}
-				Text_PaintChar(x, y - yadj, 
+				Text_PaintChar(x + Text_Bearing( glyph, useScale ), y - yadj,
 													glyph->imageWidth,
 													glyph->imageHeight,
 													useScale, 
@@ -456,7 +522,7 @@ void Text_PaintWithCursor(float x, float y, float scale, vec4_t color, const cha
 					int ofs = style == ITEM_TEXTSTYLE_SHADOWED ? 1 : 2;
 					colorBlack[3] = newColor[3];
 					trap_R_SetColor( colorBlack );
-					Text_PaintChar(x + ofs, y - yadj + ofs, 
+					Text_PaintChar(x + Text_Bearing( glyph, useScale ) + ofs, y - yadj + ofs,
 														glyph->imageWidth,
 														glyph->imageHeight,
 														useScale, 
@@ -468,7 +534,7 @@ void Text_PaintWithCursor(float x, float y, float scale, vec4_t color, const cha
 					colorBlack[3] = 1.0;
 					trap_R_SetColor( newColor );
 				}
-				Text_PaintChar(x, y - yadj, 
+				Text_PaintChar(x + Text_Bearing( glyph, useScale ), y - yadj,
 													glyph->imageWidth,
 													glyph->imageHeight,
 													useScale, 
@@ -480,7 +546,7 @@ void Text_PaintWithCursor(float x, float y, float scale, vec4_t color, const cha
 
 	      yadj = useScale * glyph2->top;
 		    if (count == cursorPos && !((uiInfo.uiDC.realTime/BLINK_DIVISOR) & 1)) {
-					Text_PaintChar(x, y - yadj, 
+					Text_PaintChar(x + Text_Bearing( glyph2, useScale ), y - yadj,
 														glyph2->imageWidth,
 														glyph2->imageHeight,
 														useScale, 
@@ -499,7 +565,7 @@ void Text_PaintWithCursor(float x, float y, float scale, vec4_t color, const cha
     // need to paint cursor at end of text
     if (cursorPos == len && !((uiInfo.uiDC.realTime/BLINK_DIVISOR) & 1)) {
         yadj = useScale * glyph2->top;
-        Text_PaintChar(x, y - yadj, 
+        Text_PaintChar(x + Text_Bearing( glyph2, useScale ), y - yadj,
                           glyph2->imageWidth,
                           glyph2->imageHeight,
                           useScale, 
@@ -546,7 +612,7 @@ static void Text_Paint_Limit(float *maxX, float x, float y, float scale, vec4_t 
 					*maxX = 0;
 					break;
 				}
-		    Text_PaintChar(x, y - yadj, 
+		    Text_PaintChar(x + Text_Bearing( glyph, useScale ), y - yadj,
 			                 glyph->imageWidth,
 				               glyph->imageHeight,
 				               useScale, 
@@ -668,7 +734,7 @@ _UI_Shutdown
 =================
 */
 void _UI_Shutdown( void ) {
-	trap_LAN_SaveCachedServers();
+	if ( !uiInfo.uiDC.codMenus ) trap_LAN_SaveCachedServers();
 }
 
 char *defaultMenu = NULL;
@@ -716,6 +782,21 @@ qboolean Asset_Parse(int handle) {
 
 		if (Q_stricmp(token.string, "}") == 0) {
 			return qtrue;
+		}
+
+		if ( uiInfo.uiDC.codMenus && ( !Q_stricmp( token.string, "consoleFont" ) ||
+			!Q_stricmp( token.string, "extraBigFont" ) || !Q_stricmp( token.string, "boldFont" ) ) ) {
+			int pointSize;
+			fontInfo_t *font = !Q_stricmp( token.string, "consoleFont" ) ? &uiInfo.uiDC.Assets.consoleFont :
+				( !Q_stricmp( token.string, "boldFont" ) ? &uiInfo.uiDC.Assets.boldFont : &uiInfo.uiDC.Assets.extraBigFont );
+			if ( !PC_String_Parse( handle, &tempStr ) || !PC_Int_Parse( handle, &pointSize ) ) return qfalse;
+			trap_R_RegisterFont( tempStr, pointSize, font );
+			continue;
+		}
+		if ( uiInfo.uiDC.codMenus && !Q_stricmp( token.string, "fadeInAmount" ) ) {
+			float fadeInAmount;
+			if ( !PC_Float_Parse( handle, &fadeInAmount ) ) return qfalse;
+			continue;
 		}
 
 		// font
@@ -789,7 +870,7 @@ qboolean Asset_Parse(int handle) {
 			if (!PC_String_Parse(handle, &tempStr)) {
 				return qfalse;
 			}
-			uiInfo.uiDC.Assets.itemFocusSound = trap_S_RegisterSound( tempStr, qfalse );
+			uiInfo.uiDC.Assets.itemFocusSound = trap_S_RegisterSound( uiInfo.uiDC.codMenus ? "sound/misc/mouse_over.wav" : tempStr, qfalse );
 			continue;
 		}
 
@@ -3187,7 +3268,11 @@ static void UI_RunMenuScript(char **args) {
 	char buff[1024];
 
 	if (String_Parse(args, &command)) {
-		if (Q_stricmp(command, "StartServer") == 0) {
+		if ( uiInfo.uiDC.codMenus && ( !Q_stricmp( command, "getLanguage" ) ||
+			!Q_stricmp( command, "verifyLanguage" ) || !Q_stricmp( command, "updateLanguage" ) ) ) {
+			trap_Cvar_Set( "ui_language", "0" );
+			trap_Cvar_Set( "ui_languagechanged", "0" );
+		} else if (Q_stricmp(command, "StartServer") == 0) {
 			int i, clients, oldclients;
 			float skill;
 			trap_Cvar_Set("cg_thirdPerson", "0");
@@ -5138,6 +5223,15 @@ void _UI_Init( qboolean inGameLoad ) {
 
 	UI_RegisterCvars();
 	UI_InitMemory();
+	uiInfo.uiDC.codMenus = (int)trap_Cvar_VariableValue( "ui_assetGame" ) == ASSET_GAME_COD;
+	if ( uiInfo.uiDC.codMenus ) {
+		UI_CodInit();
+		trap_Cvar_Set( "ui_multiplayer", "0" );
+		trap_Cvar_Set( "ui_language", "0" );
+		trap_Cvar_Set( "cl_languagesavailable", "0" );
+		trap_Cvar_Set( "ui_languagechanged", "0" );
+	}
+
 
 	// cache redundant calulations
 	trap_GetGlconfig( &uiInfo.uiDC.glconfig );
@@ -5210,11 +5304,15 @@ void _UI_Init( qboolean inGameLoad ) {
 	uiInfo.uiDC.drawCinematic = &UI_DrawCinematic;
 	uiInfo.uiDC.runCinematicFrame = &UI_RunCinematicFrame;
 
+	uiInfo.uiDC.translateText = uiInfo.uiDC.codMenus ? UI_CodTranslate : NULL;
+	uiInfo.uiDC.playMenuSound = uiInfo.uiDC.codMenus ? UI_CodPlayMenuSound : NULL;
+	uiInfo.uiDC.configureMenu = uiInfo.uiDC.codMenus ? UI_CodConfigureMenu : NULL;
+	if ( uiInfo.uiDC.codMenus ) uiInfo.uiDC.executeText = UI_CodExecuteText;
 	Init_Display(&uiInfo.uiDC);
 
 	String_Init();
   
-	uiInfo.uiDC.cursor	= trap_R_RegisterShaderNoMip( "menu/art/3_cursor2" );
+	uiInfo.uiDC.cursor	= trap_R_RegisterShaderNoMip( uiInfo.uiDC.codMenus ? "ui/assets/3_cursor3" : "menu/art/3_cursor2" );
 	uiInfo.uiDC.whiteShader = trap_R_RegisterShaderNoMip( "white" );
 
 	AssetCache();
@@ -5227,10 +5325,12 @@ void _UI_Init( qboolean inGameLoad ) {
 	UI_ParseTeamInfo("demoteaminfo.txt");
 	UI_ParseGameInfo("demogameinfo.txt");
 #else
-	UI_ParseTeamInfo("teaminfo.txt");
-	UI_LoadTeams();
-	UI_ParseGameInfo("gameinfo.txt");
-	UI_LoadArenas();
+	if ( !uiInfo.uiDC.codMenus ) {
+		UI_ParseTeamInfo("teaminfo.txt");
+		UI_LoadTeams();
+		UI_ParseGameInfo("gameinfo.txt");
+		UI_LoadArenas();
+	}
 #endif
 
 	menuSet = UI_Cvar_VariableString("ui_menuFiles");
@@ -5245,16 +5345,18 @@ void _UI_Init( qboolean inGameLoad ) {
 	}
 #else 
 	UI_LoadMenus(menuSet, qtrue);
-	UI_LoadMenus("ui/ingame.txt", qfalse);
+	if ( !uiInfo.uiDC.codMenus ) UI_LoadMenus("ui/ingame.txt", qfalse);
 #endif
 	
 	Menus_CloseAll();
 
+	if ( !uiInfo.uiDC.codMenus ) {
 	trap_LAN_LoadCachedServers();
 	UI_LoadBestScores(uiInfo.mapList[ui_currentMap.integer].mapLoadName, uiInfo.gameTypes[ui_gameType.integer].gtEnum);
 
 	UI_BuildQ3Model_List();
 	UI_LoadBots();
+	}
 
 	// sets defaults for ui temp cvars
 	uiInfo.effectsColor = gamecodetoui[(int)trap_Cvar_VariableValue("color1")-1];
@@ -5267,7 +5369,7 @@ void _UI_Init( qboolean inGameLoad ) {
 	uiInfo.serverStatus.currentServerCinematic = -1;
 	uiInfo.previewMovie = -1;
 
-	if (trap_Cvar_VariableValue("ui_TeamArenaFirstRun") == 0) {
+	if (!uiInfo.uiDC.codMenus && trap_Cvar_VariableValue("ui_TeamArenaFirstRun") == 0) {
 		trap_Cvar_Set("s_volume", "0.8");
 		trap_Cvar_Set("s_musicvolume", "0.5");
 		trap_Cvar_Set("ui_TeamArenaFirstRun", "1");
@@ -5299,7 +5401,7 @@ void _UI_KeyEvent( int key, qboolean down ) {
 				}
 				return;
 			}
-			if (key == K_ESCAPE && down && !Menus_AnyFullScreenVisible()) {
+			if (!uiInfo.uiDC.codMenus && key == K_ESCAPE && down && !Menus_AnyFullScreenVisible()) {
 				if ( menu->onESC ) {
 					itemDef_t it;
 					memset( &it, 0, sizeof( it ) );
@@ -5434,7 +5536,7 @@ void _UI_SetActiveMenu( uiMenuCommand_t menu ) {
 			trap_Key_SetCatcher( KEYCATCH_UI );
 			UI_BuildPlayerList();
 			Menus_CloseAll();
-			Menus_ActivateByName("ingame");
+			Menus_ActivateByName(uiInfo.uiDC.codMenus ? "main" : "ingame");
 		  return;
 	  }
   }

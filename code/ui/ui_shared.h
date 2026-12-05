@@ -295,6 +295,9 @@ typedef struct {
   fontInfo_t smallFont;
   fontInfo_t bigFont;
   fontInfo_t handwritingFont;
+  fontInfo_t consoleFont;
+  fontInfo_t extraBigFont;
+  fontInfo_t boldFont;
   qhandle_t cursor;
   qhandle_t gradientBar;
   qhandle_t scrollBarArrowUp;
@@ -402,6 +405,11 @@ typedef struct {
 	float FPS;
 	int activeFont;
 	const char *(*fileText)(const char *fileName);
+	// Per-UI compatibility hooks; cgame and other games leave these unset.
+	qboolean codMenus;
+	const char *(*translateText)(const char *text);
+	void (*playMenuSound)(const char *name);
+	void (*configureMenu)(menuDef_t *menu);
 
 } displayContextDef_t;
 
